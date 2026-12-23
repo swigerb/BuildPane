@@ -28,7 +28,11 @@ internal sealed class WorkerLogParser : IWorkerLogParser
         match = Regex.Match(line, @"Processing step: DisplayName='(.*)'", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (match.Success)
         {
-            if (step is not null) { step = null; }
+            if (step is not null)
+            {
+                string old = step;
+                return [new StepCompletedSignal(time, number, old, StepStatus.Unknown), Start(match.Groups[1].Value, time)];
+            }
             return [Start(match.Groups[1].Value, time)];
         }
         if (line.Contains("Skipping step due to condition evaluation.", StringComparison.OrdinalIgnoreCase) && step is not null)
@@ -51,6 +55,13 @@ internal sealed class WorkerLogParser : IWorkerLogParser
             string result = match.Groups[1].Value.Trim();
             StepStatus status = result.ToUpperInvariant() switch { "FAILED" => StepStatus.Failed, "CANCELED" or "CANCELLED" => StepStatus.Canceled, "SKIPPED" => StepStatus.Skipped, _ => StepStatus.Succeeded };
             return [new StepCompletedSignal(time, number, old, status)];
+        }
+        if (line.Contains("Job completed.", StringComparison.OrdinalIgnoreCase) || line.Contains("Cancellation/Shutdown message received.", StringComparison.OrdinalIgnoreCase))
+        {
+            if (step is null) return [];
+            string old = step;
+            step = null;
+            return [new StepCompletedSignal(time, number, old, StepStatus.Unknown)];
         }
         match = Regex.Match(line, @"(?:Job result|Job completed with result):\s*(\w+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (match.Success) return [new WorkerJobResultSignal(time, DiagnosticsParser.Result(match.Groups[1].Value))];
