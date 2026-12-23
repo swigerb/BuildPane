@@ -26,19 +26,22 @@ public static class ConfigValidator
         foreach (RunnerProfile runner in config.Runners)
         {
             if (runner is null) { errors.Add("Runner cannot be null."); continue; }
-            if (string.IsNullOrWhiteSpace(runner.Id) || !Regex.IsMatch(runner.Id, @"^[a-z0-9]+(?:-[a-z0-9]+)*$")) errors.Add("Runner id must be a lowercase slug.");
+            if (string.IsNullOrWhiteSpace(runner.Id) || !Regex.IsMatch(runner.Id, @"\A[a-z0-9]+(?:-[a-z0-9]+)*\z")) errors.Add("Runner id must be a lowercase slug.");
             if (runner.Id is not null && !ids.Add(runner.Id)) errors.Add($"Duplicate runner id: {runner.Id}.");
             if (string.IsNullOrWhiteSpace(runner.Name)) errors.Add("Runner name is required.");
+            else if (runner.Name.Any(char.IsControl)) errors.Add("Runner name must not contain control characters.");
             if (!Enum.IsDefined(runner.Scope)) errors.Add("Unknown runner scope.");
-            if (string.IsNullOrWhiteSpace(runner.Target) || (runner.Scope == RunnerScope.Repository ? !Regex.IsMatch(runner.Target, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") : !Regex.IsMatch(runner.Target, @"^[A-Za-z0-9_.-]+$")))
+            if (string.IsNullOrWhiteSpace(runner.Target) || runner.Target.Split('/').Any(segment => segment is "." or "..") ||
+                (runner.Scope == RunnerScope.Repository ? !Regex.IsMatch(runner.Target, @"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z") : !Regex.IsMatch(runner.Target, @"\A[A-Za-z0-9_.-]+\z")))
                 errors.Add("Runner target must be owner/repo or an organization name.");
             if (string.IsNullOrWhiteSpace(runner.InstallDirectory) || !Path.IsPathFullyQualified(runner.InstallDirectory) || HasWhitespace(runner.InstallDirectory))
                 errors.Add("Runner installation directory must be absolute and contain no whitespace.");
             else if (!directories.Add(Path.TrimEndingDirectorySeparator(runner.InstallDirectory))) errors.Add("Runner installation directories must be unique.");
             if (string.IsNullOrWhiteSpace(runner.WorkDirectory)) errors.Add("Work directory is required.");
+            else if (HasWhitespace(runner.WorkDirectory) || runner.WorkDirectory.Any(char.IsControl)) errors.Add("Work directory must not contain whitespace or control characters.");
             if (!Uri.TryCreate(runner.GitHubUrl, UriKind.Absolute, out Uri? uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) || !string.IsNullOrEmpty(uri.UserInfo))
                 errors.Add("GitHub URL must be an HTTP(S) URL without credentials.");
-            if (runner.Labels is null || runner.Labels.Any(label => string.IsNullOrWhiteSpace(label) || label.Any(char.IsControl))) errors.Add("Labels must be nonempty and contain no control characters.");
+            if (runner.Labels is null || runner.Labels.Any(label => string.IsNullOrWhiteSpace(label) || label.Any(char.IsControl) || label.Contains(','))) errors.Add("Labels must be nonempty and contain no commas or control characters.");
         }
         return errors;
     }

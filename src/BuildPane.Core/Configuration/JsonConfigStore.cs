@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -5,21 +6,43 @@ using BuildPane.Core.Serialization;
 
 namespace BuildPane.Core.Configuration;
 
-public sealed class JsonConfigStore(IAppPaths paths) : IConfigStore
+public sealed class JsonConfigStore : IConfigStore
 {
+    private readonly IAppPaths paths;
+    private readonly TimeSpan retryWindow;
+
+    public JsonConfigStore(IAppPaths paths) : this(paths, TimeSpan.FromSeconds(5)) { }
+
+    internal JsonConfigStore(IAppPaths paths, TimeSpan retryWindow)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(retryWindow, TimeSpan.Zero);
+        this.paths = paths;
+        this.retryWindow = retryWindow;
+    }
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.Ordinal);
 
     public async Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(paths.ConfigFile)) return new BuildPaneConfig();
         try
         {
-            await using FileStream file = File.OpenRead(paths.ConfigFile);
-            return Validate(await JsonSerializer.DeserializeAsync(file, DocumentJsonContext.Default.BuildPaneConfig, cancellationToken));
+            return await RetryAsync(async () =>
+            {
+                try
+                {
+                    await using FileStream file = new(paths.ConfigFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    return Validate(await JsonSerializer.DeserializeAsync(file, DocumentJsonContext.Default.BuildPaneConfig, cancellationToken));
+                }
+                catch (FileNotFoundException) { return new BuildPaneConfig(); }
+                catch (DirectoryNotFoundException) { return new BuildPaneConfig(); }
+            }, cancellationToken);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException exception)
         {
-            throw new ConfigException(paths.ConfigFile, ["Could not read valid configuration."]);
+            string position = exception.LineNumber is long line && exception.BytePositionInLine is long column
+                ? $" at line {line + 1}, position {column + 1}" : "";
+            throw new ConfigException(paths.ConfigFile, [$"Could not read valid configuration{position}."]);
         }
     }
 
@@ -36,11 +59,7 @@ public sealed class JsonConfigStore(IAppPaths paths) : IConfigStore
             FileStream? lease = null;
             try
             {
-                while (lease is null)
-                {
-                    try { lease = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-                    catch (IOException) { await Task.Delay(25, cancellationToken); }
-                }
+                lease = await RetryAsync(() => Task.FromResult(new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 BuildPaneConfig current = await LoadAsync(cancellationToken);
                 BuildPaneConfig changed = Validate(update(current));
@@ -49,7 +68,11 @@ public sealed class JsonConfigStore(IAppPaths paths) : IConfigStore
                 {
                     await using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                         await JsonSerializer.SerializeAsync(stream, changed, DocumentJsonContext.Default.BuildPaneConfig, cancellationToken);
-                    File.Move(temporary, paths.ConfigFile, true);
+                    await RetryAsync(() =>
+                    {
+                        File.Move(temporary, paths.ConfigFile, true);
+                        return Task.CompletedTask;
+                    }, cancellationToken);
                 }
                 finally { if (File.Exists(temporary)) File.Delete(temporary); }
                 return changed;
@@ -57,6 +80,28 @@ public sealed class JsonConfigStore(IAppPaths paths) : IConfigStore
             finally { lease?.Dispose(); }
         }
         finally { gate.Release(); }
+    }
+
+    private async Task<T> RetryAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try { return await action(); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                TimeSpan remaining = retryWindow - elapsed.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                    throw new ConfigException(paths.ConfigFile, ["Configuration file is in use or inaccessible."]);
+                await Task.Delay(remaining < TimeSpan.FromMilliseconds(25) ? remaining : TimeSpan.FromMilliseconds(25), cancellationToken);
+            }
+        }
+    }
+
+    private async Task RetryAsync(Func<Task> action, CancellationToken cancellationToken)
+    {
+        await RetryAsync(async () => { await action(); return true; }, cancellationToken);
     }
 
     private BuildPaneConfig Validate(BuildPaneConfig? config)

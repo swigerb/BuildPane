@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -11,6 +12,9 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
     private readonly Queue<LogEntry> history = new();
     private readonly List<Channel<LogEntry>> subscribers = [];
     private long sequence;
+    private static readonly Regex Escapes = new(
+        @"(?:\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|\x9d[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|\x1b[P^_X][^\x1b\x9c]*(?:\x1b\\|\x9c)|[\x90\x98\x9e\x9f][^\x1b\x9c]*(?:\x1b\\|\x9c)|\x1b[ -/]*[0-~])",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public void Publish(string? runnerId, LogSource source, LogSeverity severity, string text, DateTimeOffset? timestamp = null)
     {
@@ -18,10 +22,11 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         lock (gate)
         {
-            foreach (string line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            string clean = Strip(text);
+            redactor.Redact(clean);
+            foreach (string line in clean.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
-                string clean = Strip(redactor.Redact(line));
-                var entry = new LogEntry(++sequence, timestamp ?? time.GetUtcNow(), runnerId is null ? null : Strip(redactor.Redact(runnerId)), source, severity, clean);
+                var entry = new LogEntry(++sequence, timestamp ?? time.GetUtcNow(), runnerId is null ? null : redactor.Redact(Strip(runnerId)), source, severity, redactor.Redact(line));
                 history.Enqueue(entry);
                 if (history.Count > capacity) history.Dequeue();
                 foreach (Channel<LogEntry> subscriber in subscribers)
@@ -55,9 +60,10 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
 
     private static string Strip(string value)
     {
+        value = Escapes.Replace(value, "");
         var output = new StringBuilder(value.Length);
         foreach (char c in value)
-            if (!char.IsControl(c) || c == '\t') output.Append(c);
+            if (!char.IsControl(c) || c is '\t' or '\r' or '\n') output.Append(c);
         return output.ToString();
     }
 }
