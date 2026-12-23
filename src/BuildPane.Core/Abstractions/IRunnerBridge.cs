@@ -24,6 +24,9 @@ public enum BridgeConnectStatus
     Unresponsive,
     IncompatibleVersion,
     AccessDenied,
+
+    /// <summary>The daemon has reached its client limit.</summary>
+    Busy,
 }
 
 /// <param name="Source">Set only when connected; the caller disposes it, which detaches.</param>
