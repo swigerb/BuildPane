@@ -14,6 +14,13 @@ namespace BuildPane.Tests.Runner;
 
 public sealed class RunnerSupervisorTests
 {
+    internal static SupervisorServices Services(IAppPaths paths)
+    {
+        var redactor = new SecretRedactor();
+        return new(Fake<IProcessRunner>(), new DiagnosticsParser(), new DiagnosticsTailer(new DiagnosticsParser(), TimeProvider.System), new HookEventReader(paths, TimeProvider.System),
+            Fake<IRunnerRegistrar>(), Fake<IGitHubClient>(), new SqliteRunHistoryStore(paths), new MinutesEstimator(), new LogHub(redactor, TimeProvider.System), redactor, new SupervisorLock(paths), paths, TimeProvider.System);
+    }
+
     [Fact]
     public async Task Exit_code_seven_faults_and_recommends_update()
     {
