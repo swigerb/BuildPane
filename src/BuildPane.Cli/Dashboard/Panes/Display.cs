@@ -73,7 +73,6 @@ internal static class Display
         StepStatus.Failed => "✖",
         StepStatus.Canceled => "×",
         StepStatus.Skipped => "·",
-        StepStatus.Unknown => "?",
         _ => "?",
     };
 
