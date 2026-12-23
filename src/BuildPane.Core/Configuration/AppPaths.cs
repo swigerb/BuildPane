@@ -41,7 +41,7 @@ public sealed class AppPaths : IAppPaths
                 ConfigFile = Path.Combine(Xdg("XDG_CONFIG_HOME", Path.Combine(user, ".config")), "buildpane", "config.json");
                 RunnersDirectory = Path.Combine(DataDirectory, "runners");
                 HooksDirectory = Path.Combine(DataDirectory, "hooks");
-                RuntimeDirectory = Path.Combine(Xdg("XDG_RUNTIME_DIR", Path.Combine(DataDirectory, "run")), "buildpane");
+                RuntimeDirectory = ResolveLinuxRuntimeDirectory(DataDirectory, Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"));
             }
         }
 
@@ -76,6 +76,12 @@ public sealed class AppPaths : IAppPaths
                 File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
         }
+    }
+
+    internal static string ResolveLinuxRuntimeDirectory(string dataDirectory, string? runtimeDirectory)
+    {
+        return !string.IsNullOrWhiteSpace(runtimeDirectory) && Path.IsPathFullyQualified(runtimeDirectory)
+            ? Path.Combine(runtimeDirectory, "buildpane") : Path.Combine(dataDirectory, "run");
     }
 
     private static string Xdg(string name, string fallback)

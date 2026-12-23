@@ -69,7 +69,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
             AverageDuration = Average(jobs),
             BillableMinutesSaved = jobs.Sum(job => job.Saved?.BillableMinutes ?? 0),
             LinuxEquivalentMinutesSaved = jobs.Sum(job => job.Saved?.LinuxEquivalentMinutes ?? 0),
-            Repositories = jobs.GroupBy(job => job.Repository, StringComparer.Ordinal).Select(group =>
+            Repositories = jobs.GroupBy(job => job.Repository, StringComparer.OrdinalIgnoreCase).Select(group =>
             {
                 JobExecution[] runs = group.ToArray();
                 return new RepositorySummary(group.Key, runs.Length, runs.Count(job => job.Result is JobResult.Succeeded or JobResult.SucceededWithIssues),
@@ -91,30 +91,44 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
     {
         paths.EnsureCreated();
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = paths.DatabaseFile, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false, DefaultTimeout = 10 }.ToString());
-        await connection.OpenAsync(cancellationToken);
-        if (!initialized)
+        bool ready = false;
+        try
         {
-            await gate.WaitAsync(cancellationToken);
-            try
+            await connection.OpenAsync(cancellationToken);
+            if (!initialized)
             {
-                if (!initialized)
+                await gate.WaitAsync(cancellationToken);
+                try
                 {
-                    await using SqliteCommand command = connection.CreateCommand();
-                    command.CommandText = """
-                        PRAGMA journal_mode=WAL;
-                        CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, runner TEXT NOT NULL, name TEXT NOT NULL, started INTEGER NOT NULL,
-                        completed INTEGER, result INTEGER NOT NULL, repository TEXT, workflow TEXT, jobkey TEXT, runid INTEGER, runnumber INTEGER,
-                        branch TEXT, sha TEXT, actor TEXT, visibility INTEGER NOT NULL, billable INTEGER, equivalent TEXT);
-                        CREATE INDEX IF NOT EXISTS runs_started ON runs(started);
-                        CREATE INDEX IF NOT EXISTS runs_repository ON runs(repository);
-                        """;
-                    await command.ExecuteNonQueryAsync(cancellationToken);
-                    initialized = true;
+                    if (!initialized)
+                    {
+                        await using SqliteCommand command = connection.CreateCommand();
+                        command.CommandText = "PRAGMA journal_mode=WAL";
+                        await command.ExecuteNonQueryAsync(cancellationToken);
+                        command.CommandText = "PRAGMA user_version";
+                        long version = (long)(await command.ExecuteScalarAsync(cancellationToken))!;
+                        if (version > 1) throw new InvalidOperationException($"Run history schema version {version} is newer than this application supports.");
+                        command.CommandText = """
+                            CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, runner TEXT NOT NULL, name TEXT NOT NULL, started INTEGER NOT NULL,
+                            completed INTEGER, result INTEGER NOT NULL, repository TEXT, workflow TEXT, jobkey TEXT, runid INTEGER, runnumber INTEGER,
+                            branch TEXT, sha TEXT, actor TEXT, visibility INTEGER NOT NULL, billable INTEGER, equivalent TEXT);
+                            CREATE INDEX IF NOT EXISTS runs_started ON runs(started);
+                            CREATE INDEX IF NOT EXISTS runs_repository_nocase ON runs(repository COLLATE NOCASE);
+                            PRAGMA user_version=1;
+                            """;
+                        await command.ExecuteNonQueryAsync(cancellationToken);
+                        initialized = true;
+                    }
                 }
+                finally { gate.Release(); }
             }
-            finally { gate.Release(); }
+            ready = true;
+            return connection;
         }
-        return connection;
+        finally
+        {
+            if (!ready) await connection.DisposeAsync();
+        }
     }
 
     private static string Filter(RunHistoryQuery query, SqliteCommand command)
@@ -122,7 +136,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         ArgumentNullException.ThrowIfNull(query);
         List<string> clauses = [];
         if (query.Since is not null) { clauses.Add("started >= $since"); command.Parameters.AddWithValue("$since", query.Since.Value.UtcTicks); }
-        if (query.Repository is not null) { clauses.Add("repository = $repository"); command.Parameters.AddWithValue("$repository", query.Repository); }
+        if (query.Repository is not null) { clauses.Add("repository = $repository COLLATE NOCASE"); command.Parameters.AddWithValue("$repository", query.Repository); }
         if (query.RunnerId is not null) { clauses.Add("runner = $runner"); command.Parameters.AddWithValue("$runner", query.RunnerId); }
         if (query.Result is not null) { clauses.Add("result = $result"); command.Parameters.AddWithValue("$result", (int)query.Result.Value); }
         return clauses.Count == 0 ? "" : " WHERE " + string.Join(" AND ", clauses);
