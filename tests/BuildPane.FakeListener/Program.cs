@@ -7,10 +7,14 @@ string? finishFile = Environment.GetEnvironmentVariable("FAKE_LISTENER_FINISH_FI
 string? startFile = Environment.GetEnvironmentVariable("FAKE_LISTENER_START_FILE");
 int? exitOverride = null;
 bool hold = false;
+bool secondJob = false;
+string? secondFile = Environment.GetEnvironmentVariable("FAKE_LISTENER_SECOND_FILE");
+hold = Environment.GetEnvironmentVariable("FAKE_LISTENER_HOLD") == "1";
+if (int.TryParse(Environment.GetEnvironmentVariable("FAKE_LISTENER_EXIT_CODE"), CultureInfo.InvariantCulture, out int environmentExit)) exitOverride = environmentExit;
 
 if (args.Length == 0 || args[0] != "run")
 {
-    Console.Error.WriteLine("Usage: BuildPane.FakeListener run [--scenario idle|success|failure|cancelled|crash|retry|update|registration-lost|ephemeral|drain|reconnect] [--job name] [--state-directory path] [--hold] [--start-file path] [--finish-file path] [--exit-code code]");
+    Console.Error.WriteLine("Usage: BuildPane.FakeListener run [--scenario idle|success|failure|cancelled|crash|retry|update|registration-lost|registration-create-failed|ephemeral|drain|reconnect] [--job name] [--state-directory path] [--hold] [--start-file path] [--finish-file path] [--second-file path] [--exit-code code]");
     return 64;
 }
 
@@ -22,6 +26,7 @@ for (int index = 1; index < args.Length; index++)
         hold = true;
         continue;
     }
+    if (argument == "--second-job") { secondJob = true; continue; }
 
     if (index + 1 == args.Length)
     {
@@ -37,6 +42,7 @@ for (int index = 1; index < args.Length; index++)
         case "--state-directory": stateDirectory = value; break;
         case "--start-file": startFile = value; break;
         case "--finish-file": finishFile = value; break;
+        case "--second-file": secondFile = value; break;
         case "--exit-code":
             if (!int.TryParse(value, CultureInfo.InvariantCulture, out int parsed))
             {
@@ -52,7 +58,7 @@ for (int index = 1; index < args.Length; index++)
 }
 
 scenario ??= "idle";
-if (scenario is not ("idle" or "success" or "failure" or "cancelled" or "crash" or "retry" or "update" or "registration-lost" or "ephemeral" or "drain" or "reconnect"))
+if (scenario is not ("idle" or "success" or "failure" or "cancelled" or "crash" or "retry" or "update" or "registration-lost" or "registration-create-failed" or "ephemeral" or "drain" or "reconnect"))
 {
     Console.Error.WriteLine($"Unknown scenario: {scenario}");
     return 64;
@@ -78,10 +84,11 @@ void Mark(string name)
     }
 }
 
-void Emit(string message, bool timestamp = true)
+void Emit(string message, bool timestamp = true, bool error = false)
 {
-    Console.WriteLine(timestamp ? $"{DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture)}: {message}" : message);
-    Console.Out.Flush();
+    TextWriter writer = error ? Console.Error : Console.Out;
+    writer.WriteLine(timestamp ? $"{DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture)}: {message}" : message);
+    writer.Flush();
 }
 
 async Task WaitForFileAsync(string path)
@@ -117,24 +124,31 @@ try
 
     if (scenario == "reconnect")
     {
-        Emit("Runner connect error: Simulated connection failure. Retrying until reconnected.");
+        Emit("Runner connect error: Simulated connection failure. Retrying until reconnected.", error: true);
         Mark("connection-lost");
-        Emit("Runner reconnected");
+        Emit("Runner reconnected.");
         Mark("reconnected");
-        Emit("Listening for Jobs");
         await Task.Delay(Timeout.Infinite, stopping.Token);
     }
 
     if (scenario == "registration-lost")
     {
-        Emit("The runner no longer exists on the server. Cleaning up local configuration.");
+        Emit("The runner registration has been deleted from the server, please re-configure.", timestamp: false, error: true);
+        Mark("registration-lost");
+        return exitOverride ?? 0;
+    }
+
+    if (scenario == "registration-create-failed")
+    {
+        Emit("Failed to create a session. The runner registration has been deleted from the server, please re-configure.", timestamp: false, error: true);
         Mark("registration-lost");
         return exitOverride ?? 1;
     }
 
     if (scenario == "update")
     {
-        Emit("Runner update is available.", timestamp: false);
+        Emit("Runner update in progress, do not shutdown runner.", timestamp: false);
+        Emit("Downloading 2.340.0 runner", timestamp: false);
         Emit("Runner will exit shortly for update, should be back online within 10 seconds.", timestamp: false);
         Mark("update");
         return exitOverride ?? 3;
@@ -144,7 +158,7 @@ try
     Mark("started");
     started = true;
 
-    if (hold && finishFile is null || scenario == "drain" && finishFile is null)
+    if ((hold || scenario == "drain") && finishFile is null)
     {
         await Task.Delay(Timeout.Infinite, stopping.Token);
     }
@@ -170,10 +184,18 @@ try
     if (scenario == "cancelled")
     {
         Complete("Canceled");
-        return exitOverride ?? 0;
     }
-
-    Complete(scenario == "failure" ? "Failed" : "Succeeded");
+    else Complete(scenario == "failure" ? "Failed" : "Succeeded");
+    if (scenario == "ephemeral") return exitOverride ?? 0;
+    if (secondJob || secondFile is not null)
+    {
+        if (secondFile is not null) await WaitForFileAsync(secondFile);
+        job += " second";
+        Emit($"Running job: {job}");
+        Mark("second-started");
+        await Task.Delay(Timeout.Infinite, stopping.Token);
+    }
+    await Task.Delay(Timeout.Infinite, stopping.Token);
     return exitOverride ?? 0;
 }
 catch (OperationCanceledException) when (stopping.IsCancellationRequested)

@@ -23,16 +23,25 @@ jobs:
         shell: bash
         env:
           TAG: ${{ github.ref_name }}
+          NUGET_USER: ${{ vars.NUGET_USER }}
         run: |
-          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
           if [[ ! "$TAG" =~ $pattern ]]; then
             echo "::error::Tag must be v<SemVer>, for example v1.2.3 or v1.2.3-rc.1"
             exit 1
           fi
+          if [[ -z "$NUGET_USER" ]]; then echo "::error::Set vars.NUGET_USER before releasing"; exit 1; fi
           version=${TAG#v}
           package_version=${version%%+*}
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "package-version=$package_version" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a tag on main
+        shell: bash
+        run: git merge-base --is-ancestor HEAD origin/main
 
   tool:
     needs: validate
@@ -87,6 +96,11 @@ jobs:
           VERSION: ${{ needs.validate.outputs.package-version }}
         run: dotnet publish src/BuildPane.Cli --configuration Release --runtime "$env:RID" --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:Version="$env:VERSION" --output publish
         shell: pwsh
+      - name: Smoke test native binaries
+        if: matrix.rid == 'win-x64' || matrix.rid == 'linux-x64' || matrix.rid == 'osx-arm64'
+        shell: pwsh
+        run: |
+          if ($IsWindows) { ./publish/buildpane.exe --version } else { ./publish/buildpane --version }
       - name: Archive the application
         shell: bash
         env:
@@ -148,7 +162,7 @@ jobs:
           fail_on_unmatched_files: true
 
   nuget:
-    needs: [tool, binaries]
+    needs: [validate, tool, binaries, github]
     runs-on: ubuntu-latest
     permissions:
       contents: read

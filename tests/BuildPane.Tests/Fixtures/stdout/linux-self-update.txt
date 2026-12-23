@@ -1,5 +1,6 @@
 2026-12-23 21:30:01Z: Listening for Jobs
-Runner update is available.
+Runner update in progress, do not shutdown runner.
+Downloading 2.340.0 runner
 Runner will exit shortly for update, should be back online within 10 seconds.
 Current runner version: '2.340.0'
 2026-12-23 21:30:05Z: Listening for Jobs

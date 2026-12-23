@@ -1,5 +1,5 @@
 [2026-12-23 21:20:26Z INFO Worker] Job message:
- {
+  {
    "jobId": "55555555-5555-5555-5555-555555555555",
    "jobDisplayName": "build",
    "variables": {
@@ -9,7 +9,9 @@
 [2026-12-23 21:20:27Z INFO StepsRunner] Processing step: DisplayName='Checkout'
 [2026-12-23 21:20:28Z INFO StepsRunner] Step result: Succeeded
 [2026-12-23 21:20:29Z INFO StepsRunner] Processing step: DisplayName='Build'
-[2026-12-23 21:20:29Z INFO ProcessInvokerWrapper] C:\Windows\system32\cmd.exe /D /S /C "dotnet build"
+[2026-12-23 21:20:29Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-23 21:20:29Z INFO ProcessInvokerWrapper]   File name: 'C:\Windows\system32\cmd.exe'
+[2026-12-23 21:20:29Z INFO ProcessInvokerWrapper]   Arguments: '/D /S /C "dotnet build"'
 [2026-12-23 21:20:31Z WARN StepsRunner] An optional diagnostic could not be collected.
 [2026-12-23 21:20:31Z INFO StepsRunner] Step result: SucceededWithIssues
 [2026-12-23 21:20:32Z INFO Worker] Job completed.
