@@ -11,7 +11,8 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         BuildPaneConfig current = await config.LoadAsync(cancellationToken);
         string id = Regex.Replace(request.Name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
         if (id.Length == 0 || current.Runners.Any(runner => runner.Id == id)) throw new BuildPaneException("Runner names must produce a unique lowercase id.");
-        string directory = request.InstallDirectory ?? Path.Combine(current.Settings.RunnersDirectory ?? paths.RunnersDirectory, id);
+        string directory = request.InstallDirectory is null ? Path.Combine(current.Settings.RunnersDirectory ?? paths.RunnersDirectory, id) : Path.GetFullPath(request.InstallDirectory);
+        if (directory.Any(char.IsWhiteSpace)) throw new BuildPaneException("Runner installation paths cannot contain whitespace: " + directory);
         RunnerProfile profile = new() { Id = id, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = directory, WorkDirectory = request.WorkDirectory ?? "_work", GitHubUrl = request.GitHubUrl, Labels = request.Labels, RunnerGroup = request.RunnerGroup, Ephemeral = request.Ephemeral };
         if (Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any()) throw new BuildPaneException("Runner installation directory is not empty.");
         bool extracted = false, registered = false, registrationAttempted = false;

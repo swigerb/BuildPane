@@ -45,8 +45,18 @@ public sealed class CommandRevisionTests
         var result = await setup.Tester.RunAsync(["init", "--directory", "bad path"], TestContext.Current.CancellationToken);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(["one", "two"], setup.Manager.Request!.Labels);
-        Assert.Equal("good-path", setup.Manager.Request.InstallDirectory);
+        Assert.Equal(Path.GetFullPath("good-path"), setup.Manager.Request.InstallDirectory);
         Assert.Contains("whitespace", setup.Console.Output);
+    }
+
+    [Fact]
+    public async Task Default_add_leaves_ownership_to_the_manager_and_relative_add_is_absolute()
+    {
+        var setup = new Setup();
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "add", "--repo", "owner/repo"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Null(setup.Manager.Request!.InstallDirectory);
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "add", "--repo", "owner/repo", "--directory", "relative-runner"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(Path.GetFullPath("relative-runner"), setup.Manager.Request!.InstallDirectory);
     }
 
     [Fact]
@@ -72,6 +82,18 @@ public sealed class CommandRevisionTests
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("Downloading", setup.Console.Output);
         Assert.Contains("4/8", setup.Console.Output);
+    }
+
+    [Fact]
+    public async Task Interactive_download_shows_known_percentage()
+    {
+        var setup = new Setup();
+        setup.Console.Interactive().EmitAnsiSequences();
+        setup.Console.Input.PushTextWithEnter("n");
+        setup.Manager.Report = true;
+        var result = await setup.Tester.RunAsync(["runner", "add", "--repo", "owner/repo"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("50%", setup.Console.Output);
     }
 
     private sealed class Setup
@@ -102,11 +124,11 @@ public sealed class CommandRevisionTests
     {
         public AddRunnerRequest? Request { get; private set; }
         public bool Report { get; set; }
-        public Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
+        public async Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             Request = request;
-            if (Report) { progress?.Report(new(ProvisioningStage.Downloading, new(4, 8))); }
-            return Task.FromResult(new ProvisioningResult(new() { Id = request.Name, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = "safe" }, "1", new(HookInstallState.Installed)));
+            if (Report) { progress?.Report(new(ProvisioningStage.Downloading, new(4, 8))); await Task.Delay(300, cancellationToken); }
+            return new ProvisioningResult(new() { Id = request.Name, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = "safe" }, "1", new(HookInstallState.Installed));
         }
         public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<string> UpdateAsync(string runnerId, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)

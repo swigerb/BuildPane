@@ -12,6 +12,42 @@ namespace BuildPane.Tests.Runner;
 public sealed class RunnerMoveTests
 {
     [Fact]
+    public async Task Default_add_then_remove_deletes_owned_installation()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            var manager = new RunnerManager(config, new Downloader(), new Registrar(), new GitHub(), new Hooks(), new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+            await manager.AddAsync(new() { Name = "demo", Scope = RunnerScope.Repository, Target = "o/r" }, cancellationToken: TestContext.Current.CancellationToken);
+            string install = Path.Combine(paths.RunnersDirectory, "demo");
+            Assert.True(Directory.Exists(install));
+            Assert.True(File.Exists(Path.Combine(paths.StateDirectory, "demo.owned")));
+            await manager.RemoveAsync("demo", null, true, TestContext.Current.CancellationToken);
+            Assert.False(Directory.Exists(install));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Manager_rejects_whitespace_before_downloading()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            var downloader = new Downloader();
+            var manager = new RunnerManager(config, downloader, new Registrar(), new GitHub(), new Hooks(), new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+            var error = await Assert.ThrowsAsync<BuildPaneException>(() => manager.AddAsync(new() { Name = "demo", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "bad path") }, cancellationToken: TestContext.Current.CancellationToken));
+            Assert.Contains("whitespace", error.Message);
+            Assert.False(downloader.Downloaded);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Update_retries_a_brief_windows_directory_handle_without_losing_work()
     {
         if (!OperatingSystem.IsWindows()) return;
@@ -24,7 +60,7 @@ public sealed class RunnerMoveTests
             Directory.CreateDirectory(Path.Combine(profile.InstallDirectory, "work"));
             File.WriteAllText(Path.Combine(profile.InstallDirectory, "work", "keep"), "keep");
             await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
-            var downloader = new Downloader();
+            var downloader = new Downloader { Hold = true };
             var manager = new RunnerManager(config, downloader, new Registrar(), new GitHub(), new Hooks(), new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
             try
             {
@@ -41,17 +77,22 @@ public sealed class RunnerMoveTests
 
     private sealed class Downloader : IRunnerDownloader
     {
+        public bool Hold { get; init; }
         public bool Held { get; private set; }
+        public bool Downloaded { get; private set; }
         public Task? Release { get; private set; }
         public Task<RunnerRelease> GetLatestReleaseAsync(CancellationToken cancellationToken = default) => Task.FromResult(new RunnerRelease("2", "test", "runner.zip", new Uri("https://example.test/runner"), 1, ""));
-        public Task<string> DownloadAsync(RunnerRelease release, IProgress<DownloadProgress>? progress = null, CancellationToken cancellationToken = default) => Task.FromResult("archive");
+        public Task<string> DownloadAsync(RunnerRelease release, IProgress<DownloadProgress>? progress = null, CancellationToken cancellationToken = default) { Downloaded = true; return Task.FromResult("archive"); }
         public async Task ExtractAsync(string archivePath, string destinationDirectory, CancellationToken cancellationToken = default)
         {
             Directory.CreateDirectory(destinationDirectory);
             File.WriteAllText(Path.Combine(destinationDirectory, "new"), "new");
-            SafeFileHandle handle = OpenDirectory(destinationDirectory);
-            Held = true;
-            Release = Task.Run(async () => { await Task.Delay(250, cancellationToken); handle.Dispose(); }, cancellationToken);
+            if (Hold)
+            {
+                SafeFileHandle handle = OpenDirectory(destinationDirectory);
+                Held = true;
+                Release = Task.Run(async () => { await Task.Delay(250, cancellationToken); handle.Dispose(); }, cancellationToken);
+            }
             await Task.CompletedTask;
         }
     }

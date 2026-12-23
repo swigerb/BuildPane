@@ -82,7 +82,9 @@ internal static class RegistrationInput
 
     private static async Task<string?> DirectoryAsync(CommandOutput output, string? directory, string name, IAppPaths paths, IConfigStore config, bool wizard, bool interactive, CancellationToken cancellationToken)
     {
-        if (directory is null)
+        bool explicitDirectory = directory is not null;
+        if (directory is not null) directory = Path.GetFullPath(directory);
+        else
         {
             var configuration = await config.LoadAsync(cancellationToken);
             string id = Regex.Replace(name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
@@ -93,9 +95,10 @@ internal static class RegistrationInput
             string message = "Runner installation paths cannot contain whitespace: " + directory;
             if (!wizard || !interactive) throw new BuildPaneException(message);
             output.ErrorLine(message);
-            directory = await output.Console.AskAsync<string>("Runner installation directory without whitespace:", cancellationToken);
+            explicitDirectory = true;
+            directory = Path.GetFullPath(await output.Console.AskAsync<string>("Runner installation directory without whitespace:", cancellationToken));
         }
-        return directory;
+        return explicitDirectory ? directory : null;
     }
 
     internal static async Task<T> ProgressAsync<T>(CommandOutput output, Func<IProgress<ProvisioningProgress>, Task<T>> operation)
@@ -104,7 +107,7 @@ internal static class RegistrationInput
         {
             ProvisioningStage? last = null;
             int lastPercent = -1;
-            return await operation(new Progress<ProvisioningProgress>(value =>
+            return await operation(new Reporter(value =>
             {
                 if (value.Stage == ProvisioningStage.Downloading && value.Download is { } download)
                 {
@@ -134,7 +137,7 @@ internal static class RegistrationInput
         {
             ProgressTask task = context.AddTask("Preparing runner");
             task.IsIndeterminate();
-            var result = await operation(new Progress<ProvisioningProgress>(value =>
+            var result = await operation(new Reporter(value =>
             {
                 task.Description(value.Stage switch
                 {
@@ -149,6 +152,7 @@ internal static class RegistrationInput
                 });
                 if (value.Download is { TotalBytes: > 0 } download)
                 {
+                    task.IsIndeterminate(false);
                     task.MaxValue(download.TotalBytes.Value);
                     task.Value(download.BytesReceived);
                 }
@@ -158,5 +162,10 @@ internal static class RegistrationInput
             task.Value(task.MaxValue);
             return result;
         });
+    }
+
+    private sealed class Reporter(Action<ProvisioningProgress> report) : IProgress<ProvisioningProgress>
+    {
+        public void Report(ProvisioningProgress value) => report(value);
     }
 }
