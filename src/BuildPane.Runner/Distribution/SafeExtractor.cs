@@ -71,7 +71,7 @@ internal static class SafeExtractor
         string[] parts = name.Split('/');
         if (parts.Any(part => part == "..")) throw new BuildPaneException("Unsafe path in runner archive.");
         string path = Path.GetFullPath(Path.Combine([root, .. parts]));
-        if (!path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && path != root) throw new BuildPaneException("Unsafe path in runner archive.");
+        if (!path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) && path != root) throw new BuildPaneException("Unsafe path in runner archive.");
         if (path != root)
         {
             string? parent = Path.GetDirectoryName(path);
@@ -88,7 +88,7 @@ internal static class SafeExtractor
     {
         if (Path.IsPathRooted(target)) throw new BuildPaneException("Unsafe link in runner archive.");
         string resolved = hard ? Target(root, target) : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, target));
-        if (!resolved.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && resolved != root) throw new BuildPaneException("Unsafe link in runner archive.");
+        if (!resolved.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) && resolved != root) throw new BuildPaneException("Unsafe link in runner archive.");
         if (hard) File.CreateHardLink(path, resolved);
         else File.CreateSymbolicLink(path, target);
     }

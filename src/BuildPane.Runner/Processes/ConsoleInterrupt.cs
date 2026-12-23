@@ -8,7 +8,11 @@ internal static partial class ConsoleInterrupt
 {
     internal static (Process Process, StreamReader Output, StreamReader Error) Start(ProcessStartInfo info, ProcessSpec spec)
     {
-        if (OperatingSystem.IsWindows()) info.CreateNewProcessGroup = true;
+        if (OperatingSystem.IsWindows())
+        {
+            info.CreateNewProcessGroup = true;
+            info.KillOnParentExit = true;
+        }
         info.CreateNoWindow = GetConsoleWindow() == IntPtr.Zero;
         var process = new Process { StartInfo = info };
         process.Start();

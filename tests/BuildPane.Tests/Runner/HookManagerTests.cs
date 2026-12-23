@@ -18,9 +18,8 @@ public sealed class HookManagerTests
             var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
             Directory.CreateDirectory(profile.InstallDirectory);
             File.WriteAllText(Path.Combine(profile.InstallDirectory, ".env"), "ACTIONS_RUNNER_HOOK_JOB_STARTED=/old/start\nOTHER=keep\n");
-            var manager = new HookManager(paths, new ProcessRunner());
+            var manager = new HookManager(paths, new Policies());
             HookStatus status = await manager.InstallAsync(profile, TestContext.Current.CancellationToken);
-            if (status.State == HookInstallState.Unsupported) return;
             Assert.Equal(HookInstallState.Installed, status.State);
             Assert.True(status.ChainsExistingHooks);
             Assert.Equal(HookInstallState.Installed, (await manager.InstallAsync(profile, TestContext.Current.CancellationToken)).State);
@@ -29,5 +28,12 @@ public sealed class HookManagerTests
             Assert.Contains("OTHER=keep", File.ReadAllText(Path.Combine(profile.InstallDirectory, ".env")));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    private sealed class Policies : IProcessRunner
+    {
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(new ProcessResult(0, "RemoteSigned", ""));
+        public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
 }

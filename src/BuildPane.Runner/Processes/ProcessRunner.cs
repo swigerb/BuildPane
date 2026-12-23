@@ -37,8 +37,7 @@ public sealed class ProcessRunner : IProcessRunner
         ProcessStartInfo info = Info(spec);
         info.UseShellExecute = false;
         info.CreateNoWindow = true;
-        if (!OperatingSystem.IsWindows()) info.ArgumentList.Insert(0, spec.FileName);
-        if (!OperatingSystem.IsWindows()) { info.FileName = "setsid"; }
+        if (!OperatingSystem.IsWindows()) info.StartDetached = true;
         using var process = new Process { StartInfo = info };
         process.Start();
         return process.Id;

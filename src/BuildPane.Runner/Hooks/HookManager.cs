@@ -89,6 +89,10 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes) : IHo
         if (!File.Exists(startScript) || !File.Exists(endScript)) return Task.FromResult(new HookStatus(HookInstallState.Damaged));
         (string? oldStart, string? oldEnd) = File.Exists(saved) ? ReadSaved(saved) : (null, null);
         bool chained = oldStart is not null || oldEnd is not null;
+        string queue = Path.Combine(paths.EventsDirectory, profile.Id);
+        if (File.ReadAllText(startScript) != HookScripts.Script(profile, queue, HookEventKind.JobStarted, oldStart) ||
+            File.ReadAllText(endScript) != HookScripts.Script(profile, queue, HookEventKind.JobCompleted, oldEnd))
+            return Task.FromResult(new HookStatus(HookInstallState.Damaged, chained));
         return Task.FromResult(new HookStatus(HookInstallState.Installed, chained, chained ? "Existing hooks are chained; their failures no longer block jobs." : null));
     }
 

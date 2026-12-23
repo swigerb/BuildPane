@@ -29,8 +29,7 @@ internal sealed class ManagedProcess : IManagedProcess
         }
         else
         {
-            info.ArgumentList.Insert(0, spec.FileName);
-            info.FileName = "setsid";
+            info.StartDetached = true;
             process = new Process { StartInfo = info };
             process.Start();
             stdout = process.StandardOutput;

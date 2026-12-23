@@ -66,6 +66,7 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         string temporary = profile.InstallDirectory + "." + Guid.NewGuid().ToString("N");
         string backup = profile.InstallDirectory + ".backup-" + Guid.NewGuid().ToString("N");
         await downloader.ExtractAsync(archive, temporary, cancellationToken);
+        bool installed = false;
         try
         {
             Directory.Move(profile.InstallDirectory, backup);
@@ -77,6 +78,7 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
                 else if (Directory.Exists(source)) Directory.Move(source, destination);
             }
             Directory.Move(temporary, profile.InstallDirectory);
+            installed = true;
             return release.Version;
         }
         catch
@@ -84,6 +86,6 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             if (Directory.Exists(backup) && !Directory.Exists(profile.InstallDirectory)) Directory.Move(backup, profile.InstallDirectory);
             throw;
         }
-        finally { if (Directory.Exists(temporary)) Directory.Delete(temporary, true); if (Directory.Exists(backup) && Directory.Exists(profile.InstallDirectory)) Directory.Delete(backup, true); }
+        finally { if (Directory.Exists(temporary)) Directory.Delete(temporary, true); if (installed && Directory.Exists(backup)) Directory.Delete(backup, true); }
     }
 }
