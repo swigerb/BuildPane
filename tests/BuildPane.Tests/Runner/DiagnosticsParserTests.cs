@@ -1,0 +1,20 @@
+using BuildPane.Core.Models;
+using BuildPane.Runner.Diagnostics;
+
+namespace BuildPane.Tests.Runner;
+
+public sealed class DiagnosticsParserTests
+{
+    [Fact]
+    public void Parses_listener_and_worker_state_without_trusting_unrecognized_text()
+    {
+        var parser = new DiagnosticsParser();
+        Assert.IsType<ListeningSignal>(parser.ParseOutput("2026-12-23 20:53:48Z: Listening for Jobs"));
+        Assert.Equal(JobResult.Failed, Assert.IsType<JobCompletedSignal>(parser.ParseOutput("2026-12-23 20:55:10Z: Job build completed with result: Failed")).Result);
+        Assert.IsType<RegistrationLostSignal>(parser.ParseOutput("registration has been deleted from the server"));
+        Assert.Null(parser.ParseOutput("nothing"));
+        var worker = parser.CreateWorkerLogParser();
+        Assert.Equal("Run tests", Assert.IsType<StepStartedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:05Z INFO StepsRunner] Processing step: DisplayName='Run tests'"))).Name);
+        Assert.Equal(StepStatus.Failed, Assert.IsType<StepCompletedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:09Z INFO StepsRunner] Step result: Failed"))).Status);
+    }
+}
