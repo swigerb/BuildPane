@@ -169,6 +169,92 @@ public sealed class RunnerBridgeTests
     }
 
     [Fact]
+    public async Task Late_source_completion_after_server_shutdown_does_not_fault()
+    {
+        var paths = new TestPaths();
+        var source = new TestSource();
+        var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+        using var stop = new CancellationTokenSource();
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, args) =>
+        {
+            if (args.Exception.InnerExceptions.Any(error => error is ObjectDisposedException &&
+                error.StackTrace?.Contains(nameof(BridgeServer), StringComparison.Ordinal) == true))
+            {
+                args.SetObserved();
+                observed.TrySetResult();
+            }
+        };
+        TaskScheduler.UnobservedTaskException += handler;
+        try
+        {
+            Task server = bridge.ServeAsync(source, stop.Token);
+            var connection = await WaitForConnection(bridge);
+            await connection.Source!.DisposeAsync();
+            stop.Cancel();
+            await server;
+            source.Complete("late");
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                await Task.WhenAny(observed.Task, Task.Delay(100, TestContext.Current.CancellationToken));
+            }
+            Assert.False(observed.Task.IsCompleted);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= handler;
+            paths.Delete();
+        }
+    }
+
+    [Fact]
+    public async Task Client_background_fault_after_detach_is_awaited_before_cancellation_is_disposed()
+    {
+        var paths = new TestPaths();
+        var source = new DelayedFaultSource();
+        var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+        using var stop = new CancellationTokenSource();
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, args) =>
+        {
+            if (args.Exception.InnerExceptions.Any(error => error is ObjectDisposedException &&
+                error.StackTrace?.Contains(nameof(BridgeServer), StringComparison.Ordinal) == true))
+            {
+                args.SetObserved();
+                observed.TrySetResult();
+            }
+        };
+        TaskScheduler.UnobservedTaskException += handler;
+        try
+        {
+            Task server = bridge.ServeAsync(source, stop.Token);
+            var connection = await WaitForConnection(bridge);
+            await source.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await connection.Source!.DisposeAsync();
+            stop.Cancel();
+            await server;
+            source.Fault.TrySetResult();
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                await Task.WhenAny(observed.Task, Task.Delay(100, TestContext.Current.CancellationToken));
+            }
+            Assert.False(observed.Task.IsCompleted);
+        }
+        finally
+        {
+            source.Fault.TrySetResult();
+            TaskScheduler.UnobservedTaskException -= handler;
+            paths.Delete();
+        }
+    }
+
+    [Fact]
     public async Task Ninth_client_is_rejected_without_blocking_accepts()
     {
         var paths = new TestPaths();
@@ -269,6 +355,26 @@ internal sealed class TestSource : IDashboardSource
         LastCommand = command;
         return Task.FromResult(new DashboardCommandResult(true));
     }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+internal sealed class DelayedFaultSource : IDashboardSource
+{
+    internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource Fault { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public DashboardMode Mode => DashboardMode.Local;
+    public DashboardSnapshot Current { get; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
+        Version = "1.0", ProcessId = 42 };
+    public Task<string?> Completion { get; } = new TaskCompletionSource<string?>().Task;
+    public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        Started.TrySetResult();
+        await Fault.Task;
+        if (Fault.Task.IsCompletedSuccessfully) throw new IOException("Delayed log failure.");
+        yield break;
+    }
+    public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new DashboardCommandResult(true));
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
