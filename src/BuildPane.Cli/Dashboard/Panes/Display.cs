@@ -28,9 +28,14 @@ internal static class Display
     public static string Number(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
     public static string Percent(double? value) => value.HasValue ? FormattableString.Invariant($"{value.Value:0}%") : "--";
     public static string Sha(string? value) => value is null ? "-" : value.Length > 7 ? value[..7] : value;
+    public static string Bytes(long value) => value >= 1_073_741_824 ? FormattableString.Invariant($"{value / 1_073_741_824d:0.#}GiB")
+        : value >= 1_048_576 ? FormattableString.Invariant($"{value / 1_048_576d:0.#}MiB")
+        : value >= 1024 ? FormattableString.Invariant($"{value / 1024d:0.#}KiB") : FormattableString.Invariant($"{value}B");
     public static double? MemoryPercent(HostMetricsSnapshot host) => host.MemoryTotalBytes is > 0 && host.MemoryUsedBytes.HasValue
         ? 100d * host.MemoryUsedBytes.Value / host.MemoryTotalBytes.Value : null;
     public static string Memory(HostMetricsSnapshot host) => Percent(MemoryPercent(host));
+    public static string MemoryCompact(HostMetricsSnapshot host) => host.MemoryUsedBytes is long used && host.MemoryTotalBytes is long total
+        ? $"{Bytes(used)}/{Bytes(total)}" : Memory(host);
     public static string Disk(HostMetricsSnapshot host) => host.Disks.Count > 0 && host.Disks[0].TotalBytes > 0
         ? Percent(100d * host.Disks[0].FreeBytes / host.Disks[0].TotalBytes) : "--";
 
@@ -52,13 +57,23 @@ internal static class Display
         _ => Color.Grey,
     };
 
+    public static string StatusIcon(RunnerStatus status) => status switch
+    {
+        RunnerStatus.Listening => "●",
+        RunnerStatus.Busy or RunnerStatus.Draining => "⚙",
+        RunnerStatus.Recycling => "↻",
+        RunnerStatus.Stopped or RunnerStatus.BackingOff or RunnerStatus.NeedsRegistration or RunnerStatus.Faulted => "✖",
+        _ => "·",
+    };
+
     public static string Step(StepStatus status, DateTimeOffset now) => status switch
     {
         StepStatus.Running => Spinner(now),
         StepStatus.Succeeded => "✓",
         StepStatus.Failed => "✖",
         StepStatus.Canceled => "×",
-        _ => "·",
+        StepStatus.Skipped => "·",
+        _ => "?",
     };
 
     private static string Spinner(DateTimeOffset now)

@@ -25,7 +25,7 @@ public sealed class DashboardTests
         {
             DashboardSnapshot snapshot = Snapshot(scenario);
             var view = new DashboardViewState { Mode = DashboardMode.Attached };
-            view.Logs.Add(new LogEntry(1, Now, "first", LogSource.Stdout, LogSeverity.Warning, "warning [bold]not markup[/] \u001b[31mred\u001b[0m"));
+            PopulateLogs(view);
             if (scenario == "history")
             {
                 view.ToggleHistory();
@@ -55,7 +55,11 @@ public sealed class DashboardTests
             Assert.DoesNotContain("~", lines[^1]);
             Assert.DoesNotContain("\u001b", output);
             Assert.DoesNotContain("[31m", output);
-            if (scenario is "idle" or "building" or "failed" or "multi" or "long")
+            if (scenario is "idle" or "building" or "multi" or "long")
+            {
+                Assert.Contains("warning [bold]not markup[/] red", output);
+            }
+            if (scenario == "failed")
             {
                 Assert.Contains("warning [bold]not markup[/] red", output);
             }
@@ -77,18 +81,75 @@ public sealed class DashboardTests
             }
             if (width >= 80 && scenario is "building" or "long")
             {
-                Assert.Contains("Checkout", output);
+                Assert.Contains("Run tests", output);
             }
             if (width == 60 && scenario == "building")
             {
-                Assert.Contains("Actor: octocat", output);
+                Assert.Contains("octocat", output);
             }
             if (scenario == "failed")
             {
                 Assert.Contains("[PAUSED]", output);
                 Assert.Contains("WARN/ERR", output);
             }
+            if (scenario == "building" && width is 80 or 160)
+            {
+                int minimum = width == 80 ? 5 : 15;
+                Assert.True(lines.Count(line => line.Contains("20:00:00", StringComparison.Ordinal)) >= minimum);
+                Assert.Contains("Run tests", output);
+                Assert.DoesNotContain(" 00:00 ", output);
+                if (width == 80)
+                {
+                    Assert.Contains("+6 more", output);
+                }
+                else
+                {
+                    Assert.Contains("Checkout", output);
+                    Assert.Contains("Publish artifacts", output);
+                }
+            }
         }
+    }
+
+    [Fact]
+    public void Panels_and_gauges_fall_back_to_ascii_when_unicode_is_unavailable()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        var view = new DashboardViewState();
+        PopulateLogs(view);
+        var console = new TestConsole().Width(160).Height(45).SupportsUnicode(false);
+        console.Write(DashboardView.Render(snapshot, view, 160, 45, Now));
+        string output = console.Output;
+        Assert.Contains("+", output);
+        Assert.Contains("###", output);
+        Assert.DoesNotContain("╭", output);
+        Assert.DoesNotContain("█", output);
+    }
+
+    [Fact]
+    public void Active_step_stays_visible_when_the_window_is_small()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        var view = new DashboardViewState();
+        PopulateLogs(view);
+        string output = Frame(snapshot, view, 60, 20);
+        Assert.Contains("Run tests", output);
+        Assert.Contains("+6 more", output);
+        Assert.DoesNotContain("Checkout", output);
+        Assert.DoesNotContain("Publish artifacts", output);
+    }
+
+    [Fact]
+    public void Unrecognized_step_results_are_dim_unknowns_not_passes()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob!;
+        JobStep[] steps = job.Steps.ToArray();
+        steps[2] = steps[2] with { Status = (StepStatus)999, CompletedAt = null };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job with { Steps = steps } }] };
+        string output = Frame(snapshot, new DashboardViewState(), 160, 45);
+        Assert.Contains("? Build solution", output);
     }
 
     [Fact]
@@ -211,9 +272,14 @@ public sealed class DashboardTests
             Repository = "octo/api", Workflow = "CI", Branch = "feature/[green]safe[/]", CommitSha = "abcdef12345678",
             Actor = "octocat", StartedAt = Now.AddMinutes(-1),
             Steps = [
-                new JobStep(1, "Checkout", StepStatus.Succeeded, Now.AddSeconds(-50), Now.AddSeconds(-45)),
-                new JobStep(2, "Run tests", StepStatus.Running, Now.AddSeconds(-30)),
-                new JobStep(3, "Cleanup", StepStatus.Skipped, Now.AddSeconds(-20), Now.AddSeconds(-20)),
+                new JobStep(1, "Checkout", StepStatus.Succeeded, Now.AddSeconds(-55), Now.AddSeconds(-50)),
+                new JobStep(2, "Restore dependencies", StepStatus.Succeeded, Now.AddSeconds(-49), Now.AddSeconds(-40)),
+                new JobStep(3, "Build solution", StepStatus.Succeeded, Now.AddSeconds(-39), Now.AddSeconds(-31)),
+                new JobStep(4, "Run tests", StepStatus.Running, Now.AddSeconds(-30)),
+                new JobStep(5, "Upload reports", StepStatus.Skipped, Now.AddSeconds(-20), Now.AddSeconds(-20)),
+                new JobStep(6, "Publish artifacts", StepStatus.Skipped, Now.AddSeconds(-19), Now.AddSeconds(-19)),
+                new JobStep(7, "Cleanup", StepStatus.Skipped, Now.AddSeconds(-18), Now.AddSeconds(-18)),
+                new JobStep(8, "Post job", StepStatus.Skipped, Now.AddSeconds(-17), Now.AddSeconds(-17)),
             ],
         };
         var runner = new RunnerState
@@ -234,19 +300,44 @@ public sealed class DashboardTests
             runner = runner with { CurrentJob = job with { JobName = new string('x', 300), Branch = new string('y', 250) } };
         }
         var second = runner with { RunnerId = "second", Name = "second", Status = RunnerStatus.Listening, CurrentJob = null };
-        var recent = job with { StartedAt = Now.AddMinutes(-11), CompletedAt = Now.AddMinutes(-10), Result = JobResult.Failed };
+        var third = runner with { RunnerId = "third", Name = "third", Status = RunnerStatus.Faulted, CurrentJob = null };
+        JobExecution[] recent = Enumerable.Range(0, 6).Select(index => job with
+        {
+            Id = new Guid(index + 1, 0, 0, new byte[8]), RunnerId = index % 2 == 0 ? "first" : "second",
+            JobName = index % 2 == 0 ? "build" : "test", StartedAt = Now.AddMinutes(-11 - index * 8),
+            CompletedAt = Now.AddMinutes(-10 - index * 8),
+            Result = index == 1 ? JobResult.Failed : index == 4 ? JobResult.Canceled : JobResult.Succeeded,
+        }).ToArray();
         return new DashboardSnapshot
         {
             CapturedAt = Now, StartedAt = Now.AddHours(-2), Version = "1.2.3", ProcessId = 42,
-            Runners = scenario is "multi" or "history" ? [runner, second] : [runner],
-            RecentRuns = [recent],
+            Runners = scenario is "multi" or "history" or "building" ? [runner, second, third] : [runner],
+            RecentRuns = recent,
             Host = new HostMetricsSnapshot
             {
-                SampledAt = Now, CpuPercent = 91, MemoryUsedBytes = 75, MemoryTotalBytes = 100,
+                SampledAt = Now, CpuPercent = 91, MemoryUsedBytes = 12L * 1024 * 1024 * 1024, MemoryTotalBytes = 16L * 1024 * 1024 * 1024,
                 Disks = [new DiskMetrics("_work", 8, 100, true)],
             },
             Totals = new RunHistorySummary { TotalRuns = 10, Succeeded = 8, Failed = 2, LinuxEquivalentMinutesSaved = 123.45m },
         };
+    }
+
+    private static void PopulateLogs(DashboardViewState view)
+    {
+        string[] messages = [
+            "Listening for Jobs", "Runner connected to GitHub", "Running job: build", "Preparing workflow directory",
+            "Checking out octo/api", "Fetching refs and objects", "Restoring .NET dependencies", "Cache hit: nuget",
+            "Building BuildPane.slnx", "Build succeeded: 0 warnings", "Starting test runner", "warning: retrying a flaky network test",
+            "Test assembly: BuildPane.Tests", "Passed: 32 tests", "Uploading diagnostics", "Collecting test results",
+            "Publishing artifacts", "error: optional artifact was not found", "Continuing job after warning",
+            "Cleaning temporary output", "Runner heartbeat received", "Job still running", "Waiting for final step",
+        ];
+        for (int index = 1; index <= 24; index++)
+        {
+            string text = index == 24 ? "warning [bold]not markup[/] \u001b[31mred\u001b[0m" : messages[index - 1];
+            view.Logs.Add(new LogEntry(index, Now, "first", LogSource.Stdout,
+                index is 12 or 24 ? LogSeverity.Warning : index == 18 ? LogSeverity.Error : LogSeverity.Info, text));
+        }
     }
 
     private static void WriteFrame(int width, int height, string scenario, string output)

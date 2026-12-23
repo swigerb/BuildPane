@@ -15,7 +15,10 @@ public static class DashboardView
         int headerHeight = Math.Min(3, height);
         int footerHeight = height > 3 ? 1 : 0;
         int remaining = height - headerHeight - footerHeight;
-        int logHeight = remaining >= 8 ? Math.Clamp(height / 5, 5, 10) : remaining >= 4 ? 3 : 0;
+        int logHeight = remaining >= 8
+            ? width < 75 ? Math.Min(7, remaining - 5) : width < 120 ? Math.Min(11, remaining - 5)
+                : Math.Clamp(height / 2, 8, 17)
+            : remaining >= 4 ? 3 : 0;
         int mainHeight = remaining - logHeight;
         var root = new Layout("root");
         var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width)).Size(headerHeight) };
@@ -34,7 +37,7 @@ public static class DashboardView
             {
                 int left = (int)Math.Round(width * 0.6);
                 main.SplitColumns(
-                    new Layout("job", JobPane.Render(snapshot, view, mainHeight, false)).Size(left),
+                    new Layout("job", JobPane.Render(snapshot, view, mainHeight, false, width)).Size(left),
                     new Layout("fleet", FleetPane.Render(snapshot, view, mainHeight)).Size(width - left));
             }
             else
