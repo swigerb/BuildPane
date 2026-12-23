@@ -8,6 +8,8 @@ namespace BuildPane.Platform.Ipc;
 
 internal static class BridgeTransport
 {
+    internal const int Backlog = 128;
+
     internal static string PipeName(string dataDirectory) =>
         "buildpane-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(dataDirectory)))).ToLowerInvariant()[..32];
 
@@ -68,7 +70,7 @@ internal static class BridgeTransport
         {
             socket.Bind(new UnixDomainSocketEndPoint(path));
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            socket.Listen(8);
+            socket.Listen(Backlog);
             return socket;
         }
         catch { socket.Dispose(); throw; }

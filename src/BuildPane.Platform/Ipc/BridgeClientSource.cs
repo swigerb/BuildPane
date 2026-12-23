@@ -38,8 +38,7 @@ internal sealed class BridgeClientSource : IDashboardSource
             if (answer is RejectedMessage rejected)
             {
                 await stream.DisposeAsync();
-                return new BridgeConnection(rejected.Reason == BridgeServer.CapacityMessage
-                    ? BridgeConnectStatus.Busy : BridgeConnectStatus.IncompatibleVersion, Message: rejected.Reason);
+                return new BridgeConnection(RejectionStatus(rejected), Message: rejected.Reason);
             }
             if (answer is not WelcomeMessage welcome || welcome.ProtocolVersion != BridgeProtocol.Version)
                 throw new InvalidDataException("The daemon did not send a compatible welcome.");
@@ -55,6 +54,9 @@ internal sealed class BridgeClientSource : IDashboardSource
             throw;
         }
     }
+
+    internal static BridgeConnectStatus RejectionStatus(RejectedMessage rejected) =>
+        rejected.ProtocolVersion == BridgeProtocol.Version ? BridgeConnectStatus.Busy : BridgeConnectStatus.IncompatibleVersion;
 
     public async IAsyncEnumerable<LogEntry> ReadLogsAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {

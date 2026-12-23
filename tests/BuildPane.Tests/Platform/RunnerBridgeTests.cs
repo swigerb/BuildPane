@@ -27,6 +27,39 @@ public sealed class RunnerBridgeTests
     }
 
     [Fact]
+    public async Task Unix_socket_backlog_accepts_a_burst_before_the_server_reads()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Skip("Unix socket backlog is only applicable on Unix.");
+        var paths = new TestPaths();
+        try
+        {
+            paths.EnsureCreated();
+            using var listener = BridgeTransport.Listen(paths.RuntimeDirectory);
+            Assert.True(BridgeTransport.Backlog >= 128);
+            var clients = new List<Socket>();
+            try
+            {
+                for (int i = 0; i < 32; i++)
+                {
+                    var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+                    clients.Add(client);
+                    await client.ConnectAsync(new UnixDomainSocketEndPoint(BridgeTransport.SocketPath(paths.RuntimeDirectory)), TestContext.Current.CancellationToken).AsTask()
+                        .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+                }
+            }
+            finally { foreach (var client in clients) client.Dispose(); }
+        }
+        finally { paths.Delete(); }
+    }
+
+    [Fact]
+    public void Rejection_status_is_based_on_protocol_version_not_message_text()
+    {
+        Assert.Equal(BridgeConnectStatus.Busy, BridgeClientSource.RejectionStatus(new RejectedMessage(BridgeProtocol.Version, "1", "arbitrary wording")));
+        Assert.Equal(BridgeConnectStatus.IncompatibleVersion, BridgeClientSource.RejectionStatus(new RejectedMessage(999, "1", BridgeServer.CapacityMessage)));
+    }
+
+    [Fact]
     public async Task Connect_detach_reconnect_commands_and_logs_do_not_stop_source()
     {
         var paths = new TestPaths();
