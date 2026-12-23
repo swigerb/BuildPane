@@ -6,6 +6,7 @@
     <Project Path="src/BuildPane.Runner/BuildPane.Runner.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/BuildPane.FakeListener/BuildPane.FakeListener.csproj" />
     <Project Path="tests/BuildPane.Tests/BuildPane.Tests.csproj" />
   </Folder>
 </Solution>

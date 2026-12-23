@@ -1,0 +1,2 @@
+Failed to create a session. The runner registration has been deleted from the server, please re-configure.
+The runner no longer exists on the server. Please reconfigure the runner.
