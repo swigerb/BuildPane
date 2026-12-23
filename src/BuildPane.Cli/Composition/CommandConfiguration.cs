@@ -10,6 +10,7 @@ public static class CommandConfiguration
     {
         config.SetApplicationName("buildpane");
         config.SetApplicationVersion(ApplicationVersion.Value);
+        config.UseStrictParsing();
         config.SetExceptionHandler((error, _) =>
         {
             Console.Error.WriteLine(error.Message);

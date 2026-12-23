@@ -130,6 +130,7 @@ public sealed class CommandTests
         setup.Console.Input.PushTextWithEnter("owner/repo");
         setup.Console.Input.PushTextWithEnter("wizard");
         setup.Console.Input.PushTextWithEnter("n");
+        setup.Console.Input.PushTextWithEnter("");
         setup.Console.Input.PushTextWithEnter("n");
         setup.Console.Input.PushTextWithEnter("n");
         var result = await setup.Tester.RunAsync(["init"], TestContext.Current.CancellationToken);

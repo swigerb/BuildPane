@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using BuildPane.Cli.Composition;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -18,7 +19,7 @@ internal static class RegistrationInput
         return null;
     }
 
-    internal static async Task<AddRunnerRequest> RequestAsync(CommandOutput output, AddSettings settings, IGitHubClient github, bool wizard, CancellationToken cancellationToken)
+    internal static async Task<AddRunnerRequest> RequestAsync(CommandOutput output, AddSettings settings, IGitHubClient github, IAppPaths paths, IConfigStore config, bool wizard, CancellationToken cancellationToken)
     {
         bool interactive = CommandHelpers.Interactive(output);
         string? target = settings.Organization ?? settings.Target;
@@ -37,6 +38,7 @@ internal static class RegistrationInput
         string name = settings.Name ?? (wizard && interactive ? await output.Console.AskAsync<string>("Runner name:", cancellationToken)
             : target is not null ? target.Split('/')[^1] : throw new BuildPaneException("A runner name or target is required."));
         target = CommandHelpers.Required(target, "A repository (owner/repo) or organization is required. Use --repo or --org.");
+        string? directory = await DirectoryAsync(output, settings.Directory, name, paths, config, wizard, interactive, cancellationToken);
         if (scope == RunnerScope.Repository)
         {
             var visibility = await github.GetVisibilityAsync(target, settings.GitHubUrl, cancellationToken);
@@ -51,13 +53,19 @@ internal static class RegistrationInput
                 }
                 else output.ErrorLine(warning);
             }
+            else if (visibility == RepositoryVisibility.Unknown)
+                output.ErrorLine("Repository visibility is unknown. Use a private repository you trust; public repositories can execute untrusted code on this machine.");
         }
+        else output.ErrorLine("Organization registration can receive jobs from repositories in that organization. Use only organizations you trust.");
         bool ephemeral = settings.Ephemeral;
         if (wizard && interactive && !ephemeral)
             ephemeral = await output.Console.ConfirmAsync("Recycle this runner after one job (ephemeral)? Unattended recycling requires authenticated gh.", false, cancellationToken);
         if (ephemeral && !interactive) output.ErrorLine("Ephemeral runners require authenticated gh for unattended recycling.");
+        string? labels = settings.Labels;
+        if (wizard && interactive && labels is null)
+            labels = await output.Console.PromptAsync(new TextPrompt<string>("Runner labels (comma-separated, optional):").AllowEmpty(), cancellationToken);
         SecretValue? token = await TokenAsync(output, settings.TokenStdin, cancellationToken);
-        if (token is null && wizard && interactive && !settings.TokenStdin &&
+        if (token is null && interactive && !settings.TokenStdin &&
             await output.Console.ConfirmAsync("Enter a registration token manually? Otherwise authenticated gh is used.", false, cancellationToken))
         {
             var prompt = new TextPrompt<string>("Registration token:").Secret();
@@ -66,9 +74,89 @@ internal static class RegistrationInput
         return new()
         {
             Name = name, Scope = scope, Target = target, GitHubUrl = settings.GitHubUrl,
-            Labels = settings.Labels?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [],
-            RunnerGroup = settings.Group, InstallDirectory = settings.Directory, WorkDirectory = settings.WorkDirectory,
+            Labels = labels?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [],
+            RunnerGroup = settings.Group, InstallDirectory = directory, WorkDirectory = settings.WorkDirectory,
             Ephemeral = ephemeral, Replace = settings.Replace, RegistrationToken = token,
         };
+    }
+
+    private static async Task<string?> DirectoryAsync(CommandOutput output, string? directory, string name, IAppPaths paths, IConfigStore config, bool wizard, bool interactive, CancellationToken cancellationToken)
+    {
+        if (directory is null)
+        {
+            var configuration = await config.LoadAsync(cancellationToken);
+            string id = Regex.Replace(name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+            directory = Path.Combine(configuration.Settings.RunnersDirectory ?? paths.RunnersDirectory, id);
+        }
+        while (directory.Any(char.IsWhiteSpace))
+        {
+            string message = "Runner installation paths cannot contain whitespace: " + directory;
+            if (!wizard || !interactive) throw new BuildPaneException(message);
+            output.ErrorLine(message);
+            directory = await output.Console.AskAsync<string>("Runner installation directory without whitespace:", cancellationToken);
+        }
+        return directory;
+    }
+
+    internal static async Task<T> ProgressAsync<T>(CommandOutput output, Func<IProgress<ProvisioningProgress>, Task<T>> operation)
+    {
+        if (!CommandHelpers.Interactive(output))
+        {
+            ProvisioningStage? last = null;
+            int lastPercent = -1;
+            return await operation(new Progress<ProvisioningProgress>(value =>
+            {
+                if (value.Stage == ProvisioningStage.Downloading && value.Download is { } download)
+                {
+                    int percent = download.TotalBytes is > 0 ? (int)Math.Clamp(download.BytesReceived * 100 / download.TotalBytes.Value, 0, 100) : -1;
+                    if (percent >= 0 && percent / 10 == lastPercent / 10) return;
+                    if (percent >= 0) lastPercent = percent;
+                    output.Line(download.TotalBytes is { } total ? $"Downloading: {download.BytesReceived}/{total} bytes" : $"Downloading: {download.BytesReceived} bytes");
+                }
+                else if (last != value.Stage)
+                {
+                    last = value.Stage;
+                    output.Line(value.Stage switch
+                    {
+                        ProvisioningStage.ResolvingRelease => "Resolving runner release...",
+                        ProvisioningStage.Downloading => "Downloading runner...",
+                        ProvisioningStage.Verifying => "Verifying runner archive...",
+                        ProvisioningStage.Extracting => "Extracting runner...",
+                        ProvisioningStage.Registering => "Registering runner...",
+                        ProvisioningStage.InstallingHooks => "Installing hooks...",
+                        ProvisioningStage.SavingConfiguration => "Saving configuration...",
+                        _ => value.Stage.ToString(),
+                    });
+                }
+            }));
+        }
+        return await output.Console.Progress().AutoClear(false).Columns(new TaskDescriptionColumn(), new ProgressBarColumn(), new PercentageColumn()).StartAsync(async context =>
+        {
+            ProgressTask task = context.AddTask("Preparing runner");
+            task.IsIndeterminate();
+            var result = await operation(new Progress<ProvisioningProgress>(value =>
+            {
+                task.Description(value.Stage switch
+                {
+                    ProvisioningStage.ResolvingRelease => "Resolving runner release",
+                    ProvisioningStage.Downloading => "Downloading runner",
+                    ProvisioningStage.Verifying => "Verifying runner archive",
+                    ProvisioningStage.Extracting => "Extracting runner",
+                    ProvisioningStage.Registering => "Registering runner",
+                    ProvisioningStage.InstallingHooks => "Installing hooks",
+                    ProvisioningStage.SavingConfiguration => "Saving configuration",
+                    _ => value.Stage.ToString(),
+                });
+                if (value.Download is { TotalBytes: > 0 } download)
+                {
+                    task.MaxValue(download.TotalBytes.Value);
+                    task.Value(download.BytesReceived);
+                }
+                if (value.Stage != ProvisioningStage.Downloading) task.IsIndeterminate();
+            }));
+            task.IsIndeterminate(false);
+            task.Value(task.MaxValue);
+            return result;
+        });
     }
 }

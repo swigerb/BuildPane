@@ -1,4 +1,5 @@
 using BuildPane.Cli.Composition;
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using Spectre.Console;
@@ -27,10 +28,11 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
             }
             if (summary.Repositories.Count > 0)
             {
-                Output.Table(["Repository", "Runs", "Succeeded", "Failed"], summary.Repositories.Select(repository =>
-                    new string?[] { repository.Repository ?? "(unknown)", repository.TotalRuns.ToString(), repository.Succeeded.ToString(), repository.Failed.ToString() }));
-                var chart = new BarChart().Width(60);
-                foreach (var repository in summary.Repositories) chart.AddItem(repository.Repository ?? "(unknown)", repository.TotalRuns, Color.Cyan1);
+                Output.Table(["Repository", "Runs", "Succeeded", "Failed", "Average", "Minutes saved"], summary.Repositories.Select(repository =>
+                    new string?[] { repository.Repository ?? "(unknown)", repository.TotalRuns.ToString(), repository.Succeeded.ToString(), repository.Failed.ToString(),
+                        CommandHelpers.Duration(repository.AverageDuration), repository.LinuxEquivalentMinutesSaved.ToString("0.##") }));
+                var chart = new BarChart().Width(Math.Max(10, Math.Min(60, Output.Console.Profile.Width - 4)));
+                foreach (var repository in summary.Repositories) chart.AddItem(Markup.Escape(PaneContent.Clean(repository.Repository ?? "(unknown)")), repository.TotalRuns, Color.Cyan1);
                 Output.Console.Write(chart);
             }
         }
