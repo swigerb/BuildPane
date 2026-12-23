@@ -5,7 +5,7 @@ namespace BuildPane.Core.Redaction;
 
 public sealed class SecretRedactor : ISecretRedactor
 {
-    private const string QuotedOrBare = """(?:\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]+(?:,[^\s,;]+)*)""";
+    private const string QuotedOrBare = """(?:\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]+)""";
     private static readonly Regex Patterns = new(
         @"(?<url>\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s?#]+@|"
         + @"(?<authorization>\bauthorization(?:\\?[""'])?[ \t]*[:=][ \t]*)(?:(?<scheme>Bearer|Basic|token|Digest|Negotiate|OAuth)[ \t]+)?(?<credential>" + QuotedOrBare + @")|"
@@ -53,7 +53,32 @@ public sealed class SecretRedactor : ISecretRedactor
         }
         foreach (string secret in known)
             text = text.Replace(secret, "***", StringComparison.Ordinal);
-        return Patterns.Replace(text, match =>
+        var result = new System.Text.StringBuilder(text.Length);
+        int position = 0;
+        for (var match = Patterns.Match(text); match.Success; match = Patterns.Match(text, position))
+        {
+            result.Append(text, position, match.Index - position).Append(Replacement(match));
+            position = match.Index + match.Length;
+            if (match.Groups["key"].Success || match.Groups["option"].Success || match.Groups["authorization"].Success)
+                position = SkipCommaContinuations(text, position);
+        }
+        return result.Append(text, position, text.Length - position).ToString();
+    }
+
+    private static int SkipCommaContinuations(string text, int position)
+    {
+        while (position + 1 < text.Length && text[position] == ',')
+        {
+            int end = position + 1;
+            while (end < text.Length && text[end] is not (',' or ';') && !char.IsWhiteSpace(text[end])) end++;
+            if (end == position + 1 || CommaAssignment.IsMatch(text[position..end])) break;
+            position = end;
+        }
+        return position;
+    }
+
+    private static string Replacement(Match match)
+    {
         {
             if (match.Groups["url"].Success) return match.Groups["url"].Value + "***@";
             if (match.Groups["authorization"].Success)
@@ -64,7 +89,7 @@ public sealed class SecretRedactor : ISecretRedactor
                 return match.Groups["option"].Value + MaskValue(match.Groups["optionValue"].Value);
             if (match.Groups["bearer"].Success) return match.Groups["bearer"].Value + "***";
             return "***";
-        });
+        }
     }
 
     public void AddSecret(string secret) => Add(secret, registered);
