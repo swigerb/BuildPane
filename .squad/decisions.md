@@ -182,3 +182,12 @@ All below `src/BuildPane.Platform/`.
 - That an empty `Step result:` means success, and how quickly `_diag/pages` is flushed; both are inferred from source.
 - Whether a daemon started by a finished scheduled task survives, and the systemd and launchd stop settings.
 - Single-file publishing for the other five platforms.
+
+### 2026-12-23: Sessions and pull requests
+**By:** swigerb
+**What:** Each member works in its own visible app session with its own worktree and branch, and delivers through pull requests that are merged as soon as they are ready. This replaces the shared-worktree rules in the design's "Rules for parallel work"; file ownership still applies.
+
+- Branch from `origin/main`. Keep pull requests focused; rebase or merge `origin/main` before asking for a merge.
+- The Coordinator merges, after a green Release build and tests (and green CI once `ci.yml` exists) and the Lead's review. Authors do not merge their own pull requests.
+- Commit with the repository's configured noreply address; GitHub rejects private addresses.
+- `.squad/decisions/inbox/` is not tracked, so put team-relevant decisions in the pull request description.
