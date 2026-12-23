@@ -4,7 +4,8 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class StatusCommand(CommandOutput outputService, IConfigStore config, IRunnerBridge bridge, IHostMetricsProvider metrics) : BuildPaneCommand<OutputSettings>(outputService)
+public sealed class StatusCommand(CommandOutput outputService, IConfigStore config, IRunnerBridge bridge, IHostMetricsProvider metrics,
+    IAppPaths paths, TimeProvider time) : BuildPaneCommand<OutputSettings>(outputService)
 {
     protected override async Task<int> RunAsync(OutputSettings settings, CancellationToken cancellationToken)
     {
@@ -14,26 +15,37 @@ public sealed class StatusCommand(CommandOutput outputService, IConfigStore conf
             throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.");
         await using IDashboardSource? source = connection.Source;
         var snapshot = source?.Current;
-        if (snapshot is null)
+        if (snapshot?.Host is not { } currentHost || currentHost.CpuPercent is null || currentHost.Disks.Count == 0)
         {
-            var host = await metrics.SampleAsync(configuration.Runners.Select(runner => Path.IsPathRooted(runner.WorkDirectory)
-                ? runner.WorkDirectory : Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray(),
-                configuration.Settings.LowDiskThresholdGigabytes * 1024L * 1024 * 1024, cancellationToken);
-            snapshot = new DashboardSnapshot { CapturedAt = host.SampledAt, StartedAt = host.SampledAt, Version = ApplicationVersion.Value,
-                ProcessId = Environment.ProcessId, Host = host };
+            string[] disks = CommandHelpers.DiskPaths(configuration, paths);
+            long threshold = configuration.Settings.LowDiskThresholdGigabytes * 1024L * 1024 * 1024;
+            HostMetricsSnapshot initial = await metrics.SampleAsync(disks, threshold, cancellationToken);
+            await Task.Delay(TimeSpan.FromMilliseconds(250), time, cancellationToken);
+            HostMetricsSnapshot host = await metrics.SampleAsync(disks, threshold, cancellationToken);
+            if (snapshot is null)
+                snapshot = new DashboardSnapshot { CapturedAt = host.SampledAt, StartedAt = host.SampledAt, Version = ApplicationVersion.Value,
+                    ProcessId = Environment.ProcessId, Host = host };
+            else
+                snapshot = snapshot with { Host = snapshot.Host is null ? host : snapshot.Host with {
+                    CpuPercent = snapshot.Host.CpuPercent ?? host.CpuPercent ?? initial.CpuPercent,
+                    MemoryUsedBytes = snapshot.Host.MemoryUsedBytes ?? host.MemoryUsedBytes,
+                    MemoryTotalBytes = snapshot.Host.MemoryTotalBytes ?? host.MemoryTotalBytes,
+                    Disks = snapshot.Host.Disks.Count == 0 ? host.Disks : snapshot.Host.Disks } };
         }
         if (settings.Json) Output.Json(new StatusOutput(source is not null, configuration.Runners, snapshot));
         else
         {
             Output.Line(source is null ? "Daemon: not running" : "Daemon: running");
-            Output.Table(["Runner", "Target", "State", "Job"], configuration.Runners.Select(runner =>
-            {
-                RunnerState? state = snapshot.Runners.FirstOrDefault(value => value.RunnerId == runner.Id);
-                return new string?[] { runner.Name, runner.Target, state?.Status.ToString() ?? "Stopped", state?.CurrentJob?.JobName };
-            }));
+            if (configuration.Runners.Count == 0) Output.Line("No runners configured. Run 'buildpane init' to add one.");
+            else Output.Table(["Runner", "Target", "State", "Job"], configuration.Runners.Select(runner =>
+                {
+                    RunnerState? state = snapshot.Runners.FirstOrDefault(value => value.RunnerId == runner.Id);
+                    return new string?[] { runner.Name, runner.Target, state?.Status.ToString() ?? "Stopped", state?.CurrentJob?.JobName };
+                }));
             if (snapshot.Host is { } host)
                 Output.Table(["CPU", "Memory", "Disk"], [new string?[] { host.CpuPercent is { } cpu ? $"{cpu:0.#}%" : null,
-                    host.MemoryUsedBytes is { } used && host.MemoryTotalBytes is { } total ? $"{used / 1024 / 1024}/{total / 1024 / 1024} MiB" : null,
+                    host.MemoryUsedBytes is { } used && host.MemoryTotalBytes is { } total
+                        ? FormattableString.Invariant($"{used / 1_000_000_000d:0.0}/{total / 1_000_000_000d:0.0} GB") : null,
                     string.Join(", ", host.Disks.Select(disk => $"{disk.Path}: {disk.FreeBytes / 1024 / 1024 / 1024} GiB{(disk.IsLow ? " LOW" : "")}")) }]);
         }
         return 0;

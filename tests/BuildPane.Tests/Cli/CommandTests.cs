@@ -5,6 +5,7 @@ using BuildPane.Cli.Commands;
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Doctor;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Configuration;
 using BuildPane.Core.Logging;
 using BuildPane.Core.Models;
 using BuildPane.Core.Redaction;
@@ -161,6 +162,90 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Empty_status_and_runner_list_show_the_same_hint_and_default_disk()
+    {
+        var setup = new Setup();
+        setup.Config.Configuration = new();
+        setup.Bridge.Connected = false;
+        setup.Metrics.Snapshot = new() { SampledAt = DateTimeOffset.UtcNow, CpuPercent = 12.5,
+            MemoryUsedBytes = 1_500_000_000, MemoryTotalBytes = 8_000_000_000,
+            Disks = [new("default-drive", 7L * 1024 * 1024 * 1024, 100L * 1024 * 1024 * 1024, false)] };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status"], TestContext.Current.CancellationToken)).ExitCode);
+        string status = setup.Console.Output;
+        Assert.Contains("No runners configured. Run 'buildpane init' to add one.", status);
+        Assert.Contains("12.5%", status);
+        Assert.Contains("1.5/8.0 GB", status);
+        Assert.Contains("7 GiB", status);
+        Assert.Equal([setup.Paths.RunnersDirectory], setup.Metrics.DiskPaths);
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "list"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal("No runners configured. Run 'buildpane init' to add one.", setup.Console.Output[start..].Trim());
+        start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var json = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Equal(0, json.RootElement.GetProperty("configuredRunners").GetArrayLength());
+        Assert.Equal("default-drive", json.RootElement.GetProperty("snapshot").GetProperty("host").GetProperty("disks")[0].GetProperty("path").GetString());
+    }
+
+    [Fact]
+    public async Task Status_json_takes_two_cpu_samples_for_local_and_attached_empty_metrics()
+    {
+        var setup = new Setup();
+        setup.Config.Configuration = new();
+        setup.Bridge.Connected = false;
+        setup.Metrics.CpuOnSecondSample = true;
+        setup.Metrics.Snapshot = new() { SampledAt = DateTimeOffset.UtcNow, CpuPercent = 42.5, Disks = [new("default-drive", 1, 2, false)] };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var local = JsonDocument.Parse(setup.Console.Output);
+        Assert.Equal(42.5, local.RootElement.GetProperty("snapshot").GetProperty("host").GetProperty("cpuPercent").GetDouble());
+        Assert.Equal(2, setup.Metrics.Samples);
+
+        setup = new Setup();
+        setup.Config.Configuration = new();
+        setup.Metrics.CpuOnSecondSample = true;
+        setup.Metrics.Snapshot = new() { SampledAt = DateTimeOffset.UtcNow, CpuPercent = 42.5, Disks = [new("default-drive", 1, 2, false)] };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var attached = JsonDocument.Parse(setup.Console.Output);
+        Assert.True(attached.RootElement.GetProperty("daemonRunning").GetBoolean());
+        Assert.Equal(42.5, attached.RootElement.GetProperty("snapshot").GetProperty("host").GetProperty("cpuPercent").GetDouble());
+        Assert.Equal(2, setup.Metrics.Samples);
+    }
+
+    [Fact]
+    public async Task Stats_shows_run_counts_and_rates_without_repository_metadata()
+    {
+        var setup = new Setup();
+        setup.History.Summary = new() { TotalRuns = 4, Succeeded = 3, Failed = 1 };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        string output = setup.Console.Output;
+        Assert.Contains("Run results (percent of all runs):", output);
+        Assert.Contains("Succeeded (75.0%)", output);
+        Assert.Contains("Failed (25.0%)", output);
+        Assert.Contains("Other (0.0%)", output);
+        setup.History.Summary = setup.History.Summary with { Repositories = [new("owner/repo", 4, 3, 1, TimeSpan.Zero, 0)] };
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("owner/repo", setup.Console.Output[start..]);
+    }
+
+    [Fact]
+    public async Task Runner_help_describes_every_subcommand_and_add_has_a_description()
+    {
+        var setup = new Setup();
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "--help"], TestContext.Current.CancellationToken)).ExitCode);
+        string output = setup.Console.Output;
+        Assert.Contains("Download and register", output);
+        Assert.Contains("List configured runners", output);
+        Assert.Contains("Unregister and remove", output);
+        Assert.Contains("Update a configured runner", output);
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "add", "--help"], TestContext.Current.CancellationToken)).ExitCode);
+        output = setup.Console.Output[start..];
+        Assert.Contains("DESCRIPTION", output);
+        Assert.Contains("Download and register", output);
+    }
+
+    [Fact]
     public async Task Start_stop_and_daemon_use_bridge_and_report_failures()
     {
         var setup = new Setup();
@@ -216,6 +301,9 @@ public sealed class CommandTests
         internal FakeStartup Startup { get; } = new();
         internal FakeHistory History { get; } = new();
         internal FakeCheck Check { get; } = new();
+        internal FakeConfig Config { get; } = new();
+        internal FakeMetrics Metrics { get; } = new();
+        internal AppPaths Paths { get; } = new(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
         internal CommandAppTester Tester { get; }
 
         internal Setup()
@@ -223,13 +311,14 @@ public sealed class CommandTests
             var services = new ServiceCollection().AddBuildPane();
             services.AddSingleton<IAnsiConsole>(Console);
             services.AddSingleton(new CommandOutput(Console, Errors, new StringReader("private-token\n"), true));
-            services.AddSingleton<IConfigStore>(new FakeConfig());
+            services.AddSingleton<IConfigStore>(Config);
             services.AddSingleton<IRunnerManager>(Manager);
             services.AddSingleton<IGitHubClient>(GitHub);
             services.AddSingleton<IRunnerBridge>(Bridge);
             services.AddSingleton<IStartupManager>(Startup);
             services.AddSingleton<IRunHistoryStore>(History);
-            services.AddSingleton<IHostMetricsProvider>(new FakeMetrics());
+            services.AddSingleton<IHostMetricsProvider>(Metrics);
+            services.AddSingleton<IAppPaths>(Paths);
             services.AddSingleton<IRunnerFleet>(new FakeFleet());
             services.AddSingleton<ISupervisorLock>(new FakeLock());
             services.AddSingleton(new DoctorRunner([Check]));
@@ -241,11 +330,11 @@ public sealed class CommandTests
 
     private sealed class FakeConfig : IConfigStore
     {
-        private BuildPaneConfig configuration = new() { Runners = [new() { Id = "configured", Name = "Configured", Scope = RunnerScope.Repository,
+        internal BuildPaneConfig Configuration { get; set; } = new() { Runners = [new() { Id = "configured", Name = "Configured", Scope = RunnerScope.Repository,
             Target = "owner/repo", InstallDirectory = Path.GetTempPath() }] };
-        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(configuration);
+        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Configuration);
         public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default)
-        { configuration = update(configuration); return Task.FromResult(configuration); }
+        { Configuration = update(Configuration); return Task.FromResult(Configuration); }
     }
 
     private sealed class FakeManager : IRunnerManager
@@ -310,18 +399,28 @@ public sealed class CommandTests
     private sealed class FakeHistory : IRunHistoryStore
     {
         internal RunHistoryQuery? Query { get; private set; }
+        internal RunHistorySummary Summary { get; set; } = new() { TotalRuns = 1, Succeeded = 1 };
         public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
         { Query = query; return Task.FromResult<IReadOnlyList<JobExecution>>([new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow }]); }
         public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new RunHistorySummary { TotalRuns = 1, Succeeded = 1 });
+            Task.FromResult(Summary);
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
     }
 
     private sealed class FakeMetrics : IHostMetricsProvider
     {
-        public ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(new HostMetricsSnapshot { SampledAt = DateTimeOffset.UtcNow });
+        internal int Samples { get; private set; }
+        internal IReadOnlyList<string>? DiskPaths { get; private set; }
+        internal HostMetricsSnapshot? Snapshot { get; set; }
+        internal bool CpuOnSecondSample { get; set; }
+        public ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes, CancellationToken cancellationToken = default)
+        {
+            Samples++;
+            DiskPaths = diskPaths;
+            HostMetricsSnapshot snapshot = Snapshot ?? new() { SampledAt = DateTimeOffset.UtcNow };
+            return ValueTask.FromResult(CpuOnSecondSample && Samples == 1 ? snapshot with { CpuPercent = null } : snapshot);
+        }
     }
 
     private sealed class FakeFleet : IRunnerFleet

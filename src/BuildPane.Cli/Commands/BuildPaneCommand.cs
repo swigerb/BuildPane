@@ -1,3 +1,4 @@
+using BuildPane.Core.Abstractions;
 using BuildPane.Cli.Composition;
 using BuildPane.Core.Models;
 using Spectre.Console.Cli;
@@ -32,4 +33,9 @@ internal static class CommandHelpers
     internal static string Duration(TimeSpan duration) => FormattableString.Invariant($"{duration.TotalSeconds:0.#}s");
 
     internal static string? Clean(string? value) => value is null ? null : Dashboard.Panes.PaneContent.Clean(value);
+
+    internal static string[] DiskPaths(BuildPaneConfig configuration, IAppPaths paths) =>
+        configuration.Runners.Count == 0 ? [configuration.Settings.RunnersDirectory ?? paths.RunnersDirectory]
+            : configuration.Runners.Select(runner => Path.IsPathRooted(runner.WorkDirectory)
+                ? runner.WorkDirectory : Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray();
 }
