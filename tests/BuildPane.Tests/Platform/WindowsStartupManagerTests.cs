@@ -1,5 +1,7 @@
 using System.Text;
 using System.Xml.Linq;
+using System.Diagnostics;
+using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using BuildPane.Platform.Startup;
 
@@ -81,7 +83,34 @@ public sealed class WindowsStartupManagerTests
     }
 
     [Fact]
-    public async Task Task_xml_is_utf16_with_bom_and_non_ascii_paths()
+    public async Task Real_export_shape_uses_principal_sid_and_ascii_encoded_non_ascii_launch_path()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var paths = new TestPaths();
+        try
+        {
+            string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+            string executable = Path.Combine(paths.Root, "Zoë");
+            Directory.CreateDirectory(executable);
+            string launch = Path.Combine(executable, "buildpane.exe");
+            File.WriteAllText(launch, "stand-in");
+            string xml = WindowsStartupManager.BuildXml(StartupMode.Background, new LaunchCommand(launch, []), userSid: sid);
+            var root = XDocument.Parse(xml).Root!;
+            XNamespace ns = root.Name.Namespace;
+            Assert.DoesNotContain("Zoë", root.Element(ns + "RegistrationInfo")!.Element(ns + "Documentation")!.Value);
+            root.Element(ns + "Triggers")!.Element(ns + "LogonTrigger")!.Element(ns + "UserId")!.Value = "DOMAIN\\user";
+            root.Element(ns + "Triggers")!.Element(ns + "LogonTrigger")!.Element(ns + "Enabled")!.Remove();
+            var fake = new FakeProcesses { Result = _ => new(0, root.ToString(), "") };
+            var manager = new WindowsStartupManager(fake, paths, new LaunchCommand(launch, []));
+            Assert.True((await manager.GetStatusAsync(TestContext.Current.CancellationToken)).IsHealthy);
+            root.Element(ns + "Principals")!.Element(ns + "Principal")!.Element(ns + "UserId")!.Value = "wrong";
+            Assert.False((await manager.GetStatusAsync(TestContext.Current.CancellationToken)).IsHealthy);
+        }
+        finally { paths.Delete(); }
+    }
+
+    [Fact]
+    public async Task Task_xml_is_utf16_with_bom_and_ascii_metadata_for_non_ascii_paths()
     {
         var paths = new TestPaths();
         try
@@ -95,9 +124,16 @@ public sealed class WindowsStartupManagerTests
                         byte[] bytes = File.ReadAllBytes(spec.Arguments[4]);
                         Assert.Equal(0xff, bytes[0]);
                         Assert.Equal(0xfe, bytes[1]);
-                        string xml = Encoding.Unicode.GetString(bytes);
+                        string xml = Encoding.Unicode.GetString(bytes[2..]);
                         Assert.Contains("utf-16", xml);
-                        Assert.Contains("Zoë", xml);
+                        Assert.DoesNotContain("Zoë", xml);
+                        var root = XDocument.Parse(xml).Root!;
+                        XNamespace ns = root.Name.Namespace;
+                        string documentation = root.Element(ns + "RegistrationInfo")!.Element(ns + "Documentation")!.Value;
+                        Assert.StartsWith("base64:", documentation);
+                        Assert.Equal("C:\\Zoë\\buildpane.exe", Encoding.UTF8.GetString(Convert.FromBase64String(documentation["base64:".Length..])));
+                        string script = Encoding.Unicode.GetString(Convert.FromBase64String(root.Descendants(ns + "Arguments").Single().Value.Split(' ')[^1]));
+                        Assert.Contains("Zoë", script);
                     }
                     return new(0, "", "");
                 },
@@ -129,6 +165,7 @@ public sealed class WindowsStartupManagerTests
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
             Assert.NotNull(registered);
             Assert.Contains("-File", registered);
+            Assert.Contains("-ExecutionPolicy Bypass -File", registered);
             Assert.True(registered.Length <= 260);
             Assert.True(File.Exists(Path.Combine(paths.StateDirectory, "startup.ps1")));
             Assert.Contains("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", fake.Calls[^1].Arguments[1]);
@@ -136,6 +173,8 @@ public sealed class WindowsStartupManagerTests
             Assert.True(status.IsEnabled);
             Assert.True(status.IsHealthy);
             Assert.Equal(StartupMode.Background, status.Mode);
+            var damaged = new FakeProcesses { Result = spec => spec.FileName == "schtasks.exe" ? new(1, "", "") : new(0, "    BuildPane    REG_SZ    powershell.exe -ExecutionPolicy Bypass -File \"garbled-??\"", "") };
+            Assert.True((await new WindowsStartupManager(damaged, paths, new LaunchCommand("buildpane", [])).GetStatusAsync(TestContext.Current.CancellationToken)).IsHealthy);
             await manager.DisableAsync(TestContext.Current.CancellationToken);
             Assert.Null(registered);
             Assert.False(File.Exists(Path.Combine(paths.StateDirectory, "startup.ps1")));
@@ -165,5 +204,89 @@ public sealed class WindowsStartupManagerTests
     {
         Assert.False(StartupHelpers.EnvironmentValues(null, "", "").ContainsKey("DOTNET_ROOT"));
         Assert.Equal("/custom/dotnet", StartupHelpers.EnvironmentValues("/custom/dotnet", "", "")["DOTNET_ROOT"]);
+    }
+
+    [Fact]
+    public async Task Real_windows_task_and_registry_are_healthy_and_removed_when_explicitly_enabled()
+    {
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("BUILDPANE_REAL_STARTUP") != "1") return;
+        string name = "BuildPaneProbe-" + Guid.NewGuid().ToString("N");
+        var paths = new TestPaths();
+        var startupPaths = new StartupPaths(paths);
+        var processes = new RealProcesses();
+        try
+        {
+            string executable = Path.Combine(paths.Root, "Zoë");
+            Directory.CreateDirectory(executable);
+            executable = Path.Combine(executable, "stand-in.cmd");
+            File.WriteAllText(executable, "@echo off\r\nexit /b 0\r\n");
+            var manager = new WindowsStartupManager(processes, startupPaths, new LaunchCommand(executable, []), name);
+            await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
+            Assert.True((await manager.GetStatusAsync(TestContext.Current.CancellationToken)).IsHealthy);
+            await manager.DisableAsync(TestContext.Current.CancellationToken);
+            Assert.False((await manager.GetStatusAsync(TestContext.Current.CancellationToken)).IsEnabled);
+            Assert.NotEqual(0, (await processes.RunAsync(new("schtasks.exe", ["/Query", "/TN", name]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken)).ExitCode);
+            Assert.NotEqual(0, (await processes.RunAsync(new("reg.exe", ["QUERY", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", name]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken)).ExitCode);
+            var fallback = new WindowsStartupManager(new DeniedTaskProcesses(processes), startupPaths, new LaunchCommand(executable, []), name);
+            await fallback.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
+            Assert.True((await fallback.GetStatusAsync(TestContext.Current.CancellationToken)).IsHealthy);
+            string safeScript = Path.Combine(startupPaths.StateDirectory, "safe.ps1");
+            File.WriteAllText(safeScript, "exit 0");
+            string shell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+            string inner = "& " + StartupHelpers.QuotePowerShell(shell) + " -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " +
+                StartupHelpers.QuotePowerShell(safeScript);
+            var launch = await processes.RunAsync(new(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", inner]),
+                TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+            Assert.Equal(0, launch.ExitCode);
+            await fallback.DisableAsync(TestContext.Current.CancellationToken);
+            Assert.NotEqual(0, (await processes.RunAsync(new("reg.exe", ["QUERY", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", name]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken)).ExitCode);
+        }
+        finally
+        {
+            await processes.RunAsync(new("schtasks.exe", ["/Delete", "/TN", name, "/F"]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+            await processes.RunAsync(new("reg.exe", ["DELETE", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", name, "/f"]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+            paths.Delete();
+        }
+    }
+
+    private sealed class StartupPaths(TestPaths paths) : IAppPaths
+    {
+        public string DataDirectory => paths.DataDirectory;
+        public string ConfigFile => paths.ConfigFile;
+        public string DatabaseFile => paths.DatabaseFile;
+        public string DownloadsDirectory => paths.DownloadsDirectory;
+        public string LogsDirectory => paths.LogsDirectory;
+        public string StateDirectory => Path.Combine(paths.Root, "Zoë", "state");
+        public string RunnersDirectory => paths.RunnersDirectory;
+        public string HooksDirectory => paths.HooksDirectory;
+        public string EventsDirectory => paths.EventsDirectory;
+        public string RuntimeDirectory => paths.RuntimeDirectory;
+        public void EnsureCreated() { paths.EnsureCreated(); Directory.CreateDirectory(StateDirectory); }
+    }
+
+    private sealed class DeniedTaskProcesses(IProcessRunner real) : IProcessRunner
+    {
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) =>
+            spec.FileName == "schtasks.exe" && spec.Arguments.Contains("/Create")
+                ? Task.FromResult(new ProcessResult(1, "", "ERROR: Access is denied."))
+                : real.RunAsync(spec, timeout, cancellationToken);
+        public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
+    }
+
+    private sealed class RealProcesses : IProcessRunner
+    {
+        public async Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default)
+        {
+            var info = new ProcessStartInfo(spec.FileName) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            foreach (string argument in spec.Arguments) info.ArgumentList.Add(argument);
+            using var child = Process.Start(info)!;
+            Task<string> output = child.StandardOutput.ReadToEndAsync(cancellationToken);
+            Task<string> error = child.StandardError.ReadToEndAsync(cancellationToken);
+            await child.WaitForExitAsync(cancellationToken);
+            return new(child.ExitCode, await output, await error);
+        }
+        public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
 }
