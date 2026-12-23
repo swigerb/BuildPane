@@ -108,6 +108,45 @@ public sealed class StageTwoRevisionTests
     }
 
     [Fact]
+    public async Task Second_stop_waits_for_the_same_drain_and_force_can_cancel_it()
+    {
+        var fleet = new DrainingFleet();
+        var source = new LocalDashboardSource(fleet, new Metrics(), new History(), new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+        Task<DashboardCommandResult> first = source.SendAsync(new(DashboardCommandKind.Shutdown), TestContext.Current.CancellationToken);
+        await fleet.DrainEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Task<DashboardCommandResult> second = source.SendAsync(new(DashboardCommandKind.Shutdown), TestContext.Current.CancellationToken);
+        Assert.False(second.IsCompleted);
+        Assert.Single(fleet.Stops);
+        Task<DashboardCommandResult> force = source.SendAsync(new(DashboardCommandKind.Shutdown, StopMode: StopMode.CancelJobs), TestContext.Current.CancellationToken);
+        Assert.True((await force.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Accepted);
+        Assert.True((await second.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Accepted);
+        Assert.True((await first.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Accepted);
+        Assert.Equal([StopMode.Drain, StopMode.CancelJobs], fleet.Stops);
+        await source.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Stop_prints_waiting_before_request_and_stopped_after_completion()
+    {
+        var fleet = new DrainingFleet();
+        var source = new LocalDashboardSource(fleet, new Metrics(), new History(), new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+        var console = new TestConsole();
+        var output = new CommandOutput(console);
+        var command = new StopCommand(output, new ConnectedBridge(source));
+        Task<int> first = command.ExecuteAsync(null!, new StopSettings(), TestContext.Current.CancellationToken);
+        await fleet.DrainEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Contains("Waiting for active jobs", console.Output);
+        Assert.DoesNotContain("Daemon stopped.", console.Output);
+        Task<int> second = command.ExecuteAsync(null!, new StopSettings(), TestContext.Current.CancellationToken);
+        Assert.False(second.IsCompleted);
+        fleet.Release();
+        Assert.Equal(0, await first.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Equal(0, await second.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Contains("Daemon stopped.", console.Output);
+        await source.DisposeAsync();
+    }
+
+    [Fact]
     public async Task Retention_and_log_capacity_are_applied_and_file_is_redacted_rotated_and_lazy()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -152,6 +191,12 @@ public sealed class StageTwoRevisionTests
         public Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
+    private sealed class ConnectedBridge(IDashboardSource source) : IRunnerBridge
+    {
+        public Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(new BridgeConnection(BridgeConnectStatus.Connected, source));
+        public Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
     private sealed class Fleet : IRunnerFleet
     {
         public IReadOnlyList<RunnerState> States => [];
@@ -166,6 +211,7 @@ public sealed class StageTwoRevisionTests
         internal TaskCompletionSource DrainEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal List<StopMode> Stops { get; } = [];
         private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal void Release() => release.TrySetResult();
         public IReadOnlyList<RunnerState> States => [];
         public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public async Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)

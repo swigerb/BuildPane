@@ -20,7 +20,9 @@ public sealed class LocalDashboardSource : IDashboardSource
     private int started;
     private int disposed;
     private int drainStarted;
-    private int forceStarted;
+    private readonly object shutdownGate = new();
+    private TaskCompletionSource<DashboardCommandResult>? drain;
+    private TaskCompletionSource<DashboardCommandResult>? force;
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time)
         : this(fleet, metrics, history, log, config, null, version, time) { }
@@ -60,15 +62,53 @@ public sealed class LocalDashboardSource : IDashboardSource
             if (command.RunnerId is null) return new(false, "A runner id is required.");
             return new(await fleet.RestartAsync(command.RunnerId, cancellationToken));
         }
-        if (command.StopMode == StopMode.CancelJobs)
+        TaskCompletionSource<DashboardCommandResult> request;
+        bool start = false;
+        lock (shutdownGate)
         {
-            if (Interlocked.Exchange(ref forceStarted, 1) != 0) return new(true);
-            Interlocked.Exchange(ref drainStarted, 1);
+            if (command.StopMode == StopMode.CancelJobs)
+            {
+                if (force is null)
+                {
+                    force = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    start = true;
+                }
+                request = force;
+                Interlocked.Exchange(ref drainStarted, 1);
+            }
+            else
+            {
+                if (drain is null)
+                {
+                    drain = force ?? new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    start = force is null;
+                }
+                request = drain;
+                Interlocked.Exchange(ref drainStarted, 1);
+            }
         }
-        else if (Interlocked.Exchange(ref drainStarted, 1) != 0) return new(true);
-        await fleet.StopAsync(command.StopMode, cancellationToken);
-        completion.TrySetResult(null);
-        return new(true);
+        if (start) _ = StopAsync(command.StopMode, request);
+        return await request.Task.WaitAsync(cancellationToken);
+    }
+
+    private async Task StopAsync(StopMode mode, TaskCompletionSource<DashboardCommandResult> request)
+    {
+        try
+        {
+            await fleet.StopAsync(mode, CancellationToken.None);
+            completion.TrySetResult(null);
+            request.TrySetResult(new(true));
+            if (mode == StopMode.CancelJobs)
+            {
+                TaskCompletionSource<DashboardCommandResult>? pending;
+                lock (shutdownGate) pending = drain;
+                pending?.TrySetResult(new(true));
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            request.TrySetException(error);
+        }
     }
 
     public async ValueTask DisposeAsync()
