@@ -1,0 +1,25 @@
+using BuildPane.Core.Configuration;
+using BuildPane.Core.Models;
+
+namespace BuildPane.Tests.Core;
+
+public sealed class ConfigValidatorTests
+{
+    [Theory]
+    [InlineData("api\n", "owner/repo", "_work", "runner", "label", "slug")]
+    [InlineData("api", "../..", "_work", "runner", "label", "target")]
+    [InlineData("api", "owner/..", "_work", "runner", "label", "target")]
+    [InlineData("api", "owner/repo\n", "_work", "runner", "label", "target")]
+    [InlineData("api", "owner/repo", "my work", "runner", "label", "Work directory")]
+    [InlineData("api", "owner/repo", "_work", "runner\n", "label", "control")]
+    [InlineData("api", "owner/repo", "_work", "runner", "one,two", "comma")]
+    public void Rejects_values_that_misdirect_or_break_runner_scripts(string id, string target, string work, string name, string label, string message)
+    {
+        var runner = new RunnerProfile
+        {
+            Id = id, Name = name, Scope = RunnerScope.Repository, Target = target,
+            InstallDirectory = Path.Combine(AppContext.BaseDirectory, "runner"), WorkDirectory = work, Labels = [label],
+        };
+        Assert.Contains(ConfigValidator.Validate(new BuildPaneConfig { Runners = [runner] }), error => error.Contains(message, StringComparison.OrdinalIgnoreCase));
+    }
+}
