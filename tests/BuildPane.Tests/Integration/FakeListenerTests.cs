@@ -23,8 +23,39 @@ public sealed class FakeListenerTests
         {
             Assert.Contains(message, await stderr);
             Assert.DoesNotContain(message, await stdout);
+            if (scenario == "registration-create-failed")
+            {
+                Assert.DoesNotContain("Listening for Jobs", await stdout);
+                Assert.DoesNotContain("Listening for Jobs", await stderr);
+            }
         }
         else Assert.Contains(message, await stdout);
+    }
+
+    [Fact]
+    public async Task Reconnect_error_goes_to_stderr_and_reconnected_goes_to_stdout()
+    {
+        string executable = Path.Combine(AppContext.BaseDirectory, "BuildPane.FakeListener" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        using var child = Start(executable, ["run", "--scenario", "reconnect", "--state-directory", root]);
+        try
+        {
+            Task<string> stdout = child.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            Task<string> stderr = child.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await WaitForFileAsync(Path.Combine(root, "reconnected"), TestContext.Current.CancellationToken);
+            child.Kill(true);
+            await child.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.Contains("Runner reconnected.", await stdout);
+            Assert.DoesNotContain("Runner connect error", await stdout);
+            Assert.Contains("Runner connect error", await stderr);
+            Assert.DoesNotContain("Runner reconnected.", await stderr);
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill(true);
+            await child.WaitForExitAsync(TestContext.Current.CancellationToken);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
     }
 
     [Fact]
@@ -38,18 +69,31 @@ public sealed class FakeListenerTests
             string state = Path.Combine(root, "state");
             string second = Path.Combine(root, "second");
             using var child = Start(executable, ["run", "--scenario", "success", "--state-directory", state, "--second-file", second]);
-            Task<string> read = child.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-            for (int i = 0; i < 100 && !File.Exists(Path.Combine(state, "completed")); i++) await Task.Delay(25, TestContext.Current.CancellationToken);
-            Assert.True(File.Exists(Path.Combine(state, "completed")));
-            Assert.False(child.HasExited);
-            File.WriteAllText(second, "");
-            for (int i = 0; i < 100 && !File.Exists(Path.Combine(state, "second-started")); i++) await Task.Delay(25, TestContext.Current.CancellationToken);
-            Assert.True(File.Exists(Path.Combine(state, "second-started")));
-            child.Kill(true);
-            await child.WaitForExitAsync(TestContext.Current.CancellationToken);
-            await read;
+            try
+            {
+                Task<string> read = child.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+                await WaitForFileAsync(Path.Combine(state, "completed"), TestContext.Current.CancellationToken);
+                Assert.False(child.HasExited);
+                File.WriteAllText(second, "");
+                await WaitForFileAsync(Path.Combine(state, "second-started"), TestContext.Current.CancellationToken);
+                child.Kill(true);
+                await child.WaitForExitAsync(TestContext.Current.CancellationToken);
+                await read;
+            }
+            finally
+            {
+                if (!child.HasExited) child.Kill(true);
+                await child.WaitForExitAsync(TestContext.Current.CancellationToken);
+            }
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    private static async Task WaitForFileAsync(string path, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        while (!File.Exists(path)) await Task.Delay(25, timeout.Token);
     }
 
     private static Process Start(string executable, string[] arguments)

@@ -106,8 +106,11 @@ void Complete(string result)
 }
 
 Emit("Current runner version: '2.339.1'", timestamp: false);
-Emit("Listening for Jobs");
-Mark("listening");
+if (scenario != "registration-create-failed")
+{
+    Emit("Listening for Jobs");
+    Mark("listening");
+}
 
 bool started = false;
 try
