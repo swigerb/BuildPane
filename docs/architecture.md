@@ -188,7 +188,7 @@ These are the relevant formats. None of them is a documented interface, so unkno
 - `Step result:` with nothing after it means the step succeeded.
 - A skipped step has no `Step result:` line, only `Skipping step due to condition evaluation.` It is `Skipped`, not succeeded.
 - If a step's condition cannot be evaluated, there is no `Step result:` line either, only `Update job result with current step result 'Failed'.` The step failed.
-- A step whose log ends without any of these lines has an unknown outcome and must not be shown as succeeded.
+- A step whose log ends without any of these lines is `Unknown` and must not be shown as succeeded.
 - The runner buffers step output, so it arrives in blocks of a few kilobytes rather than line by line.
 - Files are opened with `FileShare.ReadWrite | FileShare.Delete`, because the runner is still writing them and later deletes them.
 
