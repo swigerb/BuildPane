@@ -145,7 +145,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 }
                 if (registrationLost) { Set(RunnerStatus.NeedsRegistration); break; }
                 if (code == 0 && profile.Ephemeral && jobFinished) continue;
-                if (code == 0 && profile.Ephemeral && !jobFinished) break;
+                if (code == 0 && profile.Ephemeral && !jobFinished) { Set(RunnerStatus.Stopped); break; }
                 if (code is 3 or 4) { Set(RunnerStatus.Updating); await UpdateAsync(cancellationToken); continue; }
                 if (code == 1 && state.Status == RunnerStatus.NeedsRegistration) { Set(RunnerStatus.NeedsRegistration); break; }
                 if (code is 1 or 5 or 7) { Set(RunnerStatus.Faulted, code == 7 ? "Runner version is too old; run buildpane runner update." : $"Runner exited with code {code}."); break; }
@@ -159,7 +159,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     Set(RunnerStatus.BackingOff, "Runner exited; retrying.", retry);
                     await Task.Delay(TimeSpan.FromSeconds(delay), services.Time, cancellationToken);
                 }
-                else if (code == 0) break;
+                else if (code == 0) { Set(RunnerStatus.Stopped); break; }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }

@@ -123,6 +123,35 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Ephemeral_exit_without_a_job_stops_and_releases_the_runner_lock()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r"), Ephemeral = true };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var registrar = new Registrar();
+            await registrar.RegisterAsync(profile, new SecretValue("token"), false, TestContext.Current.CancellationToken);
+            var child = new Child(0, ["Listening for Jobs"]);
+            var services = Services(paths) with { Processes = new Processes(child), Registrar = registrar };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await child.Completion.WaitAsync(TestContext.Current.CancellationToken);
+            for (int i = 0; i < 100; i++)
+            {
+                using IDisposable? lease = services.Lock.TryAcquireRunner(profile);
+                if (lease is not null) break;
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
+            Assert.Equal(RunnerStatus.Stopped, supervisor.State.Status);
+            using IDisposable? available = services.Lock.TryAcquireRunner(profile);
+            Assert.NotNull(available);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Stop_during_recycling_cancels_registration_and_does_not_start_listener()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -228,7 +257,7 @@ public sealed class RunnerSupervisorTests
     {
         var redactor = new SecretRedactor();
         return new(Fake<IProcessRunner>(), new DiagnosticsParser(), new DiagnosticsTailer(new DiagnosticsParser(), TimeProvider.System), new HookEventReader(paths, TimeProvider.System),
-            Fake<IRunnerRegistrar>(), Fake<IGitHubClient>(), new SqliteRunHistoryStore(paths), new MinutesEstimator(), new LogHub(redactor, TimeProvider.System), redactor, new SupervisorLock(paths), paths, TimeProvider.System);
+            Fake<IRunnerRegistrar>(), Fake<IGitHubClient>(), new SqliteRunHistoryStore(paths), new MinutesEstimator(), new LogHub(redactor, TimeProvider.System), redactor, new SupervisorLock(paths, Path.Combine(paths.DataDirectory, "locks")), paths, TimeProvider.System);
     }
 
     [Fact]
@@ -242,7 +271,7 @@ public sealed class RunnerSupervisorTests
             var processes = new Processes();
             var services = new SupervisorServices(processes, new DiagnosticsParser(), new DiagnosticsTailer(new DiagnosticsParser(), TimeProvider.System),
                 new HookEventReader(paths, TimeProvider.System), Fake<IRunnerRegistrar>(), Fake<IGitHubClient>(), new SqliteRunHistoryStore(paths),
-                new MinutesEstimator(), new LogHub(redactor, TimeProvider.System), redactor, new SupervisorLock(paths), paths, TimeProvider.System);
+                new MinutesEstimator(), new LogHub(redactor, TimeProvider.System), redactor, new SupervisorLock(paths, Path.Combine(paths.DataDirectory, "locks")), paths, TimeProvider.System);
             var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
             Directory.CreateDirectory(profile.InstallDirectory);
             await using var supervisor = new RunnerSupervisor(profile, new(), services);
@@ -271,7 +300,7 @@ public sealed class RunnerSupervisorTests
                     line => { if (line.Contains("no longer exists", StringComparison.Ordinal)) Assert.Equal(RunnerStatus.Busy, observed!.State.Status); }));
                 var services = new SupervisorServices(processes, new DiagnosticsParser(), new DiagnosticsTailer(new DiagnosticsParser(), TimeProvider.System),
                     new HookEventReader(paths, TimeProvider.System), Fake<IRunnerRegistrar>(), Fake<IGitHubClient>(), new SqliteRunHistoryStore(paths),
-                    new MinutesEstimator(), new LogHub(redactor, TimeProvider.System), redactor, new SupervisorLock(paths), paths, TimeProvider.System);
+                    new MinutesEstimator(), new LogHub(redactor, TimeProvider.System), redactor, new SupervisorLock(paths, Path.Combine(paths.DataDirectory, "locks")), paths, TimeProvider.System);
                 var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
                 Directory.CreateDirectory(profile.InstallDirectory);
                 await using var supervisor = new RunnerSupervisor(profile, new(), services);

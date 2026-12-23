@@ -43,7 +43,7 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             {
                 SecretValue? removalToken = null;
                 try { removalToken = await github.CreateRunnerTokenAsync(RunnerTokenKind.Removal, request.Scope, request.Target, request.GitHubUrl, CancellationToken.None); }
-                catch (Exception failure) when (failure is RegistrationTokenRequiredException or BuildPaneException)
+                catch (Exception)
                 {
                     failures.Add("Could not obtain a removal token; the runner may still be registered on GitHub. Remove it manually in GitHub settings.");
                 }
