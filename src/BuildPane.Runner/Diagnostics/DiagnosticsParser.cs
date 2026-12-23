@@ -12,17 +12,24 @@ public sealed class DiagnosticsParser : IDiagnosticsParser
         if (string.IsNullOrWhiteSpace(line)) return null;
         DateTimeOffset? timestamp = Timestamp(line);
         string text = line.Trim();
-        if (text.Contains("registration has been deleted from the server", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("no longer exists on the server", StringComparison.OrdinalIgnoreCase)) return new RegistrationLostSignal(timestamp, text);
-        if (text.Contains("Runner reconnected", StringComparison.OrdinalIgnoreCase)) return new ReconnectedSignal(timestamp);
-        if (text.Contains("Runner connect error", StringComparison.OrdinalIgnoreCase) || text.Contains("Connect error", StringComparison.OrdinalIgnoreCase)) return new ConnectionLostSignal(timestamp, text);
-        if (text.Contains("Listening for Jobs", StringComparison.OrdinalIgnoreCase)) return new ListeningSignal(timestamp);
-        if (text.Contains("Self-update", StringComparison.OrdinalIgnoreCase) || text.Contains("Self update", StringComparison.OrdinalIgnoreCase) || text.Contains("Runner update in progress", StringComparison.OrdinalIgnoreCase)) return new SelfUpdateSignal(timestamp, text);
-        Match job = Regex.Match(text, @"(?:^|: )Running job: (.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        string message = Regex.Replace(text, @"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\s*:\s*", "", RegexOptions.CultureInvariant);
+        Match job = Regex.Match(message, @"^Running job: (.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (job.Success) return new JobStartedSignal(timestamp, job.Groups[1].Value.Trim());
-        job = Regex.Match(text, @"(?:^|: )Job (.+) completed with result: ([A-Za-z]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        job = Regex.Match(message, @"^Job (.+) completed with result: ([A-Za-z]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (job.Success) return new JobCompletedSignal(timestamp, job.Groups[1].Value.Trim(), Result(job.Groups[2].Value));
-        job = Regex.Match(text, @"(?:^| )(?:Runner version|Current runner version|Version):?\s+['""]?v?(\d+\.\d+\.\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (message.StartsWith("registration has been deleted from the server", StringComparison.OrdinalIgnoreCase) ||
+            message.StartsWith("The runner no longer exists on the server", StringComparison.OrdinalIgnoreCase) ||
+            message.StartsWith("Runner no longer exists on the server", StringComparison.OrdinalIgnoreCase) ||
+            message.StartsWith("no longer exists on the server", StringComparison.OrdinalIgnoreCase) ||
+            message.StartsWith("The registration has been deleted from the server", StringComparison.OrdinalIgnoreCase) ||
+            message.StartsWith("Failed to create a session. The runner registration has been deleted from the server", StringComparison.OrdinalIgnoreCase) ||
+            message.StartsWith("Runner registration has been deleted from the server", StringComparison.OrdinalIgnoreCase)) return new RegistrationLostSignal(timestamp, text);
+        if (message.StartsWith("Runner reconnected", StringComparison.OrdinalIgnoreCase)) return new ReconnectedSignal(timestamp);
+        if (message.StartsWith("Runner connect error", StringComparison.OrdinalIgnoreCase) || message.StartsWith("Connect error", StringComparison.OrdinalIgnoreCase)) return new ConnectionLostSignal(timestamp, text);
+        if (message.StartsWith("Listening for Jobs", StringComparison.OrdinalIgnoreCase)) return new ListeningSignal(timestamp);
+        if (message.StartsWith("Self-update", StringComparison.OrdinalIgnoreCase) || message.StartsWith("Self update", StringComparison.OrdinalIgnoreCase) ||
+            message.StartsWith("Runner update in progress", StringComparison.OrdinalIgnoreCase)) return new SelfUpdateSignal(timestamp, text);
+        job = Regex.Match(message, @"^(?:Runner version|Current runner version|Version):?\s+['""]?v?(\d+\.\d+\.\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (job.Success) return new RunnerVersionSignal(timestamp, job.Groups[1].Value);
         return null;
     }

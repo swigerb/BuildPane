@@ -5,6 +5,19 @@ namespace BuildPane.Tests.Runner;
 
 public sealed class DiagnosticsParserTests
 {
+    [Theory]
+    [InlineData("no longer exists on the server")]
+    [InlineData("Listening for Jobs")]
+    [InlineData("self-update tests")]
+    [InlineData("Connect error")]
+    public void Job_names_cannot_impersonate_status_messages(string name)
+    {
+        var parser = new DiagnosticsParser();
+        Assert.Equal(name, Assert.IsType<JobStartedSignal>(parser.ParseOutput($"2026-12-23 20:53:48Z: Running job: {name}")).JobName);
+        Assert.Equal(name, Assert.IsType<JobCompletedSignal>(parser.ParseOutput($"2026-12-23 20:53:48Z: Job {name} completed with result: Failed")).JobName);
+        Assert.Null(parser.ParseOutput("Unrelated " + name));
+    }
+
     [Fact]
     public void Parses_listener_and_worker_state_without_trusting_unrecognized_text()
     {

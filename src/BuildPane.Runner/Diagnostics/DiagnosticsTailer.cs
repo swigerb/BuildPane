@@ -7,10 +7,19 @@ namespace BuildPane.Runner.Diagnostics;
 
 public sealed class DiagnosticsTailer(IDiagnosticsParser parser, TimeProvider time) : IDiagnosticsTailer
 {
+    private readonly Dictionary<string, HashSet<string>> used = new(StringComparer.Ordinal);
+    private readonly object gate = new();
+
     public async IAsyncEnumerable<RunnerSignal> TailAsync(string runnerDirectory, DateTimeOffset jobStartedAt, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         string diag = Path.Combine(runnerDirectory, "_diag");
         string? worker = null;
+        HashSet<string> seen;
+        lock (gate)
+        {
+            if (!used.TryGetValue(Path.GetFullPath(runnerDirectory), out seen!))
+                used[Path.GetFullPath(runnerDirectory)] = seen = new(StringComparer.Ordinal);
+        }
         long position = 0;
         Guid? jobId = null;
         IWorkerLogParser workerParser = parser.CreateWorkerLogParser();
@@ -20,8 +29,14 @@ public sealed class DiagnosticsTailer(IDiagnosticsParser parser, TimeProvider ti
         {
             if (Directory.Exists(diag))
             {
-                worker ??= Directory.EnumerateFiles(diag, "Worker_*.log").Where(path => File.GetLastWriteTimeUtc(path) >= jobStartedAt.UtcDateTime.AddSeconds(-2))
-                    .OrderBy(File.GetCreationTimeUtc).FirstOrDefault();
+                if (worker is null)
+                {
+                    lock (gate)
+                        worker = Directory.EnumerateFiles(diag, "Worker_*.log")
+                            .Where(path => File.GetLastWriteTimeUtc(path) >= jobStartedAt.UtcDateTime.AddSeconds(-2) && !seen.Contains(path))
+                            .OrderByDescending(File.GetLastWriteTimeUtc).ThenByDescending(File.GetCreationTimeUtc).ThenBy(path => path, StringComparer.Ordinal).FirstOrDefault();
+                    if (worker is not null) lock (gate) seen.Add(worker);
+                }
                 if (worker is not null)
                 {
                     (string[] lines, long end) = Read(worker, position);

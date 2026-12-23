@@ -6,7 +6,6 @@ namespace BuildPane.Runner.Supervision;
 public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers multipliers, SupervisorServices services) : IRunnerSupervisor
 {
     private readonly object gate = new();
-    private readonly TaskCompletionSource stop = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private RunnerState state = new() { RunnerId = profile.Id, Name = profile.Name, Target = profile.Target, Status = RunnerStatus.Stopped, ChangedAt = services.Time.GetUtcNow(), Labels = profile.Labels, Ephemeral = profile.Ephemeral };
     private Task? loop;
     private CancellationTokenSource? lifetime;
@@ -17,11 +16,12 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private bool jobFinished;
     private bool registrationLost;
     private int failures;
-    private Guid? current;
     private DateTimeOffset? healthy;
     private CancellationTokenSource? jobCancellation;
     private Task? diagnostics;
     private Task? hookEvents;
+    private readonly List<Task> saves = [];
+    private JobResult? workerResult;
 
     public RunnerProfile Profile => profile;
     public RunnerState State { get { lock (gate) return state; } }
@@ -35,9 +35,13 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             lease = services.Lock.TryAcquireRunner(profile);
             if (lease is null) { Set(RunnerStatus.Faulted, "Another process is supervising this runner."); return Task.CompletedTask; }
             stopping = false;
+            restart = false;
             jobFinished = false;
+            registrationLost = false;
+            failures = 0;
             lifetime = new();
-            loop = Task.Run(() => RunAsync(lifetime.Token), cancellationToken);
+            var token = lifetime.Token;
+            loop = Task.Run(() => RunAsync(token), CancellationToken.None);
         }
         return Task.CompletedTask;
     }
@@ -47,37 +51,39 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         lock (gate)
         {
             stopping = true;
-            if (state.Status == RunnerStatus.Draining && mode == StopMode.CancelJobs) { Set(RunnerStatus.Stopping); Interrupt(); }
-            else if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null && mode == StopMode.Drain) Set(RunnerStatus.Draining);
+            restart = false;
+            if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null && mode == StopMode.Drain) { Set(RunnerStatus.Draining); }
+            else if (state.Status == RunnerStatus.Draining && mode == StopMode.CancelJobs) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
-            else if (state.Status == RunnerStatus.BackingOff || state.Status == RunnerStatus.Updating) lifetime?.Cancel();
+            else if (state.Status is RunnerStatus.Starting or RunnerStatus.Recycling or RunnerStatus.BackingOff or RunnerStatus.Updating) lifetime?.Cancel();
             if (state.Status == RunnerStatus.Stopped || state.Status == RunnerStatus.Faulted || state.Status == RunnerStatus.NeedsRegistration) return;
         }
-        if (loop is not null) await loop.WaitAsync(cancellationToken);
+        Task? running;
+        lock (gate) running = loop;
+        if (running is not null) await running.WaitAsync(cancellationToken);
     }
 
     public async Task RestartAsync(CancellationToken cancellationToken = default)
     {
-        Task? previous = null;
+        bool active;
         lock (gate)
         {
+            if (stopping) return;
+            if (state.Status is RunnerStatus.Faulted or RunnerStatus.NeedsRegistration or RunnerStatus.BackingOff or RunnerStatus.Updating)
+            {
+                if (loop is not null && !loop.IsCompleted) { restart = true; lifetime?.Cancel(); return; }
+            }
             if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null)
             {
                 restart = true;
                 Set(RunnerStatus.Draining);
                 return;
             }
-            if (state.Status is RunnerStatus.Faulted or RunnerStatus.BackingOff or RunnerStatus.NeedsRegistration)
-            {
-                lifetime?.Cancel();
-                previous = loop;
-                loop = null;
-                failures = 0;
-            }
+            if (loop is not null && !loop.IsCompleted) restart = true;
+            else { restart = false; }
+            active = restart;
         }
-        if (previous is not null) await previous.WaitAsync(cancellationToken);
-        await StopAsync(StopMode.Drain, cancellationToken);
-        lock (gate) { stopping = false; }
+        if (active) { lock (gate) Interrupt(); return; }
         await StartAsync(cancellationToken);
     }
 
@@ -92,10 +98,10 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     {
         try
         {
-            while (!cancellationToken.IsCancellationRequested)
+            while (true)
             {
                 lock (gate) if (stopping) break;
-                if (profile.Ephemeral && jobFinished)
+                if (profile.Ephemeral && (jobFinished || !services.Registrar.IsRegistered(profile)))
                 {
                     Set(RunnerStatus.Recycling);
                     try
@@ -106,20 +112,37 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     catch (RegistrationTokenRequiredException exception) { Set(RunnerStatus.NeedsRegistration, services.Redactor.Redact(exception.Message)); break; }
                     jobFinished = false;
                 }
+                lock (gate) if (stopping) break;
                 Set(RunnerStatus.Starting);
                 var environment = new Dictionary<string, string?>(StringComparer.Ordinal) { ["ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE"] = "1", ["GH_TOKEN"] = null, ["GITHUB_TOKEN"] = null };
                 foreach (string key in Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(key => key.StartsWith("ACTIONS_RUNNER_INPUT_", StringComparison.OrdinalIgnoreCase))) environment[key] = null;
                 bool windows = OperatingSystem.IsWindows();
                 string executable = Path.Combine(profile.InstallDirectory, "bin", windows ? "Runner.Listener.exe" : "Runner.Listener");
-                IManagedProcess child = services.Processes.Start(new(executable, ["run"]) { WorkingDirectory = profile.InstallDirectory, Environment = environment });
-                lock (gate) { process = child; registrationLost = false; state = state with { ProcessId = child.Id, StartedAt = services.Time.GetUtcNow() }; }
+                IManagedProcess? child;
+                lock (gate)
+                {
+                    if (stopping) break;
+                    child = services.Processes.Start(new(executable, ["run"]) { WorkingDirectory = profile.InstallDirectory, Environment = environment });
+                    process = child; registrationLost = false; state = state with { ProcessId = child.Id, StartedAt = services.Time.GetUtcNow() };
+                }
                 DateTimeOffset start = services.Time.GetUtcNow();
                 using var outputCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 Task output = ConsumeAsync(child, outputCancellation.Token);
                 int code;
-                try { code = await child.Completion.WaitAsync(cancellationToken); }
-                finally { await output; lock (gate) process = null; await child.DisposeAsync(); }
-                lock (gate) if (stopping) break;
+                try { code = await child.Completion; }
+                finally
+                {
+                    await output;
+                    if (diagnostics is not null && state.CurrentJob is not null) await Task.Delay(TimeSpan.FromMilliseconds(300), services.Time, CancellationToken.None);
+                    lock (gate) process = null;
+                    await child.DisposeAsync();
+                }
+                lock (gate)
+                {
+                    if (state.CurrentJob is { CompletedAt: null } open) Complete(open, workerResult ?? JobResult.Unknown, services.Time.GetUtcNow());
+                    if (stopping) break;
+                    if (restart) { restart = false; continue; }
+                }
                 if (registrationLost) { Set(RunnerStatus.NeedsRegistration); break; }
                 if (code == 0 && profile.Ephemeral && jobFinished) continue;
                 if (code == 0 && profile.Ephemeral && !jobFinished) break;
@@ -144,15 +167,14 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         finally
         {
             if (jobCancellation is not null) await jobCancellation.CancelAsync();
-            if (diagnostics is not null) await diagnostics;
-            if (hookEvents is not null) await hookEvents;
-            if (stopping || cancellationToken.IsCancellationRequested) Set(RunnerStatus.Stopped);
-            lease?.Dispose(); lease = null;
-            stop.TrySetResult();
-            if (restart)
+            if (diagnostics is not null) { try { await diagnostics; } catch (Exception e) when (e is not OutOfMemoryException) { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, services.Redactor.Redact(e.Message)); } }
+            if (hookEvents is not null) { try { await hookEvents; } catch (Exception e) when (e is not OutOfMemoryException) { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, services.Redactor.Redact(e.Message)); } }
+            await Task.WhenAll(saves);
+            if (restart && !stopping) { restart = false; failures = 0; lifetime = new(); var next = lifetime.Token; loop = Task.Run(() => RunAsync(next), CancellationToken.None); }
+            else
             {
-                lock (gate) { restart = false; stopping = false; }
-                await StartAsync(CancellationToken.None);
+                if (stopping || cancellationToken.IsCancellationRequested) Set(RunnerStatus.Stopped);
+                lease?.Dispose(); lease = null;
             }
         }
     }
@@ -185,8 +207,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             {
                 jobCancellation?.Cancel();
                 jobCancellation?.Dispose();
-                current = Guid.NewGuid();
-                JobExecution job = new() { Id = current.Value, RunnerId = profile.Id, JobName = services.Redactor.Redact(started.JobName), StartedAt = signal.Timestamp ?? services.Time.GetUtcNow() };
+                workerResult = null;
+                JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = profile.Id, JobName = services.Redactor.Redact(started.JobName), StartedAt = signal.Timestamp ?? services.Time.GetUtcNow() };
                 state = state with { CurrentJob = job }; Set(RunnerStatus.Busy);
                 jobCancellation = new();
                 diagnostics = ObserveDiagnosticsAsync(job, jobCancellation.Token);
@@ -195,15 +217,21 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             }
             if (signal is JobCompletedSignal completed && state.CurrentJob is not null)
             {
-                JobExecution job = state.CurrentJob with { CompletedAt = signal.Timestamp ?? services.Time.GetUtcNow(), Result = completed.Result };
-                job = job with { Saved = services.Minutes.Estimate(job, multipliers) };
-                state = state with { CurrentJob = null, LastJob = job }; jobFinished = true;
-                _ = SaveAsync(job);
-                if (restart) { stopping = true; Set(RunnerStatus.Stopping); Interrupt(); }
+                Complete(state.CurrentJob, completed.Result, signal.Timestamp ?? services.Time.GetUtcNow());
+                if (restart) { Set(RunnerStatus.Stopping); Interrupt(); }
                 else if (stopping) { Set(RunnerStatus.Stopping); Interrupt(); }
                 else Set(profile.Ephemeral ? RunnerStatus.Recycling : RunnerStatus.Listening);
             }
         }
+    }
+
+    private void Complete(JobExecution job, JobResult result, DateTimeOffset time)
+    {
+        job = job with { CompletedAt = time, Result = result };
+        job = job with { Saved = services.Minutes.Estimate(job, multipliers) };
+        state = state with { CurrentJob = null, LastJob = job };
+        jobFinished = true;
+        saves.Add(SaveAsync(job));
     }
 
     private async Task ObserveHooksAsync(JobExecution job, CancellationToken token)
@@ -235,6 +263,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 lock (gate)
                 {
                     if (state.CurrentJob?.Id != job.Id) continue;
+                    if (signal is WorkerJobResultSignal result) workerResult = result.Result;
                     if (signal is StepStartedSignal start)
                         state = state with { CurrentJob = state.CurrentJob with { Steps = [.. state.CurrentJob.Steps, new JobStep(start.Number, Clean(start.Name)!, StepStatus.Running, start.Timestamp ?? services.Time.GetUtcNow())] } };
                     if (signal is StepCompletedSignal end)
@@ -259,10 +288,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         if (child is null) return;
         try
         {
-            if (child.Interrupt())
-                _ = KillAfterTimeoutAsync(child);
+            bool interrupted = child.Interrupt();
+            if (!interrupted && child.Completion.IsCompleted) return;
+            _ = KillAfterTimeoutAsync(child);
         }
-        catch (InvalidOperationException) { }
+        catch (InvalidOperationException) { _ = KillAfterTimeoutAsync(child); }
     }
 
     private async Task KillAfterTimeoutAsync(IManagedProcess child)
@@ -276,13 +306,13 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
 
     private async Task UpdateAsync(CancellationToken cancellationToken)
     {
-        string marker = Path.Combine(profile.InstallDirectory, "_diag", "update.finished");
+        string marker = Path.Combine(profile.InstallDirectory, "update.finished");
         for (int i = 0; i < 30; i++)
         {
             if (File.Exists(marker)) { File.Delete(marker); return; }
             await Task.Delay(TimeSpan.FromSeconds(1), services.Time, cancellationToken);
         }
-        throw new BuildPaneException("Runner self-update did not finish within 30 seconds.");
+        services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Warning, "Runner self-update did not finish within 30 seconds; restarting the listener.");
     }
 
     private void Set(RunnerStatus status, string? message = null, DateTimeOffset? retry = null)
