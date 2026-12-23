@@ -5,6 +5,8 @@ namespace BuildPane.Cli.Dashboard;
 public sealed class HotkeyController(IKeyReader keys)
 {
     public bool QuitRequested { get; private set; }
+    public bool ForceQuitRequested { get; private set; }
+    public void ResetQuit() { QuitRequested = false; ForceQuitRequested = false; }
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
     {
@@ -51,7 +53,7 @@ public sealed class HotkeyController(IKeyReader keys)
 
     public IEnumerable<DashboardCommand> Poll(DashboardSnapshot snapshot, DashboardViewState view)
     {
-        while (!QuitRequested && keys.TryReadKey(out ConsoleKeyInfo key))
+        while (keys.TryReadKey(out ConsoleKeyInfo key))
         {
             DashboardCommand? command = Handle(key, snapshot, view);
             if (command is not null)

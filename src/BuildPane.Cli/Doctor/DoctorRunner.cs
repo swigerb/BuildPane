@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Doctor;
@@ -14,10 +13,10 @@ public sealed class DoctorRunner(IEnumerable<IDoctorCheck> checks)
             {
                 results.Add(await check.CheckAsync(cancellationToken));
             }
-            catch (Exception exception) when (exception is BuildPaneException or IOException or UnauthorizedAccessException
-                                              or HttpRequestException or Win32Exception or TimeoutException)
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
-                results.Add(new DoctorResult(check.Name, DoctorSeverity.Failed, exception.Message));
+                string message = exception is TimeoutException or OperationCanceledException ? "Check timed out." : exception.Message;
+                results.Add(new DoctorResult(check.Name, DoctorSeverity.Failed, message));
             }
         }
         return results;

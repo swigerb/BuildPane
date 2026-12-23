@@ -12,6 +12,8 @@ public static class DashboardView
         width = Math.Max(1, width);
         height = Math.Max(1, height);
         snapshot = snapshot with { CapturedAt = now };
+        view.StampNotice(now);
+        view.ExpireNotice(now);
         int headerHeight = Math.Min(3, height);
         int footerHeight = height > 3 ? 1 : 0;
         int remaining = height - headerHeight - footerHeight;
@@ -21,7 +23,7 @@ public static class DashboardView
             : remaining >= 4 ? 3 : 0;
         int mainHeight = remaining - logHeight;
         var root = new Layout("root");
-        var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width)).Size(headerHeight) };
+        var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width, view.VisibleNotice)).Size(headerHeight) };
         if (mainHeight > 0)
         {
             var main = new Layout("main");

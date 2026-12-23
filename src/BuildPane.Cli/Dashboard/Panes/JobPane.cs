@@ -116,10 +116,6 @@ internal static class JobPane
                 lines.Add(PaneLine.Text($" Fleet: {snapshot.Runners.Count}  |  [N] next runner", Color.Grey));
             }
         }
-        if (view.Notice is not null && lines.Count < available)
-        {
-            lines.Add(PaneLine.Text($" {view.Notice}", Color.Yellow));
-        }
         return new PaneContent("Active Job & Step Pipeline", lines, height, joinRight: !narrow);
     }
 }

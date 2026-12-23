@@ -9,6 +9,23 @@ namespace BuildPane.Tests.Cli;
 public sealed class DoctorTests
 {
     [Fact]
+    public async Task Doctor_reports_timeouts_and_unexpected_failures_but_propagates_caller_cancellation()
+    {
+        var runner = new DoctorRunner([
+            new FailingCheck("timeout", () => throw new TaskCanceledException("network")),
+            new FailingCheck("invalid", () => throw new InvalidOperationException("bad state")),
+            new FakeCheck("last", () => new DoctorResult("last", DoctorSeverity.Passed, "ok")),
+        ]);
+        IReadOnlyList<DoctorResult> results = await runner.RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("Check timed out.", results[0].Message);
+        Assert.Equal("bad state", results[1].Message);
+        Assert.Equal(DoctorSeverity.Passed, results[2].Severity);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new DoctorRunner([new FailingCheck("cancel", () => throw new OperationCanceledException())]).RunAsync(cancellation.Token));
+    }
+
+    [Fact]
     public async Task Doctor_continues_after_known_failures_and_preserves_their_messages()
     {
         var runner = new DoctorRunner([
@@ -106,6 +123,12 @@ public sealed class DoctorTests
     {
         public string Name => name;
         public Task<DoctorResult> CheckAsync(CancellationToken cancellationToken = default) => Task.FromResult(action());
+    }
+
+    private sealed class FailingCheck(string name, Action action) : IDoctorCheck
+    {
+        public string Name => name;
+        public Task<DoctorResult> CheckAsync(CancellationToken cancellationToken = default) { action(); return Task.FromResult(new DoctorResult(name, DoctorSeverity.Passed, "ok")); }
     }
 
     private sealed class FakeHttp : HttpMessageHandler
