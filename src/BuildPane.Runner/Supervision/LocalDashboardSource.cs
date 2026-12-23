@@ -9,6 +9,7 @@ public sealed class LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvide
     private DashboardSnapshot current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
     private Task? loop;
     private readonly CancellationTokenSource cancellation = new();
+    private int started;
 
     public DashboardMode Mode => DashboardMode.Local;
     public DashboardSnapshot Current => Volatile.Read(ref current);
@@ -16,7 +17,9 @@ public sealed class LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvide
 
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
-        loop = Task.Run(() => UpdateAsync(cancellation.Token), cancellationToken);
+        if (Interlocked.Exchange(ref started, 1) != 0) return Task.CompletedTask;
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, cancellationToken);
+        loop = Task.Run(() => UpdateAsync(linked.Token), CancellationToken.None);
         return Task.CompletedTask;
     }
 
@@ -46,12 +49,19 @@ public sealed class LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvide
         using PeriodicTimer timer = new(TimeSpan.FromSeconds(config.Settings.MetricsIntervalSeconds), time);
         try
         {
-            while (await timer.WaitForNextTickAsync(token))
+            while (true)
             {
-                HostMetricsSnapshot host = await metrics.SampleAsync(config.Runners.Select(runner => Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray(), config.Settings.LowDiskThresholdGigabytes * 1024L * 1024L * 1024L, token);
-                IReadOnlyList<JobExecution> runs = await history.QueryAsync(new() { Limit = 8 }, token);
-                RunHistorySummary totals = await history.SummarizeAsync(new(), token);
+                HostMetricsSnapshot? host = Current.Host;
+                IReadOnlyList<JobExecution> runs = Current.RecentRuns;
+                RunHistorySummary totals = Current.Totals;
+                try { host = await metrics.SampleAsync(config.Runners.Select(runner => Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray(), config.Settings.LowDiskThresholdGigabytes * 1024L * 1024L * 1024L, token); }
+                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "Host metrics unavailable: " + e.Message); }
+                try { runs = await history.QueryAsync(new() { Limit = 8 }, token); }
+                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "History unavailable: " + e.Message); }
+                try { totals = await history.SummarizeAsync(new(), token); }
+                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "History summary unavailable: " + e.Message); }
                 Volatile.Write(ref current, Current with { CapturedAt = time.GetUtcNow(), Runners = fleet.States, Host = host, RecentRuns = runs, Totals = totals });
+                if (!await timer.WaitForNextTickAsync(token)) break;
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

@@ -15,8 +15,8 @@ public sealed class SupervisorLockTests
             var paths = new AppPaths(root);
             var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
             Directory.CreateDirectory(profile.InstallDirectory);
-            var first = new SupervisorLock(paths);
-            var second = new SupervisorLock(paths);
+            var first = new SupervisorLock(paths, Path.Combine(root, "locks"));
+            var second = new SupervisorLock(paths, Path.Combine(root, "locks"));
             using (IDisposable? lease = first.TryAcquire())
             {
                 Assert.NotNull(lease);
@@ -28,5 +28,35 @@ public sealed class SupervisorLockTests
             Assert.Null(second.TryAcquireRunner(profile));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void Runner_lock_does_not_require_a_writable_install_parent_and_is_shared_between_homes()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        string parent = Path.Combine(root, "parent");
+        string locks = Path.Combine(root, "locks");
+        try
+        {
+            Directory.CreateDirectory(parent);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(parent, "runner") };
+            var first = new SupervisorLock(new AppPaths(Path.Combine(root, "home-one")), locks);
+            var second = new SupervisorLock(new AppPaths(Path.Combine(root, "home-two")), locks);
+            using (IDisposable? lease = first.TryAcquireRunner(profile))
+            {
+                Assert.NotNull(lease);
+                Assert.Null(second.TryAcquireRunner(profile));
+                Assert.Empty(Directory.EnumerateFiles(parent));
+            }
+            using IDisposable? next = second.TryAcquireRunner(profile);
+            Assert.NotNull(next);
+        }
+        finally
+        {
+            if (Directory.Exists(parent) && !OperatingSystem.IsWindows())
+                File.SetUnixFileMode(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
     }
 }

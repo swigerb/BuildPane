@@ -12,6 +12,36 @@ namespace BuildPane.Tests.Runner;
 public sealed class LocalDashboardSourceTests
 {
     [Fact]
+    public async Task Errors_do_not_freeze_state_and_last_good_metrics_are_preserved()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var redactor = new SecretRedactor();
+            var log = new LogHub(redactor, TimeProvider.System);
+            var metrics = new Metrics();
+            var fleet = new Fleet();
+            await using var source = new LocalDashboardSource(fleet, metrics, new SqliteRunHistoryStore(paths), log,
+                new() { Settings = new() { MetricsIntervalSeconds = 1 } }, "1", TimeProvider.System);
+            await source.StartAsync(TestContext.Current.CancellationToken);
+            for (int i = 0; i < 100 && source.Current.Host is null; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+            var first = source.Current.Host;
+            Assert.NotNull(first);
+            metrics.Fail = true;
+            fleet.Change();
+            await Task.Delay(1200, TestContext.Current.CancellationToken);
+            Assert.Same(first, source.Current.Host);
+            Assert.Single(source.Current.Runners);
+            Assert.False(source.Completion.IsCompleted);
+            metrics.Fail = false;
+            await Task.Delay(1200, TestContext.Current.CancellationToken);
+            Assert.NotSame(first, source.Current.Host);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Restart_command_requires_an_id_and_shutdown_completes_source()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -38,10 +68,22 @@ public sealed class LocalDashboardSourceTests
     private sealed class Fleet : IRunnerFleet
     {
         public bool Stopped { get; private set; }
-        public IReadOnlyList<RunnerState> States => [];
+        private bool changed;
+        public IReadOnlyList<RunnerState> States => changed ? [new() { RunnerId = "r", Name = "R", Target = "o/r", Status = RunnerStatus.Listening, ChangedAt = DateTimeOffset.UtcNow }] : [];
+        public void Change() => changed = true;
         public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task StopAsync(StopMode mode, CancellationToken cancellationToken = default) { Stopped = true; return Task.CompletedTask; }
         public Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class Metrics : IHostMetricsProvider
+    {
+        internal bool Fail;
+        public ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes, CancellationToken cancellationToken = default)
+        {
+            if (Fail) throw new IOException("sample failed");
+            return ValueTask.FromResult(new HostMetricsSnapshot { SampledAt = DateTimeOffset.UtcNow });
+        }
     }
 }

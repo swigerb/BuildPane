@@ -76,8 +76,15 @@ internal sealed class ManagedProcess : IManagedProcess
         Task outputTask = ReadAsync(stdout, false);
         Task errorTask = ReadAsync(stderr, true);
         await process.WaitForExitAsync();
-        await Task.WhenAll(outputTask, errorTask);
-        output.Writer.TryComplete();
+        _ = CloseOutputAsync(outputTask, errorTask);
+    }
+
+    private async Task CloseOutputAsync(Task output, Task error)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+        try { await Task.WhenAll(output, error).WaitAsync(timeout.Token); }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+        this.output.Writer.TryComplete();
     }
 
     private async Task ReadAsync(StreamReader reader, bool error)

@@ -24,8 +24,8 @@ public sealed class RunnerManagerTests
             paths.EnsureCreated();
             File.WriteAllText(Path.Combine(paths.StateDirectory, "r.owned"), profile.InstallDirectory);
             var downloader = new Downloader();
-            var lockService = new SupervisorLock(paths);
-            var other = new SupervisorLock(new AppPaths(Path.Combine(root, "other")));
+            var lockService = new SupervisorLock(paths, Path.Combine(root, "locks"));
+            var other = new SupervisorLock(new AppPaths(Path.Combine(root, "other")), Path.Combine(root, "locks"));
             using (IDisposable? lease = lockService.TryAcquireRunner(profile))
             {
                 Assert.NotNull(lease);
@@ -57,7 +57,7 @@ public sealed class RunnerManagerTests
                 File.WriteAllText(Path.Combine(profile.InstallDirectory, file), file);
             File.WriteAllText(Path.Combine(profile.InstallDirectory, work, "keep"), "work");
             await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
-            var manager = new RunnerManager(config, new Downloader { FailWork = true }, new Registrar(), new GitHub(), new Hooks(), new SupervisorLock(paths), paths);
+            var manager = new RunnerManager(config, new Downloader { FailWork = true }, new Registrar(), new GitHub(), new Hooks(), new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
             await Assert.ThrowsAsync<IOException>(() => manager.UpdateAsync("r", cancellationToken: TestContext.Current.CancellationToken));
             foreach (string file in new[] { ".runner", ".credentials", ".credentials_rsaparams", ".env", ".path" })
                 Assert.Equal(file, File.ReadAllText(Path.Combine(profile.InstallDirectory, file)));
@@ -79,7 +79,7 @@ public sealed class RunnerManagerTests
             Directory.CreateDirectory(Path.Combine(profile.InstallDirectory, "work", "build"));
             File.WriteAllText(Path.Combine(profile.InstallDirectory, "work", "build", "keep"), "work");
             await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
-            var manager = new RunnerManager(config, new Downloader(), new Registrar(), new GitHub(), new Hooks(), new SupervisorLock(paths), paths);
+            var manager = new RunnerManager(config, new Downloader(), new Registrar(), new GitHub(), new Hooks(), new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
             await manager.UpdateAsync("r", cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal("work", File.ReadAllText(Path.Combine(profile.InstallDirectory, "work", "build", "keep")));
             string absolute = Path.Combine(profile.InstallDirectory, "absolute", "work");
@@ -109,7 +109,7 @@ public sealed class RunnerManagerTests
             var registrar = new Registrar();
             var github = new GitHub();
             var hooks = new Hooks { Cancel = true };
-            var manager = new RunnerManager(config, new Downloader(), registrar, github, hooks, new SupervisorLock(paths), paths);
+            var manager = new RunnerManager(config, new Downloader(), registrar, github, hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
             var request = new AddRunnerRequest { Name = "R", Scope = RunnerScope.Repository, Target = "o/r" };
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.AddAsync(request, cancellationToken: hooks.Cancellation.Token));
             Assert.True(registrar.Removed);
@@ -131,11 +131,34 @@ public sealed class RunnerManagerTests
             var registrar = new Registrar();
             var github = new GitHub { RefuseRemoval = true };
             var hooks = new Hooks { Cancel = true };
-            var manager = new RunnerManager(config, new Downloader(), registrar, github, hooks, new SupervisorLock(paths), paths);
+            var manager = new RunnerManager(config, new Downloader(), registrar, github, hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
             var request = new AddRunnerRequest { Name = "R", Scope = RunnerScope.Repository, Target = "o/r" };
             OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.AddAsync(request, cancellationToken: hooks.Cancellation.Token));
             Assert.Contains("GitHub", error.Message);
             Assert.Contains("remove", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.True(registrar.Removed);
+            Assert.False(Directory.Exists(Path.Combine(paths.RunnersDirectory, "r")));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Removal_token_timeout_keeps_original_failure_and_rolls_back()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var registrar = new Registrar();
+            var github = new GitHub { TimeoutRemoval = true };
+            var manager = new RunnerManager(new JsonConfigStore(paths), new Downloader(), registrar, github, new Hooks { Fail = true },
+                new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+            var error = await Assert.ThrowsAsync<BuildPaneException>(() => manager.AddAsync(new() { Name = "R", Scope = RunnerScope.Repository, Target = "o/r" },
+                cancellationToken: TestContext.Current.CancellationToken));
+            Assert.Contains("hook failed", error.Message);
+            Assert.Contains("Could not obtain a removal token", error.Message);
+            Assert.IsType<BuildPaneException>(error.InnerException);
+            Assert.True(github.RemovalRequested);
             Assert.True(registrar.Removed);
             Assert.False(Directory.Exists(Path.Combine(paths.RunnersDirectory, "r")));
         }
@@ -177,6 +200,7 @@ public sealed class RunnerManagerTests
     {
         public bool RemovalRequested { get; private set; }
         public bool RefuseRemoval { get; init; }
+        public bool TimeoutRemoval { get; init; }
         public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(GitHubCliStatus.Authenticated);
         public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default)
         {
@@ -185,6 +209,7 @@ public sealed class RunnerManagerTests
                 Assert.False(cancellationToken.IsCancellationRequested);
                 RemovalRequested = true;
                 if (RefuseRemoval) throw new RegistrationTokenRequiredException("no removal token");
+                if (TimeoutRemoval) throw new TimeoutException("removal token timed out");
             }
             return Task.FromResult(new SecretValue("test-token"));
         }
@@ -194,10 +219,12 @@ public sealed class RunnerManagerTests
     private sealed class Hooks : IHookManager
     {
         public bool Cancel { get; init; }
+        public bool Fail { get; init; }
         public CancellationTokenSource Cancellation { get; } = new();
         public Task<HookStatus> InstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
         {
             if (Cancel) { Cancellation.Cancel(); cancellationToken.ThrowIfCancellationRequested(); }
+            if (Fail) throw new BuildPaneException("hook failed");
             return Task.FromResult(new HookStatus(HookInstallState.Installed));
         }
         public Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => Task.CompletedTask;
