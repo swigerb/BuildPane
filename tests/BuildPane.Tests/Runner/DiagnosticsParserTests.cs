@@ -16,5 +16,9 @@ public sealed class DiagnosticsParserTests
         var worker = parser.CreateWorkerLogParser();
         Assert.Equal("Run tests", Assert.IsType<StepStartedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:05Z INFO StepsRunner] Processing step: DisplayName='Run tests'"))).Name);
         Assert.Equal(StepStatus.Failed, Assert.IsType<StepCompletedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:09Z INFO StepsRunner] Step result: Failed"))).Status);
+        Assert.IsType<StepStartedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:09Z INFO StepsRunner] Processing step: DisplayName='Skip'")));
+        Assert.Equal(StepStatus.Skipped, Assert.IsType<StepCompletedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:09Z INFO StepsRunner] Skipping step due to condition evaluation."))).Status);
+        Assert.IsType<StepStartedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:09Z INFO StepsRunner] Processing step: DisplayName='Condition failed'")));
+        Assert.Equal(StepStatus.Failed, Assert.IsType<StepCompletedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:09Z INFO StepsRunner] Update job result with current step result 'Failed'."))).Status);
     }
 }

@@ -15,6 +15,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private bool stopping;
     private bool restart;
     private bool jobFinished;
+    private bool registrationLost;
     private int failures;
     private Guid? current;
     private DateTimeOffset? healthy;
@@ -111,7 +112,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 bool windows = OperatingSystem.IsWindows();
                 string executable = Path.Combine(profile.InstallDirectory, "bin", windows ? "Runner.Listener.exe" : "Runner.Listener");
                 IManagedProcess child = services.Processes.Start(new(executable, ["run"]) { WorkingDirectory = profile.InstallDirectory, Environment = environment });
-                lock (gate) { process = child; state = state with { ProcessId = child.Id, StartedAt = services.Time.GetUtcNow() }; }
+                lock (gate) { process = child; registrationLost = false; state = state with { ProcessId = child.Id, StartedAt = services.Time.GetUtcNow() }; }
                 DateTimeOffset start = services.Time.GetUtcNow();
                 using var outputCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 Task output = ConsumeAsync(child, outputCancellation.Token);
@@ -119,6 +120,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 try { code = await child.Completion.WaitAsync(cancellationToken); }
                 finally { await output; lock (gate) process = null; await child.DisposeAsync(); }
                 lock (gate) if (stopping) break;
+                if (registrationLost) { Set(RunnerStatus.NeedsRegistration); break; }
                 if (code == 0 && profile.Ephemeral && jobFinished) continue;
                 if (code == 0 && profile.Ephemeral && !jobFinished) break;
                 if (code is 3 or 4) { Set(RunnerStatus.Updating); await UpdateAsync(cancellationToken); continue; }
@@ -175,8 +177,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         lock (gate)
         {
             if (signal is RunnerVersionSignal version) { state = state with { RunnerVersion = version.Version }; return; }
-            if (signal is RegistrationLostSignal lost) { Set(RunnerStatus.NeedsRegistration, services.Redactor.Redact(lost.Message)); return; }
-            if (signal is ListeningSignal) { healthy = services.Time.GetUtcNow(); Set(RunnerStatus.Listening); return; }
+            if (signal is RegistrationLostSignal lost) { registrationLost = true; Set(RunnerStatus.NeedsRegistration, services.Redactor.Redact(lost.Message)); return; }
+            if (signal is ListeningSignal) { healthy = services.Time.GetUtcNow(); if (state.Status is RunnerStatus.Starting or RunnerStatus.Reconnecting) Set(RunnerStatus.Listening); return; }
             if (signal is ConnectionLostSignal) { if (state.Status != RunnerStatus.Busy && state.Status != RunnerStatus.Draining) Set(RunnerStatus.Reconnecting); return; }
             if (signal is ReconnectedSignal) { if (state.Status == RunnerStatus.Reconnecting) Set(RunnerStatus.Listening); return; }
             if (signal is JobStartedSignal started)

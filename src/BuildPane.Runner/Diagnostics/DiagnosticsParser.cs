@@ -17,12 +17,12 @@ public sealed class DiagnosticsParser : IDiagnosticsParser
         if (text.Contains("Runner reconnected", StringComparison.OrdinalIgnoreCase)) return new ReconnectedSignal(timestamp);
         if (text.Contains("Runner connect error", StringComparison.OrdinalIgnoreCase) || text.Contains("Connect error", StringComparison.OrdinalIgnoreCase)) return new ConnectionLostSignal(timestamp, text);
         if (text.Contains("Listening for Jobs", StringComparison.OrdinalIgnoreCase)) return new ListeningSignal(timestamp);
-        if (text.Contains("Self-update", StringComparison.OrdinalIgnoreCase) || text.Contains("Self update", StringComparison.OrdinalIgnoreCase)) return new SelfUpdateSignal(timestamp, text);
+        if (text.Contains("Self-update", StringComparison.OrdinalIgnoreCase) || text.Contains("Self update", StringComparison.OrdinalIgnoreCase) || text.Contains("Runner update in progress", StringComparison.OrdinalIgnoreCase)) return new SelfUpdateSignal(timestamp, text);
         Match job = Regex.Match(text, @"(?:^|: )Running job: (.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (job.Success) return new JobStartedSignal(timestamp, job.Groups[1].Value.Trim());
         job = Regex.Match(text, @"(?:^|: )Job (.+) completed with result: ([A-Za-z]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (job.Success) return new JobCompletedSignal(timestamp, job.Groups[1].Value.Trim(), Result(job.Groups[2].Value));
-        job = Regex.Match(text, @"(?:^| )(?:Runner version|Current runner version|Version):?\s+v?(\d+\.\d+\.\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        job = Regex.Match(text, @"(?:^| )(?:Runner version|Current runner version|Version):?\s+['""]?v?(\d+\.\d+\.\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (job.Success) return new RunnerVersionSignal(timestamp, job.Groups[1].Value);
         return null;
     }

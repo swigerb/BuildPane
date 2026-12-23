@@ -15,6 +15,8 @@ public sealed class HookEventReader(IAppPaths paths, TimeProvider time) : IHookE
         while (!cancellationToken.IsCancellationRequested)
         {
             if (Directory.Exists(directory))
+            {
+                List<HookEvent> events = [];
                 foreach (string file in Directory.EnumerateFiles(directory, "*.json").OrderBy(File.GetCreationTimeUtc))
                 {
                     HookEvent? value = null;
@@ -27,8 +29,10 @@ public sealed class HookEventReader(IAppPaths paths, TimeProvider time) : IHookE
                     catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException) { }
                     finally { try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
                     if (value is not null && value.SchemaVersion == HookEvent.CurrentSchemaVersion && value.RunnerId == runnerId && Enum.IsDefined(value.Kind))
-                        yield return value;
+                        events.Add(value);
                 }
+                foreach (HookEvent value in events) yield return value;
+            }
             if (!await timer.WaitForNextTickAsync(cancellationToken)) yield break;
         }
     }

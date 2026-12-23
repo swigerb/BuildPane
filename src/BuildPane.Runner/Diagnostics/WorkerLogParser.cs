@@ -17,6 +17,8 @@ internal sealed class WorkerLogParser : IWorkerLogParser
         if (line.Contains("Job message:", StringComparison.OrdinalIgnoreCase)) { skipJobMessage = true; return []; }
         if (skipJobMessage)
         {
+            Match jobId = Regex.Match(line, @"""jobId""\s*:\s*""([0-9a-fA-F-]{36})""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (jobId.Success && Guid.TryParse(jobId.Groups[1].Value, out Guid value)) return [new WorkerJobIdSignal(time, value)];
             if (Regex.IsMatch(line, @"^\[\d{4}-\d{2}-\d{2} ", RegexOptions.CultureInvariant) && !line.Contains("Job message:", StringComparison.OrdinalIgnoreCase)) skipJobMessage = false;
             else return [];
         }
@@ -26,8 +28,20 @@ internal sealed class WorkerLogParser : IWorkerLogParser
         match = Regex.Match(line, @"Processing step: DisplayName='(.*)'", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (match.Success)
         {
-            if (step is not null) return [new StepCompletedSignal(time, number, step, StepStatus.Succeeded), Start(match.Groups[1].Value, time)];
+            if (step is not null) { step = null; }
             return [Start(match.Groups[1].Value, time)];
+        }
+        if (line.Contains("Skipping step due to condition evaluation.", StringComparison.OrdinalIgnoreCase) && step is not null)
+        {
+            string old = step;
+            step = null;
+            return [new StepCompletedSignal(time, number, old, StepStatus.Skipped)];
+        }
+        if (line.Contains("Update job result with current step result 'Failed'", StringComparison.OrdinalIgnoreCase) && step is not null)
+        {
+            string old = step;
+            step = null;
+            return [new StepCompletedSignal(time, number, old, StepStatus.Failed)];
         }
         match = Regex.Match(line, @"Step result:\s*(.*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (match.Success && step is not null)
