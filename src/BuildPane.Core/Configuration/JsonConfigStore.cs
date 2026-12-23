@@ -32,12 +32,15 @@ public sealed class JsonConfigStore(IAppPaths paths) : IConfigStore
         await gate.WaitAsync(cancellationToken);
         try
         {
-            using var mutex = new System.Threading.Mutex(false, "BuildPaneConfig-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key))));
-            bool owned = false;
+            string lockPath = paths.ConfigFile + ".lock";
+            FileStream? lease = null;
             try
             {
-                try { owned = mutex.WaitOne(); }
-                catch (AbandonedMutexException) { owned = true; }
+                while (lease is null)
+                {
+                    try { lease = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+                    catch (IOException) { await Task.Delay(25, cancellationToken); }
+                }
                 cancellationToken.ThrowIfCancellationRequested();
                 BuildPaneConfig current = await LoadAsync(cancellationToken);
                 BuildPaneConfig changed = Validate(update(current));
@@ -51,7 +54,7 @@ public sealed class JsonConfigStore(IAppPaths paths) : IConfigStore
                 finally { if (File.Exists(temporary)) File.Delete(temporary); }
                 return changed;
             }
-            finally { if (owned) mutex.ReleaseMutex(); }
+            finally { lease?.Dispose(); }
         }
         finally { gate.Release(); }
     }
