@@ -1,0 +1,54 @@
+namespace BuildPane.Core.Models;
+
+/// <summary>Allowed transitions are listed in docs/architecture.md.</summary>
+public enum RunnerStatus
+{
+    Stopped,
+    Starting,
+    Listening,
+    Busy,
+
+    /// <summary>A stop or restart is pending and waits for the active job to finish.</summary>
+    Draining,
+    Stopping,
+
+    /// <summary>An ephemeral runner finished its job and is being registered again.</summary>
+    Recycling,
+
+    /// <summary>The runner is replacing its own binaries.</summary>
+    Updating,
+
+    /// <summary>The listener is alive but lost its connection to GitHub.</summary>
+    Reconnecting,
+
+    /// <summary>The listener crashed; the next start is at <see cref="RunnerState.NextRetryAt"/>.</summary>
+    BackingOff,
+
+    /// <summary>A registration token is needed and could not be obtained unattended.</summary>
+    NeedsRegistration,
+
+    /// <summary>Retrying cannot help; see <see cref="RunnerState.Message"/>.</summary>
+    Faulted,
+}
+
+public sealed record RunnerState
+{
+    public required string RunnerId { get; init; }
+    public required string Name { get; init; }
+    public required string Target { get; init; }
+    public required RunnerStatus Status { get; init; }
+    public required DateTimeOffset ChangedAt { get; init; }
+    public IReadOnlyList<string> Labels { get; init; } = [];
+    public bool Ephemeral { get; init; }
+
+    /// <summary>Redacted explanation of the status, for display.</summary>
+    public string? Message { get; init; }
+
+    public string? RunnerVersion { get; init; }
+    public int? ProcessId { get; init; }
+    public DateTimeOffset? StartedAt { get; init; }
+    public DateTimeOffset? NextRetryAt { get; init; }
+    public int ConsecutiveFailures { get; init; }
+    public JobExecution? CurrentJob { get; init; }
+    public JobExecution? LastJob { get; init; }
+}

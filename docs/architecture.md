@@ -1,0 +1,250 @@
+# Architecture
+
+BuildPane installs, supervises and visualizes GitHub's official [`actions/runner`](https://github.com/actions/runner) on a developer machine. It never replaces or patches the runner; it starts it, reads what it prints, and reads its diagnostics.
+
+## Projects
+
+| Project | Contains | May reference |
+| --- | --- | --- |
+| `BuildPane.Core` | Records, interfaces, IPC messages, configuration, history, redaction | nothing in this repository |
+| `BuildPane.Runner` | Download, registration, hooks, log parsing, process supervision | Core |
+| `BuildPane.Platform` | Host metrics, daemon IPC, OS startup | Core |
+| `BuildPane.Cli` | Commands, dashboard, composition root (`buildpane`) | all |
+
+Runner and Platform never reference each other. They meet through interfaces in `BuildPane.Core.Abstractions`, and only the CLI creates concrete types. Operating system calls sit behind those interfaces and `OperatingSystem.Is*()` guards.
+
+## Data flow
+
+```text
+Runner.Listener stdout/stderr ─┐
+_diag/Worker_*.log ────────────┼─► RunnerSupervisor ─► RunnerState ─┐
+_diag/pages (step output) ─────┤          │                         │
+job hook event files ──────────┘          ├─► ILogHub (redacts) ────┤
+                                          └─► IRunHistoryStore ─────┤
+host metrics ───────────────────────────────────────────────────────┤
+                                                                    ▼
+                                                           IDashboardSource
+                                                 in process ┌───────┴───────┐ daemon
+                                                       dashboard      IRunnerBridge ─► dashboard
+```
+
+The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapshot` to poll and a stream of `LogEntry`. It cannot tell whether runners live in its own process or in a daemon, except through `DashboardMode`. Snapshots are replaced as a whole and never mutated, so a single render thread needs no locks.
+
+## Contracts
+
+| Interface | Responsibility |
+| --- | --- |
+| `IAppPaths`, `IConfigStore`, `IRunHistoryStore` | Files, `config.json`, SQLite history |
+| `ISecretRedactor`, `ILogHub` | Redaction, and the single entry point for log text |
+| `IMinutesEstimator` | Minutes saved |
+| `IProcessRunner`, `IManagedProcess` | Every child process |
+| `IGitHubClient` | `gh` status, runner tokens, repository visibility |
+| `IRunnerDownloader`, `IRunnerRegistrar`, `IRunnerManager` | Provisioning steps and the add/remove/update operations built on them |
+| `IHookManager`, `IHookEventReader` | Hook scripts and their event queue |
+| `IDiagnosticsParser`, `IDiagnosticsTailer` | Runner output and `_diag` files |
+| `IRunnerSupervisor`, `IRunnerFleet`, `ISupervisorLock` | One runner, all runners, and exclusivity |
+| `IHostMetricsProvider`, `IRunnerBridge`, `IStartupManager` | Platform services |
+| `IDashboardSource` | What user interfaces consume |
+
+## Files on disk
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| `config.json` | `%APPDATA%\BuildPane` | `$XDG_CONFIG_HOME/buildpane` (`~/.config/buildpane`) | `~/Library/Application Support/BuildPane` |
+| Data | `%LOCALAPPDATA%\BuildPane` | `$XDG_DATA_HOME/buildpane` (`~/.local/share/buildpane`) | `~/Library/Application Support/BuildPane` |
+| `runners/`, `hooks/` | in Data | in Data | `~/.buildpane` |
+| Unix socket | – | `$XDG_RUNTIME_DIR/buildpane`, else `run/` in Data | `~/.buildpane/run` |
+
+```text
+<data>/
+  history.db           SQLite
+  downloads/           verified runner archives
+  events/<runner-id>/  hook events waiting to be read
+  state/               locks, saved hook settings, listener process ids
+  logs/                daemon log (redacted)
+<runners>/<runner-id>/ one complete runner installation
+<hooks>/<runner-id>/   generated hook scripts
+```
+
+`BUILDPANE_HOME` moves everything below one directory. On Unix these directories are created with mode `0700`.
+
+**Runner and hook paths must not contain whitespace.** The runner passes script paths to bash unquoted (`bash -e {path}`), so a space breaks every bash step and hook. That is why macOS uses `~/.buildpane` for them. If the default still contains whitespace, for example because of a Windows user name, setup asks for another directory (`settings.runnersDirectory`). A hook path containing whitespace or a quote is reported as `Unsupported` instead of being installed.
+
+## Installing a runner
+
+1. Read the latest release and select the asset `actions-runner-{rid}-{version}.zip` or `.tar.gz`.
+2. Determine its SHA-256: the release asset's `digest`, or the `BEGIN SHA {rid}` marker in the release notes when there is no digest. If both exist and differ, or neither exists, installation stops.
+3. Download to a temporary name, hash, compare, and only then rename to the final name. Cached archives are hashed again before use.
+4. Extract into an empty directory. Absolute paths, `..`, and links whose target leaves the directory abort the extraction. Only files, directories and symbolic or hard links are accepted.
+5. Register, then install the job hooks, then save the profile. A failure undoes earlier steps.
+
+On Unix, registration runs `config.sh`, which also prepares the runner's `.env` and `.path` files. On Windows it runs `bin\Runner.Listener.exe configure` directly, as `config.cmd` does, because passing user input through a batch file is not safe. Names, labels and targets are validated in both cases.
+
+## Supervising a runner
+
+BuildPane starts `bin/Runner.Listener run` directly, not `run.cmd` or `run.sh`. Those scripts replace most exit codes with 0 and restart the listener themselves, which would hide failures and get in the way of draining. BuildPane implements their restart rules instead:
+
+| Exit code | Meaning | Reaction |
+| --- | --- | --- |
+| 0 | Stopped, or ephemeral job done | `Stopped`, or `Recycling` for an ephemeral runner that ran a job |
+| 1 | Unrecoverable | `Faulted`; `NeedsRegistration` if the output said the registration is gone |
+| 2 | Retryable | `BackingOff` |
+| 3, 4 | Self-update | `Updating`: wait up to 30 s for `update.finished`, delete it, start again |
+| 5 | Another session uses this registration | `Faulted` |
+| 7 | Version too old | `Faulted`, suggesting `buildpane runner update` |
+| other | Crash | `BackingOff` |
+
+Code 7 is only reported when `ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1`, which BuildPane sets. Exit code 0 without a requested stop is a crash if the runner is persistent. Backoff starts at 1 second, doubles up to 5 minutes with jitter, and resets after 5 minutes of healthy connection.
+
+### States
+
+| From | To | When |
+| --- | --- | --- |
+| `Stopped` | `Starting` | start |
+| `Starting` | `Listening` | `Listening for Jobs` |
+| `Listening` | `Busy` | `Running job:` |
+| `Busy` | `Listening` | `completed with result:` on a persistent runner |
+| `Busy` | `Recycling` | an ephemeral runner exits after its job |
+| `Recycling` | `Starting` / `NeedsRegistration` | registered again / no token available |
+| `Busy` | `Draining` | stop with drain, or restart |
+| `Draining` | `Stopping` | the job completed |
+| `Starting`, `Listening`, `Reconnecting`, `Busy`, `Draining` | `Stopping` | idle stop, or stop with cancel |
+| `Stopping` | `Stopped` / `Starting` | exited / restart requested |
+| `Listening` | `Reconnecting` and back | `Runner connect error` / `Runner reconnected` |
+| any live state | `Updating`, `BackingOff`, `NeedsRegistration`, `Faulted` | see exit codes |
+| `BackingOff`, `Updating` | `Starting` | delay elapsed / update finished |
+| `BackingOff`, `NeedsRegistration`, `Faulted` | `Starting` / `Stopped` | restart / stop |
+
+A connection problem during a job leaves the state at `Busy`. The dashboard summarizes `Listening` as listening, `Busy` and `Draining` as building, `Recycling` as recycling, and `Stopped`, `BackingOff`, `NeedsRegistration` and `Faulted` as offline.
+
+### Stopping without killing a job
+
+Interrupting the listener makes it cancel its job, whatever the signal. A drain therefore sends nothing while a job runs: it waits for the `completed with result:` line and interrupts right after. GitHub can assign a new job in that short interval; that job is then canceled. Ephemeral runners exit on their own after one job, so draining them only means not registering again.
+
+| | Windows | Linux, macOS |
+| --- | --- | --- |
+| Shielding from the terminal's Ctrl+C | new process group | new session (`StartDetached`) |
+| Interrupting | `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, group)` | `SIGINT` to the listener only |
+| Requirement | shared console; a daemon has a hidden one | – |
+
+Redirected output does not affect either mechanism. `Process.Signal` cannot be used on Windows, where it supports only `SIGKILL`, and `StartDetached` must not be, because it removes the console. If the listener has not exited 30 seconds after an interrupt, its process tree is killed. On Windows the listener also ends when BuildPane dies (`KillOnParentExit`). On Unix the listener's process id and start time are recorded, and a runner whose previous listener is still alive is reported as `Faulted` rather than started twice.
+
+| Request | Effect |
+| --- | --- |
+| `Q` or first Ctrl+C with local runners, `buildpane stop` | drain |
+| second Ctrl+C, `buildpane stop --force`, `SIGTERM`, session end | cancel jobs |
+| `Q` or Ctrl+C while attached | detach; nothing stops |
+
+### Ephemeral runners
+
+An ephemeral runner deletes its registration after one job, so every cycle needs a new token. BuildPane requests it from `gh` immediately before registering. If `gh` is missing, signed out or lacks permission, the runner enters `NeedsRegistration` with instructions and is not retried in a loop. Setup warns about this in advance. A manually entered token covers only the first registration.
+
+### Only one supervisor
+
+Whoever supervises, a daemon or a local `watch`, holds an operating system lock on `state/supervisor.lock`, and one lock per runner directory in case two BuildPane homes point at it. Locks vanish with their process.
+
+| Command | Daemon reachable | Nothing running | Lock held, daemon unreachable |
+| --- | --- | --- | --- |
+| `buildpane`, `watch` | attach | supervise in this process | explain and exit nonzero |
+| `start` | report it, exit 0 | start a daemon, wait until it answers | explain and exit nonzero |
+| `start --watch` | attach | start a daemon, then attach | explain and exit nonzero |
+| `daemon` | exit nonzero | supervise | exit nonzero |
+
+With `start --watch`, closing the terminal never stops a build.
+
+## Job information
+
+| Source | Provides |
+| --- | --- |
+| Listener stdout | connection state, job name, start, end and **result** |
+| Job hooks | repository, workflow, branch, commit, actor, run number |
+| `_diag/Worker_*.log` | step names, results and times; result fallback if the listener dies |
+| `_diag/pages/*_{job id}_*.log` | step output with `##[error]` and `##[warning]` |
+
+These are the relevant formats. None of them is a documented interface, so unknown lines are ignored and a parser failure never affects the job.
+
+```text
+2026-12-23 20:53:48Z: Listening for Jobs
+2026-12-23 20:54:02Z: Running job: build
+2026-12-23 20:55:10Z: Job build completed with result: Succeeded
+[2026-12-23 20:54:05Z INFO StepsRunner] Processing step: DisplayName='Run tests'
+[2026-12-23 20:54:09Z INFO StepsRunner] Step result: Failed
+```
+
+- Results are `Succeeded`, `SucceededWithIssues`, `Failed`, `Canceled`, `Skipped` and `Abandoned`. The completed hook runs before the result exists and cannot report it.
+- Worker log messages can span lines. The multi-line `Job message:` dump is skipped entirely.
+- A step without an explicit result counts as succeeded.
+- The runner buffers step output, so it arrives in blocks of a few kilobytes rather than line by line.
+- Files are opened with `FileShare.ReadWrite | FileShare.Delete`, because the runner is still writing them and later deletes them.
+
+### Job hooks
+
+The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_COMPLETED` from the `.env` file in its root, which overrides the process environment. BuildPane edits only these two lines. Each runner has its own `.env` file and its own scripts, so several runners do not interfere. Changes apply when the listener starts.
+
+- **Scripts** are `.ps1` on Windows and `.sh` elsewhere. The runner also accepts `.js`, but not `.cmd`. On Windows it uses `pwsh`, or Windows PowerShell when that is missing, without overriding the execution policy. If the policy would block the script, hooks are not installed, because a hook that cannot run fails the job.
+- **Events** are written to a temporary file and renamed into the queue, so a reader never sees half an event.
+- **Telemetry never fails a job.** The generated code traps every error and exits 0.
+- **Existing hooks** are saved in `state/` and called by the generated script. Their failures are reported in the job log, but the generated script still exits 0, so a hook that used to block jobs no longer does. Setup and `doctor` warn about this whenever an existing hook is chained.
+- **Uninstalling** restores the saved lines, or removes them if there were none. Lines that someone changed in the meantime are left alone.
+- Hooks must be uninstalled before their scripts are deleted, because the runner fails every job when a configured script is missing.
+
+## Daemon protocol
+
+**Transport.** A named pipe on Windows and a Unix domain socket elsewhere. The pipe name contains a hash of the data directory, so separate homes do not collide.
+
+**Access.** Current user only. The pipe uses `PipeOptions.CurrentUserOnly` on both sides, which also stops a client from talking to another user's impostor. The socket lives in a `0700` directory whose owner and mode are checked before use. A stale socket is deleted only while holding the supervisor lock. The daemon should not run elevated, because normal terminals could then not attach.
+
+**Framing.** A 4-byte little-endian payload length, then one UTF-8 JSON object with a `type` property. The length is checked before any payload is allocated: at most 64 KiB from clients and 4 MiB from the server.
+
+| Type | Direction | Purpose |
+| --- | --- | --- |
+| `hello` | client → server | protocol and app version; must arrive within 5 seconds |
+| `welcome`, `rejected` | server → client | accepted, or refused with a reason |
+| `snapshot` | server → client | full state, first right after `welcome`, then on change and at least every 2 seconds |
+| `logs` | server → client | batch of entries plus the number dropped |
+| `command` | client → server | restart a runner or shut down |
+| `commandResult` | server → client | outcome, matched to its command by `id` |
+| `goodbye` | server → client | planned shutdown |
+
+**Versioning.** The protocol version must match exactly. Within a version, properties may be added and unknown ones are ignored. After an update that changes the version, clients are told to restart the daemon.
+
+**Backpressure.** Each client has its own writer. Only the newest unsent snapshot is kept, and at most 1,000 log entries, dropping the oldest and counting them. A write that takes longer than 5 seconds disconnects the client. Supervision never waits for a client.
+
+**Bad clients.** An oversized, malformed or unexpected frame closes that connection only. The server accepts up to 8 clients and 10 commands per second from each. A client treats 10 seconds without a frame as a lost connection.
+
+## Security
+
+**A self-hosted runner executes whatever a workflow tells it to, with your permissions.** On a public repository, anyone who can open a pull request may get that far. BuildPane shows a warning that must be confirmed before registering a runner for a public repository, and cannot detect every such case: without `gh`, a private and a nonexistent repository look the same.
+
+- **Redaction comes first.** `ILogHub` is the only entry point for log text and redacts before buffering, so storage, screens, `--json` output, the daemon log and IPC only ever see redacted text. Errors shown from child processes, and hook fields written to history, use the same redactor. The runner masks known secrets itself; this is a second layer and, being pattern-based, not a guarantee.
+- **Untrusted text.** Workflows control job names, branch names and output. Control characters and escape sequences are removed, and markup is escaped before rendering.
+- **Tokens stay off command lines and disks.** Runner tokens are held as `SecretValue`, passed to the runner through `ACTIONS_RUNNER_INPUT_TOKEN`, and never saved. While registration runs, processes of the same user or an administrator can still read that environment. BuildPane does not store GitHub credentials; `gh` does.
+- **Credential files are never opened.** `.credentials` and `.credentials_rsaparams` belong to the runner. Registration is detected by the existence of `.runner`.
+- **Jobs do not inherit your tokens.** `GH_TOKEN`, `GITHUB_TOKEN` and `ACTIONS_RUNNER_INPUT_*` are removed from the listener's environment.
+- **Hook events are untrusted input.** Jobs run as the same user and can write to the queue. Events are limited to 64 KiB, validated, and used only for display and history.
+
+## Minutes saved
+
+```text
+billable minutes         = duration rounded up to a whole minute, per job
+Linux-equivalent minutes = billable minutes × multiplier for this operating system
+```
+
+| | Price per minute | Multiplier |
+| --- | --- | --- |
+| Linux, 2-core x64 | $0.006 | 1 |
+| Windows, 2-core | $0.010 | 1.67 |
+| macOS | $0.062 | 10.33 |
+
+GitHub rounds each job up and measures included usage at these prices. The multipliers express them relative to Linux and can be changed in `config.json` under `settings.minuteMultipliers`. Public repositories count as 0 because standard hosted runners are free for them, as do skipped jobs. Unknown visibility counts as private. The figure is an estimate: a hosted runner would have needed a different amount of time. The estimate is stored with each run, so later changes do not rewrite history.
+
+## Distribution
+
+BuildPane ships as a .NET tool and as self-contained single files for six platforms:
+
+```shell
+dotnet publish src/BuildPane.Cli -c Release -r <rid> --self-contained \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+```
+
+They are neither trimmed nor compiled ahead of time, because `Spectre.Console.Cli` finds commands and settings through reflection. `BuildPane.Core` stays AOT-compatible, with source-generated JSON and AOT analyzers enabled.
