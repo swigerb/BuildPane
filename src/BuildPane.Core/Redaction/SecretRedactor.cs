@@ -1,0 +1,152 @@
+using System.Text.RegularExpressions;
+using BuildPane.Core.Abstractions;
+
+namespace BuildPane.Core.Redaction;
+
+public sealed class SecretRedactor : ISecretRedactor
+{
+    private const string QuotedOrBare = """(?:\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]+)""";
+    private static readonly Regex Patterns = new(
+        @"(?<url>\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s?#]+@|"
+        + @"(?<authorization>\bauthorization(?:\\?[""'])?[ \t]*[:=][ \t]*)(?:(?<scheme>Bearer|Basic|token|Digest|Negotiate|OAuth)[ \t]+)?(?<credential>" + QuotedOrBare + @")|"
+        + @"(?<key>\b[A-Za-z0-9_]*(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[A-Za-z0-9_]*(?:\\?[""'])?[ \t]*[:=][ \t]*)(?<value>" + QuotedOrBare + @")|"
+        + @"(?<option>--(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[ \t]+)(?<optionValue>" + QuotedOrBare + @")|"
+        + @"(?<bearer>\bBearer[ \t]+)[A-Za-z0-9._~+/-]+=*|"
+        + @"(?:gh[pousr]_[A-Za-z0-9._-]{12,}|github_pat_[A-Za-z0-9_]{12,}\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Multiline);
+    private static readonly Regex Mask = new(@"::add-mask::[ \t]*([^\r\n]*)", RegexOptions.CultureInvariant);
+    private static readonly Regex CommaAssignment = new(@",[A-Za-z0-9_.-]+[ \t]*[:=]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private readonly object gate = new();
+    private readonly int maxSecrets;
+    private readonly SecretSet registered = new();
+    private readonly SecretSet jobMasks = new();
+    private string[]? secrets;
+
+    /// <summary>Retains at most <paramref name="maxSecrets"/> distinct values in each of the registered and job-mask sets; the oldest value is evicted.</summary>
+    public SecretRedactor(int maxSecrets = 4096)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSecrets);
+        this.maxSecrets = maxSecrets;
+    }
+
+    public string Redact(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        foreach (Match mask in Mask.Matches(text))
+        {
+            string value = mask.Groups[1].Value.Trim();
+            value = value.Replace("%0D", "\r", StringComparison.OrdinalIgnoreCase)
+                .Replace("%0A", "\n", StringComparison.OrdinalIgnoreCase)
+                .Replace("%25", "%", StringComparison.OrdinalIgnoreCase);
+            Add(value, jobMasks);
+        }
+        text = Mask.Replace(text, "::add-mask::***");
+        string[] known;
+        lock (gate)
+        {
+            if (secrets is null)
+            {
+                secrets = registered.Values.Concat(jobMasks.Values).Distinct(StringComparer.Ordinal).ToArray();
+                Array.Sort(secrets, Compare);
+            }
+            known = secrets;
+        }
+        foreach (string secret in known)
+            text = text.Replace(secret, "***", StringComparison.Ordinal);
+        var result = new System.Text.StringBuilder(text.Length);
+        int position = 0;
+        for (var match = Patterns.Match(text); match.Success; match = Patterns.Match(text, position))
+        {
+            result.Append(text, position, match.Index - position).Append(Replacement(match));
+            position = match.Index + match.Length;
+            if (match.Groups["key"].Success || match.Groups["option"].Success || match.Groups["authorization"].Success)
+                position = SkipCommaContinuations(text, position);
+        }
+        return result.Append(text, position, text.Length - position).ToString();
+    }
+
+    private static int SkipCommaContinuations(string text, int position)
+    {
+        while (position + 1 < text.Length && text[position] == ',')
+        {
+            int end = position + 1;
+            while (end < text.Length && text[end] is not (',' or ';') && !char.IsWhiteSpace(text[end])) end++;
+            if (end == position + 1 || CommaAssignment.IsMatch(text[position..end])) break;
+            position = end;
+        }
+        return position;
+    }
+
+    private static string Replacement(Match match)
+    {
+        {
+            if (match.Groups["url"].Success) return match.Groups["url"].Value + "***@";
+            if (match.Groups["authorization"].Success)
+                return match.Groups["authorization"].Value + (match.Groups["scheme"].Success ? match.Groups["scheme"].Value + " " : "") + MaskValue(match.Groups["credential"].Value);
+            if (match.Groups["key"].Success)
+                return match.Groups["key"].Value + MaskValue(match.Groups["value"].Value);
+            if (match.Groups["option"].Success)
+                return match.Groups["option"].Value + MaskValue(match.Groups["optionValue"].Value);
+            if (match.Groups["bearer"].Success) return match.Groups["bearer"].Value + "***";
+            return "***";
+        }
+    }
+
+    public void AddSecret(string secret) => Add(secret, registered);
+
+    private void Add(string secret, SecretSet target)
+    {
+        if (string.IsNullOrWhiteSpace(secret)) return;
+        string[] values = new[] { secret }.Concat(secret.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            .Where(value => value.Length >= 4 && value != "***").Distinct(StringComparer.Ordinal).ToArray();
+        lock (gate)
+        {
+            foreach (string value in values)
+            {
+                if (ReferenceEquals(target, registered)) jobMasks.Remove(value);
+                else if (registered.Contains(value)) continue;
+                if (target.Add(value, maxSecrets)) secrets = null;
+            }
+        }
+    }
+
+    private static string MaskValue(string value)
+    {
+        if (value.EndsWith('\r')) return MaskValue(value[..^1]) + "\r";
+        if (value.StartsWith("\\\"", StringComparison.Ordinal))
+            return value.Length >= 4 && value.EndsWith("\\\"", StringComparison.Ordinal) ? "\\\"***\\\"" : "\\\"***";
+        if (value.Length > 0 && value[0] is '"' or '\'')
+            return value.Length >= 2 && value[^1] == value[0] ? value[0] + "***" + value[^1] : value[0] + "***";
+        var assignment = CommaAssignment.Match(value);
+        return assignment.Success ? "***" + value[assignment.Index..] : "***";
+    }
+
+    private static int Compare(string left, string right)
+    {
+        int length = right.Length.CompareTo(left.Length);
+        return length != 0 ? length : StringComparer.Ordinal.Compare(left, right);
+    }
+
+    private sealed class SecretSet
+    {
+        private readonly LinkedList<string> order = new();
+        private readonly Dictionary<string, LinkedListNode<string>> values = new(StringComparer.Ordinal);
+
+        internal IEnumerable<string> Values => order;
+
+        internal bool Contains(string value) => values.ContainsKey(value);
+
+        internal bool Add(string value, int maximum)
+        {
+            if (values.ContainsKey(value)) return false;
+            if (order.Count == maximum) Remove(order.First!.Value);
+            values.Add(value, order.AddLast(value));
+            return true;
+        }
+
+        internal void Remove(string value)
+        {
+            if (values.Remove(value, out var node)) order.Remove(node!);
+        }
+    }
+}

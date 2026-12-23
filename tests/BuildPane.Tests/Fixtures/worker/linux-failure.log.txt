@@ -1,0 +1,24 @@
+[2026-12-23 21:01:13Z INFO Worker] Job message:
+  {
+   "jobId": "33333333-3333-3333-3333-333333333333",
+   "jobDisplayName": "integration",
+   "variables": {
+     "system.github.workspace": "/home/runner/work/sample/sample",
+     "fake": "Processing step: DisplayName='not a step'"
+   }
+ }
+[2026-12-23 21:01:14Z INFO StepsRunner] Processing step: DisplayName='Checkout'
+[2026-12-23 21:01:15Z INFO StepsRunner] Step result: Succeeded
+[2026-12-23 21:01:16Z INFO StepsRunner] Processing step: DisplayName='Run tests'
+[2026-12-23 21:01:16Z INFO ProcessInvokerWrapper] Starting process:
+[2026-12-23 21:01:16Z INFO ProcessInvokerWrapper]   File name: '/usr/bin/bash'
+[2026-12-23 21:01:16Z INFO ProcessInvokerWrapper]   Arguments: '-e /home/runner/work/_temp/12345678-1234-1234-1234-123456789abc.sh'
+[2026-12-23 21:01:18Z WARN StepsRunner] The step failed and an exception was thrown.
+[2026-12-23 21:01:18Z ERR  StepsRunner] Process completed with exit code 1.
+[2026-12-23 21:01:18Z ERR  StepsRunner] System.InvalidOperationException: fixture failure
+   at Fixture.Run(String path) in /home/runner/work/sample/sample/tests/Fixture.cs:line 12
+   at Fixture.Main() in /home/runner/work/sample/sample/Program.cs:line 8
+[2026-12-23 21:01:18Z INFO StepsRunner] Step result: Failed
+[2026-12-23 21:01:19Z INFO StepsRunner] Processing step: DisplayName='Upload diagnostics'
+[2026-12-23 21:01:19Z INFO StepsRunner] Step result: Succeeded
+[2026-12-23 21:01:20Z INFO Worker] Job completed.
