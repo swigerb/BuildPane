@@ -146,7 +146,7 @@ internal static class BridgeTransport
     private struct LinuxStat
     {
         [FieldOffset(28)] public ushort Mode;
-        [FieldOffset(32)] public uint Uid;
+        [FieldOffset(20)] public uint Uid;
     }
 
     [StructLayout(LayoutKind.Sequential, Size = 144)]

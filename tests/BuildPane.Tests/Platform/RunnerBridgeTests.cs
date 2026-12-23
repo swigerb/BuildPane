@@ -1,6 +1,8 @@
 using System.IO.Pipes;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Ipc;
@@ -11,6 +13,19 @@ namespace BuildPane.Tests.Platform;
 
 public sealed class RunnerBridgeTests
 {
+    [Fact]
+    public void Native_stat_layouts_match_the_supported_unix_architectures()
+    {
+        Type linux = typeof(BridgeTransport).GetNestedType("LinuxStat", BindingFlags.NonPublic)!;
+        Assert.Equal(256, Marshal.SizeOf(linux));
+        Assert.Equal(28, Marshal.OffsetOf(linux, "Mode").ToInt32());
+        Assert.Equal(20, Marshal.OffsetOf(linux, "Uid").ToInt32());
+        Type mac = typeof(BridgeTransport).GetNestedType("MacStat", BindingFlags.NonPublic)!;
+        Assert.Equal(144, Marshal.SizeOf(mac));
+        Assert.Equal(4, Marshal.OffsetOf(mac, "Mode").ToInt32());
+        Assert.Equal(16, Marshal.OffsetOf(mac, "Uid").ToInt32());
+    }
+
     [Fact]
     public async Task Connect_detach_reconnect_commands_and_logs_do_not_stop_source()
     {
