@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Spectre.Console.Cli.Testing" />
+    <PackageReference Include="Spectre.Console.Testing" />
+    <PackageReference Include="xunit.v3.mtp-v2" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Content Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\BuildPane.Cli\BuildPane.Cli.csproj" />
+    <ProjectReference Include="..\..\src\BuildPane.Core\BuildPane.Core.csproj" />
+    <ProjectReference Include="..\..\src\BuildPane.Platform\BuildPane.Platform.csproj" />
+    <ProjectReference Include="..\..\src\BuildPane.Runner\BuildPane.Runner.csproj" />
+  </ItemGroup>
+</Project>

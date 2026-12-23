@@ -1,0 +1,52 @@
+namespace BuildPane.Core.Models;
+
+public enum DashboardMode
+{
+    Local,
+    Attached,
+}
+
+/// <summary>Everything the dashboard draws except log lines, which are streamed separately.</summary>
+public sealed record DashboardSnapshot
+{
+    public required DateTimeOffset CapturedAt { get; init; }
+
+    /// <summary>When supervision started.</summary>
+    public required DateTimeOffset StartedAt { get; init; }
+
+    public required string Version { get; init; }
+    public required int ProcessId { get; init; }
+    public IReadOnlyList<RunnerState> Runners { get; init; } = [];
+    public HostMetricsSnapshot? Host { get; init; }
+
+    /// <summary>Newest first.</summary>
+    public IReadOnlyList<JobExecution> RecentRuns { get; init; } = [];
+
+    public RunHistorySummary Totals { get; init; } = RunHistorySummary.Empty;
+}
+
+public enum StopMode
+{
+    /// <summary>Let active jobs finish, then stop.</summary>
+    Drain,
+
+    /// <summary>Stop now. The runner cancels its active job.</summary>
+    CancelJobs,
+}
+
+public enum DashboardCommandKind
+{
+    /// <summary>Restart one runner; waits for an active job to finish.</summary>
+    RestartRunner,
+
+    /// <summary>Stop all runners and end the supervising process.</summary>
+    Shutdown,
+}
+
+public sealed record DashboardCommand(
+    DashboardCommandKind Kind,
+    string? RunnerId = null,
+    StopMode StopMode = StopMode.Drain);
+
+/// <param name="Accepted">The command was started, not necessarily finished; progress shows up in snapshots.</param>
+public sealed record DashboardCommandResult(bool Accepted, string? Message = null);
