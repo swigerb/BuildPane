@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BuildPane.Cli/BuildPane.Cli.csproj" />
+    <Project Path="src/BuildPane.Core/BuildPane.Core.csproj" />
+    <Project Path="src/BuildPane.Platform/BuildPane.Platform.csproj" />
+    <Project Path="src/BuildPane.Runner/BuildPane.Runner.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BuildPane.Tests/BuildPane.Tests.csproj" />
+  </Folder>
+</Solution>

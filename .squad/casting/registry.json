@@ -1,0 +1,54 @@
+{
+  "schema": "squad-agent-provenance/v1",
+  "schema_version": 1,
+  "revision": 6,
+  "generated_at": "2026-12-23T20:51:54.747Z",
+  "agents": {
+    "lead": {
+      "display_name": "Lead",
+      "persistent_name": "Lead",
+      "role": "Lead / Architect",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-23T20:51:51.711Z",
+      "updated_at": "2026-12-23T20:51:51.711Z"
+    },
+    "runner": {
+      "display_name": "Runner",
+      "persistent_name": "Runner",
+      "role": "Backend Developer",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-23T20:51:53.371Z",
+      "updated_at": "2026-12-23T20:51:53.371Z"
+    },
+    "ui": {
+      "display_name": "UI",
+      "persistent_name": "UI",
+      "role": "Frontend Developer",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-23T20:51:53.828Z",
+      "updated_at": "2026-12-23T20:51:53.828Z"
+    },
+    "platform": {
+      "display_name": "Platform",
+      "persistent_name": "Platform",
+      "role": "DevOps Engineer",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-23T20:51:54.291Z",
+      "updated_at": "2026-12-23T20:51:54.291Z"
+    },
+    "tester": {
+      "display_name": "Tester",
+      "persistent_name": "Tester",
+      "role": "Test Engineer",
+      "universe": "cli-cast",
+      "status": "active",
+      "created_at": "2026-12-23T20:51:54.747Z",
+      "updated_at": "2026-12-23T20:51:54.747Z"
+    }
+  },
+  "transaction_id": "385a622f-adb3-4037-ba1b-619456da8412"
+}

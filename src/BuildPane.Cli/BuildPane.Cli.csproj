@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>buildpane</AssemblyName>
+    <RootNamespace>BuildPane.Cli</RootNamespace>
+    <!-- Spectre.Console.Cli binds commands by reflection, so single-file publishing stays untrimmed. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishAot>false</PublishAot>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>buildpane</ToolCommandName>
+    <PackageId>BuildPane</PackageId>
+    <Description>All the build panes. None of the build pain. Manage local GitHub Actions runners with a live terminal dashboard.</Description>
+    <PackageTags>github-actions;runner;self-hosted;ci;dashboard;spectre-console;dotnet-tool</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Spectre.Console" />
+    <PackageReference Include="Spectre.Console.Cli" />
+    <ProjectReference Include="..\BuildPane.Core\BuildPane.Core.csproj" />
+    <ProjectReference Include="..\BuildPane.Platform\BuildPane.Platform.csproj" />
+    <ProjectReference Include="..\BuildPane.Runner\BuildPane.Runner.csproj" />
+  </ItemGroup>
+</Project>

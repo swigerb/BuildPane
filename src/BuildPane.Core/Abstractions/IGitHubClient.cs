@@ -1,0 +1,40 @@
+using BuildPane.Core.Models;
+
+namespace BuildPane.Core.Abstractions;
+
+public enum GitHubCliStatus
+{
+    NotInstalled,
+    NotAuthenticated,
+    Authenticated,
+}
+
+public enum RunnerTokenKind
+{
+    Registration,
+    Removal,
+}
+
+/// <summary>Uses the GitHub CLI for anything that needs credentials, and anonymous HTTP otherwise.</summary>
+public interface IGitHubClient
+{
+    Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default);
+
+    /// <summary>Tokens expire after an hour; request one right before using it.</summary>
+    /// <exception cref="RegistrationTokenRequiredException">The CLI is missing, signed out or lacks permission.</exception>
+    Task<SecretValue> CreateRunnerTokenAsync(
+        RunnerTokenKind kind,
+        RunnerScope scope,
+        string target,
+        string gitHubUrl,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Falls back to an anonymous request, which can prove that a repository is public but not that it is private.
+    /// Returns <see cref="RepositoryVisibility.Unknown"/> instead of throwing when it cannot tell.
+    /// </summary>
+    Task<RepositoryVisibility> GetVisibilityAsync(
+        string repository,
+        string gitHubUrl,
+        CancellationToken cancellationToken = default);
+}

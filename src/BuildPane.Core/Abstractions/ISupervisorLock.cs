@@ -1,0 +1,19 @@
+using BuildPane.Core.Models;
+
+namespace BuildPane.Core.Abstractions;
+
+/// <summary>
+/// Makes sure only one process supervises runners. Leases are operating system file locks, so they end with their
+/// process and never need cleaning up.
+/// </summary>
+public interface ISupervisorLock
+{
+    /// <summary>Lease for all runners of this BuildPane home, or null when another process has it.</summary>
+    IDisposable? TryAcquire();
+
+    /// <summary>Lease for one runner directory, which guards against a second BuildPane home using it.</summary>
+    IDisposable? TryAcquireRunner(RunnerProfile profile);
+
+    /// <summary>Whether some process, including this one, holds the home lease.</summary>
+    bool IsHeld();
+}
