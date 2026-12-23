@@ -13,7 +13,7 @@ public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridg
             throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
         if (supervisorLock.IsHeld()) throw new BuildPaneException("Another BuildPane process is supervising this home; the daemon is not reachable.");
         if (current.Status == BridgeConnectStatus.Unresponsive) throw new BuildPaneException(current.Message ?? "The daemon did not answer.");
-        processes.StartDetached(new ProcessSpec(launch.FileName, [.. launch.LeadingArguments, "daemon"]));
+        processes.StartDetached(Detached(launch));
         for (int attempt = 0; attempt < 30; attempt++)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
@@ -23,5 +23,17 @@ public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridg
                 throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
         }
         throw new BuildPaneException("The daemon did not start. Run 'buildpane daemon' to see the error.");
+    }
+
+    internal static ProcessSpec Detached(LaunchCommand launch)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            string[] arguments = [launch.FileName, .. launch.LeadingArguments, "daemon"];
+            string command = string.Join(" ", arguments.Select(value => "\"" + value + "\""));
+            return new(Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe", ["/d", "/s", "/c", "%BUILDPANE_DAEMON_COMMAND% >nul 2>&1"])
+                { Environment = new Dictionary<string, string?> { ["BUILDPANE_DAEMON_COMMAND"] = command } };
+        }
+        return new("/bin/sh", ["-c", "exec \"$@\" >/dev/null 2>&1", "buildpane", launch.FileName, .. launch.LeadingArguments, "daemon"]);
     }
 }

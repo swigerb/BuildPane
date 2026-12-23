@@ -5,7 +5,10 @@ using BuildPane.Cli.Commands;
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Doctor;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Logging;
 using BuildPane.Core.Models;
+using BuildPane.Core.Redaction;
+using BuildPane.Runner.Supervision;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -30,6 +33,46 @@ public sealed class CommandTests
         var canceled = await setup.Tester.RunAsync(["watch", "--no-tui"], cancellation.Token);
         Assert.Equal(0, canceled.ExitCode);
         cancellation.Dispose();
+    }
+
+    [Fact]
+    public async Task Local_first_signal_drains_and_keeps_the_display_running_until_completion()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var signals = new ShutdownSignals();
+        var fleet = new FakeFleet { HoldDrain = true };
+        var source = new LocalDashboardSource(fleet, new FakeMetrics(), new FakeHistory(), new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+        var host = new SupervisionHost(new FakeLock { Available = true }, fleet, source, signals);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task running = host.RunAsync(async (local, token) => { entered.TrySetResult(); await local.Completion.WaitAsync(token); }, cancellation.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await cancellation.CancelAsync();
+        await fleet.DrainEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(running.IsCompleted);
+        Assert.Equal([StopMode.Drain], fleet.Stops);
+        fleet.DrainRelease.TrySetResult();
+        await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(StopMode.CancelJobs, fleet.Stops);
+    }
+
+    [Fact]
+    public async Task Local_second_signal_cancels_an_active_drain()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var signals = new ShutdownSignals();
+        var fleet = new FakeFleet { HoldDrain = true };
+        var source = new LocalDashboardSource(fleet, new FakeMetrics(), new FakeHistory(), new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+        var host = new SupervisionHost(new FakeLock { Available = true }, fleet, source, signals);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task running = host.RunAsync(async (local, token) => { entered.TrySetResult(); await local.Completion.WaitAsync(token); }, cancellation.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await cancellation.CancelAsync();
+        await fleet.DrainEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        signals.Force();
+        await fleet.ForceEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Contains(StopMode.Drain, fleet.Stops);
+        Assert.Contains(StopMode.CancelJobs, fleet.Stops);
     }
 
     [Fact]
@@ -129,6 +172,26 @@ public sealed class CommandTests
         setup.Bridge.Connected = true;
         Assert.Equal(1, (await setup.Tester.RunAsync(["daemon"], TestContext.Current.CancellationToken)).ExitCode);
         Assert.Contains("already running", setup.Errors.ToString());
+    }
+
+    [Fact]
+    public void Detached_daemon_discards_inherited_output_without_losing_launch_arguments()
+    {
+        var spec = DaemonLauncher.Detached(new("path with spaces", ["assembly with spaces"]));
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal("cmd.exe", Path.GetFileName(spec.FileName).ToLowerInvariant());
+            Assert.Equal("\"path with spaces\" \"assembly with spaces\" \"daemon\"", spec.Environment["BUILDPANE_DAEMON_COMMAND"]);
+            Assert.Contains(">nul 2>&1", spec.Arguments[^1]);
+        }
+        else
+        {
+            Assert.Equal("/bin/sh", spec.FileName);
+            Assert.Equal("path with spaces", spec.Arguments[3]);
+            Assert.Equal("assembly with spaces", spec.Arguments[4]);
+            Assert.Equal("daemon", spec.Arguments[5]);
+            Assert.Contains(">/dev/null 2>&1", spec.Arguments[1]);
+        }
     }
 
     [Fact]
@@ -263,18 +326,38 @@ public sealed class CommandTests
 
     private sealed class FakeFleet : IRunnerFleet
     {
+        internal bool HoldDrain { get; init; }
+        internal TaskCompletionSource DrainEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource DrainRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource ForceEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal System.Collections.Concurrent.ConcurrentQueue<StopMode> Stops { get; } = new();
         public IReadOnlyList<RunnerState> States => [];
         public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task StopAsync(StopMode mode, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public async Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)
+        {
+            Stops.Enqueue(mode);
+            if (mode == StopMode.Drain)
+            {
+                DrainEntered.TrySetResult();
+                if (HoldDrain) await DrainRelease.Task;
+            }
+            else
+            {
+                ForceEntered.TrySetResult();
+                DrainRelease.TrySetResult();
+            }
+        }
         public Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class FakeLock : ISupervisorLock
     {
-        public IDisposable? TryAcquire() => null;
+        internal bool Available { get; init; }
+        public IDisposable? TryAcquire() => Available ? new Lease() : null;
         public IDisposable? TryAcquireRunner(RunnerProfile profile) => null;
         public bool IsHeld() => false;
+        private sealed class Lease : IDisposable { public void Dispose() { } }
     }
 
     private sealed class FakeCheck : IDoctorCheck

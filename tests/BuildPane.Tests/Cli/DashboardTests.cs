@@ -317,7 +317,7 @@ public sealed class DashboardTests
         await Task.Delay(50, TestContext.Current.CancellationToken);
         source.Complete("done", false);
         Assert.Equal("done", await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-        Assert.Equal(2, source.Commands.Count(command => command.Kind == DashboardCommandKind.Shutdown));
+        Assert.Equal(2, source.Commands.Count(command => command.Kind == DashboardCommandKind.Shutdown && command.StopMode == StopMode.Drain));
     }
 
     [Fact]

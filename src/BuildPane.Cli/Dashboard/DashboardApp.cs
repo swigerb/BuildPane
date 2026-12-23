@@ -35,6 +35,10 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 {
                     view.Logs.Add(entry);
                 }
+                if (source.Mode == DashboardMode.Local && !quitSent && source.Current.Runners.Any(runner => runner.Status == RunnerStatus.Draining))
+                {
+                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C again cancels it");
+                }
                 if (hotkeys.QuitRequested && !quitSent)
                 {
                     if (source.Mode == DashboardMode.Attached)
