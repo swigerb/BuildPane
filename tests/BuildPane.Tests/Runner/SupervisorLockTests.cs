@@ -59,4 +59,26 @@ public sealed class SupervisorLockTests
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
+
+    [Fact]
+    public void Default_runner_lock_path_is_fully_qualified_and_rejects_unavailable_or_relative_paths()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var first = new SupervisorLock(paths);
+            var second = new SupervisorLock(new AppPaths(Path.Combine(root, "other")));
+            string data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+            string expected = Path.Combine(data, "BuildPane", "locks");
+            Assert.True(Path.IsPathFullyQualified(first.RunnerLockDirectory));
+            Assert.Equal(expected, first.RunnerLockDirectory);
+            Assert.Equal(expected, second.RunnerLockDirectory);
+            Assert.Equal(Path.Combine(root, "BuildPane", "locks"), SupervisorLock.ResolveRunnerLockDirectory(root));
+            Assert.Throws<BuildPaneException>(() => SupervisorLock.ResolveRunnerLockDirectory(""));
+            Assert.Throws<BuildPaneException>(() => SupervisorLock.ResolveRunnerLockDirectory("relative"));
+            Assert.Throws<BuildPaneException>(() => SupervisorLock.ResolveRunnerLockDirectory(root, "relative"));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
 }
