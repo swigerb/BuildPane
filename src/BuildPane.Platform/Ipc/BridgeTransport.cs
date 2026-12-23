@@ -1,0 +1,166 @@
+using System.IO.Pipes;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace BuildPane.Platform.Ipc;
+
+internal static class BridgeTransport
+{
+    internal static string PipeName(string dataDirectory) =>
+        "buildpane-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(dataDirectory)))).ToLowerInvariant()[..32];
+
+    internal static string SocketPath(string runtimeDirectory) => Path.Combine(runtimeDirectory, "bridge.sock");
+
+    internal static bool PipeExists(string dataDirectory)
+    {
+        if (WaitNamedPipe(@"\\.\pipe\" + PipeName(dataDirectory), 1)) return true;
+        int error = Marshal.GetLastPInvokeError();
+        return error != 2 && error != 3;
+    }
+
+    internal static async Task<Stream> ConnectAsync(string dataDirectory, string runtimeDirectory, CancellationToken cancellationToken)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var pipe = new NamedPipeClientStream(".", PipeName(dataDirectory), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            try { await pipe.ConnectAsync(cancellationToken); return pipe; }
+            catch { await pipe.DisposeAsync(); throw; }
+        }
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
+        string path = SocketPath(runtimeDirectory);
+        CheckDirectory(runtimeDirectory);
+        CheckSocket(runtimeDirectory);
+        var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        try
+        {
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(path), cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch { socket.Dispose(); throw; }
+    }
+
+    internal static async Task<Stream> AcceptAsync(string dataDirectory, string runtimeDirectory, CancellationToken cancellationToken)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var pipe = new NamedPipeServerStream(PipeName(dataDirectory), PipeDirection.InOut, 9,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            try { await pipe.WaitForConnectionAsync(cancellationToken); return pipe; }
+            catch { await pipe.DisposeAsync(); throw; }
+        }
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
+        throw new InvalidOperationException("Use a listener for Unix sockets.");
+    }
+
+    internal static Socket Listen(string runtimeDirectory)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        if (!Directory.Exists(runtimeDirectory))
+            Directory.CreateDirectory(runtimeDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        CheckDirectory(runtimeDirectory);
+        string path = SocketPath(runtimeDirectory);
+        if (File.Exists(path) || Directory.Exists(path))
+            throw new IOException("A bridge endpoint already exists. Only the supervision lock holder may remove it.");
+        var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        try
+        {
+            socket.Bind(new UnixDomainSocketEndPoint(path));
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            socket.Listen(8);
+            return socket;
+        }
+        catch { socket.Dispose(); throw; }
+    }
+
+    internal static void RemoveSocket(string runtimeDirectory)
+    {
+        string path = SocketPath(runtimeDirectory);
+        if (File.Exists(path)) File.Delete(path);
+    }
+
+    internal static void RemoveStaleSocket(string runtimeDirectory)
+    {
+        CheckDirectory(runtimeDirectory);
+        string path = SocketPath(runtimeDirectory);
+        if (!File.Exists(path)) return;
+        if (GetStat(path, true) is not { } stat || (stat.Mode & 0xf000) != 0xc000 || stat.Uid != GetEuid())
+            throw new IOException("The bridge endpoint is not a socket owned by the current user.");
+        if ((stat.Mode & 0x3f) != 0) throw new UnauthorizedAccessException("The bridge socket must be private.");
+        File.Delete(path);
+    }
+
+    internal static void CheckSocket(string runtimeDirectory)
+    {
+        string path = SocketPath(runtimeDirectory);
+        if (!File.Exists(path)) throw new FileNotFoundException("No daemon socket is listening.", path);
+        if (GetStat(path, true) is not { } stat || (stat.Mode & 0xf000) != 0xc000 || stat.Uid != GetEuid() ||
+            (stat.Mode & 0x3f) != 0)
+            throw new UnauthorizedAccessException("The bridge socket must be private and owned by the current user.");
+    }
+
+    internal static void CheckDirectory(string path)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        if (!Directory.Exists(path)) throw new DirectoryNotFoundException(path);
+        var info = new DirectoryInfo(path);
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0) throw new UnauthorizedAccessException("The bridge directory must not be a link.");
+        if ((info.UnixFileMode & (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+            UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0)
+            throw new UnauthorizedAccessException("The bridge directory must be private.");
+        if (GetStat(path, false) is not { } stat || stat.Uid != GetEuid())
+            throw new UnauthorizedAccessException("The bridge directory belongs to another user.");
+    }
+
+    private static (uint Mode, uint Uid)? GetStat(string path, bool link)
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            var stat = new MacStat();
+            bool intel = RuntimeInformation.ProcessArchitecture == Architecture.X64;
+            int result = intel ? (link ? LStatMacIntel(path, ref stat) : StatMacIntel(path, ref stat))
+                : (link ? LStatMac(path, ref stat) : StatMac(path, ref stat));
+            return result == 0 ? (stat.Mode, stat.Uid) : null;
+        }
+        var linux = new LinuxStat();
+        return StatxLinux(-100, path, link ? 0x100 : 0, 0x0b, out linux) == 0 ? (linux.Mode, linux.Uid) : null;
+    }
+
+    [DllImport("libc", EntryPoint = "geteuid", SetLastError = true)] private static extern uint GetEuid();
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int StatxLinux(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, uint mask, out LinuxStat stat);
+    [DllImport("libc", EntryPoint = "stat", SetLastError = true)]
+    private static extern int StatMac([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref MacStat stat);
+    [DllImport("libc", EntryPoint = "lstat", SetLastError = true)]
+    private static extern int LStatMac([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref MacStat stat);
+    [DllImport("libc", EntryPoint = "stat$INODE64", SetLastError = true)]
+    private static extern int StatMacIntel([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref MacStat stat);
+    [DllImport("libc", EntryPoint = "lstat$INODE64", SetLastError = true)]
+    private static extern int LStatMacIntel([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref MacStat stat);
+    [DllImport("kernel32.dll", EntryPoint = "WaitNamedPipeW", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WaitNamedPipe(string name, int timeout);
+
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    private struct LinuxStat
+    {
+        [FieldOffset(28)] public ushort Mode;
+        [FieldOffset(20)] public uint Uid;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = 144)]
+    private struct MacStat
+    {
+        public int Device;
+        public ushort Mode, NumberOfLinks;
+        public ulong Inode;
+        public uint Uid, Gid;
+        public int Rdev;
+        public long Atime, AtimeNsec, Mtime, MtimeNsec, Ctime, CtimeNsec, Birthtime, BirthtimeNsec;
+        public long Size, Blocks;
+        public int BlockSize;
+        public uint Flags, Gen, Lspare;
+        public long Qspare1, Qspare2;
+    }
+}
