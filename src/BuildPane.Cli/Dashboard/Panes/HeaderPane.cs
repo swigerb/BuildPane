@@ -1,0 +1,52 @@
+using BuildPane.Core.Models;
+using Spectre.Console;
+using Spectre.Console.Rendering;
+
+namespace BuildPane.Cli.Dashboard.Panes;
+
+internal static class HeaderPane
+{
+    public static IRenderable Render(DashboardSnapshot snapshot, DashboardMode mode, int width)
+    {
+        int listening = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Listening);
+        int building = snapshot.Runners.Count(runner => runner.Status is RunnerStatus.Busy or RunnerStatus.Draining);
+        int recycling = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Recycling);
+        int offline = snapshot.Runners.Count(runner => runner.Status is RunnerStatus.Stopped or RunnerStatus.BackingOff
+            or RunnerStatus.NeedsRegistration or RunnerStatus.Faulted);
+        string state = building > 0 ? "⚙ Building" : recycling > 0 ? "↻ Recycling"
+            : listening > 0 ? "● Listening" : offline > 0 ? "✖ Offline" : "No runners";
+        Color color = building > 0 ? Color.Yellow : recycling > 0 ? Color.Cyan1
+            : listening > 0 ? Color.Green : offline > 0 ? Color.Red : Color.Grey;
+        string modeText = mode == DashboardMode.Attached ? "Attached to Daemon" : "Local";
+        string uptime = Display.Duration(snapshot.CapturedAt - snapshot.StartedAt);
+        string saved = decimal.Round(snapshot.Totals.LinuxEquivalentMinutesSaved, 0, MidpointRounding.AwayFromZero)
+            .ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+        string stats = width < 75 ? $"{uptime}  |  {saved} min" : $"Uptime {uptime}  |  {saved} min saved";
+        var branding = new List<Fragment> { new(" BuildPane", Color.Cyan1, true) };
+        if (width >= 75)
+        {
+            branding.Add(new Fragment($" v{snapshot.Version}", Color.Grey));
+        }
+        branding.Add(new Fragment("  ", Color.Grey));
+        branding.Add(new Fragment(state, color, true));
+        branding.Add(new Fragment(stats, Color.White, Right: true));
+        string summary = $" Runners: {snapshot.Runners.Count}  |  {listening} listening  {building} building  {recycling} recycling  {offline} offline";
+        if (width < 100 && snapshot.Host is { } host)
+        {
+            summary = $" CPU {Display.Percent(host.CpuPercent)}  RAM {Display.MemoryCompact(host)}  Disk {Display.Disk(host)} free";
+            if (host.Disks.Any(disk => disk.IsLow))
+            {
+                summary += " !";
+            }
+            if (snapshot.Runners.Count > 1)
+            {
+                summary += $"  |  {snapshot.Runners.Count} runners";
+            }
+        }
+        return new PaneContent("", [
+            new(branding.ToArray()),
+            PaneLine.Text($" {modeText}", Color.Grey),
+            PaneLine.Text(summary, Color.Grey),
+        ], 3, false);
+    }
+}

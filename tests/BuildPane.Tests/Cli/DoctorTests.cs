@@ -1,0 +1,158 @@
+using System.Net;
+using BuildPane.Cli.Doctor;
+using BuildPane.Cli.Doctor.Checks;
+using BuildPane.Core.Abstractions;
+using BuildPane.Core.Models;
+
+namespace BuildPane.Tests.Cli;
+
+public sealed class DoctorTests
+{
+    [Fact]
+    public async Task Doctor_continues_after_known_failures_and_preserves_their_messages()
+    {
+        var runner = new DoctorRunner([
+            new FakeCheck("first", () => throw new IOException("permission denied")),
+            new FakeCheck("second", () => new DoctorResult("second", DoctorSeverity.Passed, "ok")),
+        ]);
+        IReadOnlyList<DoctorResult> results = await runner.RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(["first", "second"], results.Select(result => result.Name));
+        Assert.Equal(DoctorSeverity.Failed, results[0].Severity);
+        Assert.Equal("permission denied", results[0].Message);
+        Assert.Equal(DoctorSeverity.Passed, results[1].Severity);
+    }
+
+    [Fact]
+    public async Task GitHub_reports_connectivity_and_authentication_separately()
+    {
+        using var http = new HttpClient(new FakeHttp());
+        var github = new FakeGitHub();
+        var check = new GitHubChecks(github, http);
+        DoctorResult result = await check.CheckAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(DoctorSeverity.Warning, result.Severity);
+        Assert.Contains("not installed", result.Message);
+        Assert.Contains("reachable", result.Message);
+        github.Status = GitHubCliStatus.Authenticated;
+        Assert.Equal(DoctorSeverity.Passed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+    }
+
+    [Fact]
+    public async Task Hooks_distinguish_damage_from_chained_hooks_and_uninstalled_hooks()
+    {
+        var config = new FakeConfig();
+        var hooks = new FakeHooks();
+        var check = new HookChecks(config, hooks);
+        Assert.Equal(DoctorSeverity.Warning, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+        hooks.Status = new HookStatus(HookInstallState.Damaged);
+        Assert.Equal(DoctorSeverity.Failed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+        hooks.Status = new HookStatus(HookInstallState.Installed, true);
+        DoctorResult chained = await check.CheckAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(DoctorSeverity.Warning, chained.Severity);
+        Assert.Contains("no longer block jobs", chained.Message);
+    }
+
+    [Fact]
+    public async Task Runner_checks_detect_missing_binaries_and_registration()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, "doctor-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "bin"));
+        try
+        {
+            var config = new FakeConfig(root);
+            var check = new RunnerChecks(config);
+            DoctorResult missing = await check.CheckAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(DoctorSeverity.Failed, missing.Severity);
+            Assert.Contains("binary is missing", missing.Message);
+            string binary = Path.Combine(root, "bin", OperatingSystem.IsWindows() ? "Runner.Listener.exe" : "Runner.Listener");
+            await File.WriteAllTextAsync(binary, "fake", TestContext.Current.CancellationToken);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(binary, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            }
+            DoctorResult unregistered = await check.CheckAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(DoctorSeverity.Failed, unregistered.Severity);
+            Assert.Contains("not registered", unregistered.Message);
+            await File.WriteAllTextAsync(Path.Combine(root, ".runner"), "{}", TestContext.Current.CancellationToken);
+            Assert.Equal(DoctorSeverity.Passed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task Disk_and_startup_checks_report_unavailable_and_unhealthy_states()
+    {
+        var config = new FakeConfig();
+        var metrics = new FakeMetrics();
+        var disk = new DiskChecks(config, metrics);
+        Assert.Equal(DoctorSeverity.Warning, (await disk.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+        metrics.Disks = [new DiskMetrics("_work", 1, 100, true)];
+        Assert.Equal(DoctorSeverity.Failed, (await disk.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+        metrics.Disks = [new DiskMetrics("_work", 60, 100, false)];
+        Assert.Equal(DoctorSeverity.Passed, (await disk.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+
+        var startup = new FakeStartup();
+        var check = new StartupChecks(startup);
+        Assert.Equal(DoctorSeverity.Warning, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+        startup.Status = new StartupStatus(true, StartupMode.Background, false, "broken");
+        Assert.Equal("broken", (await check.CheckAsync(TestContext.Current.CancellationToken)).Message);
+        startup.Status = new StartupStatus(true, StartupMode.Background, true);
+        Assert.Equal(DoctorSeverity.Passed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+    }
+
+    private sealed class FakeCheck(string name, Func<DoctorResult> action) : IDoctorCheck
+    {
+        public string Name => name;
+        public Task<DoctorResult> CheckAsync(CancellationToken cancellationToken = default) => Task.FromResult(action());
+    }
+
+    private sealed class FakeHttp : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+    }
+
+    private sealed class FakeGitHub : IGitHubClient
+    {
+        public GitHubCliStatus Status { get; set; }
+        public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Status);
+        public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeConfig(string? root = null) : IConfigStore
+    {
+        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BuildPaneConfig { Runners = [new RunnerProfile { Id = "first", Name = "first", Scope = RunnerScope.Repository, Target = "octo/api", InstallDirectory = root ?? AppContext.BaseDirectory }] });
+        public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeHooks : IHookManager
+    {
+        public HookStatus Status { get; set; } = new(HookInstallState.NotInstalled);
+        public Task<HookStatus> InstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<HookStatus> GetStatusAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => Task.FromResult(Status);
+    }
+
+    private sealed class FakeMetrics : IHostMetricsProvider
+    {
+        public IReadOnlyList<DiskMetrics> Disks { get; set; } = [];
+        public ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new HostMetricsSnapshot { SampledAt = DateTimeOffset.UnixEpoch, Disks = Disks });
+    }
+
+    private sealed class FakeStartup : IStartupManager
+    {
+        public StartupStatus Status { get; set; } = new(false, null, true);
+        public Task EnableAsync(StartupMode mode, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task DisableAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<StartupStatus> GetStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(Status);
+    }
+}
