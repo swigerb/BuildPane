@@ -14,8 +14,13 @@ internal static class StartupHelpers
 
     internal static IReadOnlyDictionary<string, string> EnvironmentValues()
     {
+        return EnvironmentValues(Environment.GetEnvironmentVariable("DOTNET_ROOT"), Environment.GetEnvironmentVariable("PATH"),
+            Environment.GetEnvironmentVariable("BUILDPANE_HOME"));
+    }
+
+    internal static IReadOnlyDictionary<string, string> EnvironmentValues(string? root, string? path, string? buildHome)
+    {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        string? path = Environment.GetEnvironmentVariable("PATH");
         string separator = OperatingSystem.IsWindows() ? ";" : ":";
         string home = Home(null);
         string tools = Path.Combine(home, ".dotnet", "tools");
@@ -24,16 +29,7 @@ internal static class StartupHelpers
         if (string.IsNullOrEmpty(path) && !OperatingSystem.IsWindows())
             parts.AddRange(["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
         values["PATH"] = string.Join(separator, parts);
-        string? root = Environment.GetEnvironmentVariable("DOTNET_ROOT");
-        if (string.IsNullOrEmpty(root))
-        {
-            string[] candidates = OperatingSystem.IsWindows()
-                ? [Path.Combine(home, ".dotnet"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet")]
-                : [Path.Combine(home, ".dotnet"), "/usr/share/dotnet", "/usr/local/share/dotnet"];
-            root = candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
-        }
-        values["DOTNET_ROOT"] = root;
-        string? buildHome = Environment.GetEnvironmentVariable("BUILDPANE_HOME");
+        if (!string.IsNullOrEmpty(root)) values["DOTNET_ROOT"] = root;
         if (!string.IsNullOrEmpty(buildHome)) values["BUILDPANE_HOME"] = buildHome;
         return values;
     }

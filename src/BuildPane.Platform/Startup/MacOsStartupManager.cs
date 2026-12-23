@@ -21,19 +21,24 @@ public sealed class MacOsStartupManager(IProcessRunner processes, IAppPaths path
         {
             await File.WriteAllTextAsync(file, BuildPlist(launch), cancellationToken);
             File.Move(file, PlistPath, true);
-            await StartupHelpers.RunAsync(processes, "launchctl", ["bootout", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
+            var current = await StartupHelpers.RunAsync(processes, "launchctl", ["print", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
+            if (current.ExitCode == 0 && current.StandardOutput.Contains("state = running", StringComparison.Ordinal))
+                return;
+            if (current.ExitCode == 0)
+                await StartupHelpers.RunAsync(processes, "launchctl", ["bootout", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
             await StartupHelpers.RunAsync(processes, "launchctl", ["bootstrap", Domain, PlistPath], cancellationToken);
         }
         finally { if (File.Exists(file)) File.Delete(file); }
     }
 
-    public async Task DisableAsync(CancellationToken cancellationToken = default)
+    public Task DisableAsync(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (File.Exists(PlistPath))
         {
-            await StartupHelpers.RunAsync(processes, "launchctl", ["bootout", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
             File.Delete(PlistPath);
         }
+        return Task.CompletedTask;
     }
 
     public async Task<StartupStatus> GetStatusAsync(CancellationToken cancellationToken = default)
@@ -60,7 +65,7 @@ public sealed class MacOsStartupManager(IProcessRunner processes, IAppPaths path
             new XElement("key", "ProgramArguments"), arguments,
             new XElement("key", "RunAtLoad"), new XElement("true"),
             new XElement("key", "ExitTimeOut"), new XElement("integer", "45"),
-            new XElement("key", "ProcessType"), new XElement("string", "Background"),
+            new XElement("key", "ProcessType"), new XElement("string", "Standard"),
             new XElement("key", "EnvironmentVariables"), environment);
         var xml = new XDocument(new XDeclaration("1.0", "UTF-8", "yes"),
             new XDocumentType("plist", "-//Apple//DTD PLIST 1.0//EN", "http://www.apple.com/DTDs/PropertyList-1.0.dtd", null),

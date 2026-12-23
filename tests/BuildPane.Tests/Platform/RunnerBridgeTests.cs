@@ -76,6 +76,83 @@ public sealed class RunnerBridgeTests
         finally { paths.Delete(); }
     }
 
+    [Fact]
+    public async Task Immediate_disconnects_do_not_fault_the_accept_loop()
+    {
+        var paths = new TestPaths();
+        try
+        {
+            var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+            using var stop = new CancellationTokenSource();
+            Task server = bridge.ServeAsync(new TestSource(), stop.Token);
+            for (int i = 0; i < 150; i++)
+            {
+                await using var raw = await ConnectRaw(paths);
+                await Task.Delay(2, TestContext.Current.CancellationToken);
+            }
+            Assert.False(server.IsFaulted);
+            var connection = await WaitForConnection(bridge);
+            Assert.Equal(BridgeConnectStatus.Connected, connection.Status);
+            await connection.Source!.DisposeAsync();
+            stop.Cancel();
+            await server;
+        }
+        finally { paths.Delete(); }
+    }
+
+    [Fact]
+    public async Task Planned_shutdown_delivers_goodbye_and_connect_after_stop_is_not_running()
+    {
+        var paths = new TestPaths();
+        try
+        {
+            var source = new TestSource();
+            var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+            Task server = bridge.ServeAsync(source, TestContext.Current.CancellationToken);
+            var connection = await WaitForConnection(bridge);
+            await using var client = connection.Source!;
+            source.Complete("planned shutdown");
+            Assert.Equal("The daemon is shutting down.", await client.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+            await server.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            var after = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+            Assert.Equal(BridgeConnectStatus.NotRunning, after.Status);
+        }
+        finally { paths.Delete(); }
+    }
+
+    [Fact]
+    public async Task Ninth_client_is_rejected_without_blocking_accepts()
+    {
+        var paths = new TestPaths();
+        var clients = new List<IDashboardSource>();
+        try
+        {
+            var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+            using var stop = new CancellationTokenSource();
+            Task server = bridge.ServeAsync(new TestSource(), stop.Token);
+            for (int i = 0; i < 8; i++)
+            {
+                var connection = await WaitForConnection(bridge);
+                Assert.Equal(BridgeConnectStatus.Connected, connection.Status);
+                clients.Add(connection.Source!);
+            }
+            var rejected = await bridge.ConnectAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            Assert.Equal(BridgeConnectStatus.Busy, rejected.Status);
+            Assert.Equal("Too many clients.", rejected.Message);
+            await clients[0].DisposeAsync();
+            var next = await WaitForConnection(bridge);
+            Assert.Equal(BridgeConnectStatus.Connected, next.Status);
+            await next.Source!.DisposeAsync();
+            stop.Cancel();
+            await server;
+        }
+        finally
+        {
+            foreach (var client in clients) await client.DisposeAsync();
+            paths.Delete();
+        }
+    }
+
     private static async Task<BridgeConnection> WaitForConnection(RunnerBridge bridge)
     {
         for (int i = 0; i < 50; i++)
@@ -134,6 +211,7 @@ internal sealed class TestSource : IDashboardSource
     public Task<string?> Completion => completion.Task;
     public DashboardCommand? LastCommand { get; private set; }
     public void Publish(LogEntry entry) => logs.Writer.TryWrite(entry);
+    public void Complete(string? reason) => completion.TrySetResult(reason);
     public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         await foreach (var log in logs.Reader.ReadAllAsync(cancellationToken)) yield return log;

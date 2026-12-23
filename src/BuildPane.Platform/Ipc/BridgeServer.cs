@@ -9,11 +9,13 @@ namespace BuildPane.Platform.Ipc;
 
 internal sealed class BridgeServer(IDashboardSource source, string appVersion, TimeProvider time) : IDisposable
 {
+    internal const string CapacityMessage = "Too many clients.";
     private readonly HashSet<Client> clients = [];
     private readonly object gate = new();
     internal async Task RunAsync(IAppPaths paths, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var clientLifetime = new CancellationTokenSource();
         _ = source.Completion.ContinueWith(_ => linked.Cancel(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         Socket? listener = OperatingSystem.IsWindows() ? null : BridgeTransport.Listen(paths.RuntimeDirectory);
         using (listener)
@@ -24,11 +26,19 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                 while (!linked.IsCancellationRequested)
                 {
                     Stream stream;
-                    if (listener is null) stream = await BridgeTransport.AcceptAsync(paths.DataDirectory, paths.RuntimeDirectory, linked.Token);
-                    else
+                    try
                     {
-                        Socket socket = await listener.AcceptAsync(linked.Token);
-                        stream = new NetworkStream(socket, ownsSocket: true);
+                        if (listener is null) stream = await BridgeTransport.AcceptAsync(paths.DataDirectory, paths.RuntimeDirectory, linked.Token);
+                        else
+                        {
+                            Socket socket = await listener.AcceptAsync(linked.Token);
+                            stream = new NetworkStream(socket, ownsSocket: true);
+                        }
+                    }
+                    catch (Exception e) when (e is IOException or SocketException && !linked.IsCancellationRequested)
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(25), time, linked.Token);
+                        continue;
                     }
                     var client = new Client(stream, source, appVersion, time);
                     bool accepted;
@@ -39,19 +49,26 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                     }
                     if (!accepted)
                     {
-                        await client.RejectAsync("Too many clients.", CancellationToken.None);
+                        _ = client.RejectAsync(CapacityMessage, clientLifetime.Token);
                         continue;
                     }
-                    _ = client.RunAsync(() => { lock (gate) clients.Remove(client); }, linked.Token);
+                    _ = client.RunAsync(() => { lock (gate) clients.Remove(client); }, clientLifetime.Token);
                 }
             }
             catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
             finally
             {
-                linked.Cancel();
+                await linked.CancelAsync();
                 Client[] current;
                 lock (gate) current = [.. clients];
-                await Task.WhenAll(current.Select(x => x.CloseAsync("The daemon is shutting down.")));
+                try
+                {
+                    await Task.WhenAll(current.Select(x => x.CloseAsync("The daemon is shutting down.")));
+                }
+                finally
+                {
+                    await clientLifetime.CancelAsync();
+                }
                 if (listener is not null) BridgeTransport.RemoveSocket(paths.RuntimeDirectory);
             }
         }
@@ -97,6 +114,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
         private bool ready;
         private int commands;
         private DateTimeOffset window = time.GetUtcNow();
+        private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal async Task RunAsync(Action finished, CancellationToken cancellationToken)
         {
@@ -137,14 +155,14 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                 output.Writer.TryComplete();
                 await stream.DisposeAsync();
                 finished();
-                Dispose();
+                closed.TrySetResult();
             }
         }
 
         private static async Task RunBackgroundAsync(Task task, CancellationTokenSource cancellation)
         {
             try { await task; }
-            catch (Exception e) when (e is IOException or OperationCanceledException or SocketException or ObjectDisposedException or ChannelClosedException)
+            catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or SocketException or ObjectDisposedException or ChannelClosedException)
             { cancellation.Cancel(); }
         }
 
@@ -155,18 +173,36 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
 
         internal async Task RejectAsync(string reason, CancellationToken cancellationToken)
         {
-            try { await WriteAsync(new RejectedMessage(BridgeProtocol.Version, appVersion, reason), cancellationToken); }
-            catch (Exception e) when (e is IOException or OperationCanceledException or SocketException) { }
-            finally { await stream.DisposeAsync(); Dispose(); }
+            try
+            {
+                var hello = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxClientFrameBytes, cancellationToken)
+                    .WaitAsync(TimeSpan.FromSeconds(5), time, cancellationToken);
+                if (hello is HelloMessage)
+                    await WriteAsync(new RejectedMessage(BridgeProtocol.Version, appVersion, reason), cancellationToken);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException or FormatException or
+                                      OperationCanceledException or TimeoutException or SocketException or NotSupportedException) { }
+            finally { await stream.DisposeAsync(); }
         }
 
         internal async Task CloseAsync(string reason)
         {
+            bool connected;
+            lock (gate) connected = ready;
+            if (!connected)
+            {
+                await stream.DisposeAsync();
+                return;
+            }
             try
             {
-                if (stream.CanWrite) await WriteAsync(new GoodbyeMessage(reason), CancellationToken.None);
+                if (stream.CanWrite)
+                {
+                    await WriteAsync(new GoodbyeMessage(reason), CancellationToken.None);
+                    await closed.Task.WaitAsync(TimeSpan.FromSeconds(1), time);
+                }
             }
-            catch (Exception e) when (e is IOException or OperationCanceledException or SocketException or ObjectDisposedException) { }
+            catch (Exception e) when (e is IOException or OperationCanceledException or TimeoutException or SocketException or ObjectDisposedException) { }
             finally { await stream.DisposeAsync(); }
         }
 
@@ -222,6 +258,6 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
             finally { writeGate.Release(); }
         }
 
-        public void Dispose() => writeGate.Dispose();
+        public void Dispose() { }
     }
 }

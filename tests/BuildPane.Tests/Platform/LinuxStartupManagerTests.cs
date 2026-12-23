@@ -14,7 +14,7 @@ public sealed class LinuxStartupManagerTests
         Assert.Contains("KillMode=mixed", unit);
         Assert.Contains("TimeoutStopSec=45", unit);
         Assert.Contains("WantedBy=default.target", unit);
-        Assert.Contains("Environment=\"DOTNET_ROOT=", unit);
+        Assert.Equal(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOTNET_ROOT")), unit.Contains("Environment=\"DOTNET_ROOT=", StringComparison.Ordinal));
         Assert.Contains("Environment=\"PATH=", unit);
         var paths = new TestPaths();
         try
@@ -35,6 +35,7 @@ public sealed class LinuxStartupManagerTests
             Assert.Equal(StartupMode.Background, status.Mode);
             await manager.DisableAsync(TestContext.Current.CancellationToken);
             Assert.False(File.Exists(file));
+            Assert.Equal(["--user", "disable", "buildpane.service"], fake.Calls[^2].Arguments);
         }
         finally { paths.Delete(); }
     }

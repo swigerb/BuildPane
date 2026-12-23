@@ -48,7 +48,8 @@ public sealed class RunnerBridge(IAppPaths paths, string appVersion, TimeProvide
             if (e is UnauthorizedAccessException) return new BridgeConnection(BridgeConnectStatus.AccessDenied, Message: e.Message);
             if (e is FileNotFoundException or DirectoryNotFoundException ||
                 e is SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.AddressNotAvailable } ||
-                e is TimeoutException || e is System.ComponentModel.Win32Exception { NativeErrorCode: 2 or 231 })
+                e is TimeoutException || e is System.ComponentModel.Win32Exception { NativeErrorCode: 2 or 231 } ||
+                e is IOException && !OperatingSystem.IsWindows() && !File.Exists(BridgeTransport.SocketPath(paths.RuntimeDirectory)))
                 return new BridgeConnection(BridgeConnectStatus.NotRunning, Message: "No daemon is running.");
             return new BridgeConnection(BridgeConnectStatus.Unresponsive, Message: e.Message);
         }

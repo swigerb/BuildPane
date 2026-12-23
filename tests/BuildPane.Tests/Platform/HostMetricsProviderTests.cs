@@ -22,6 +22,11 @@ public sealed class HostMetricsProviderTests
             Assert.True(second.CpuPercent is null || second.CpuPercent is >= 0 and <= 100);
         if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             Assert.True(second.MemoryTotalBytes is null || second.MemoryTotalBytes > 0);
+        if (OperatingSystem.IsMacOS())
+        {
+            Assert.True(second.MemoryTotalBytes > 0);
+            Assert.True(second.MemoryUsedBytes > 0 && second.MemoryUsedBytes < second.MemoryTotalBytes);
+        }
     }
 
     [Fact]
@@ -31,5 +36,13 @@ public sealed class HostMetricsProviderTests
         Assert.Null(LinuxMetricsReader.ParseCpu("cpu invalid"));
         Assert.Equal((400L * 1024, 1000L * 1024), LinuxMetricsReader.ParseMemory("MemTotal: 1000 kB\nMemAvailable: 600 kB\nMemFree: 200 kB"));
         Assert.Equal((700L * 1024, 1000L * 1024), LinuxMetricsReader.ParseMemory("MemTotal: 1000 kB\nMemFree: 200 kB\nBuffers: 20 kB\nCached: 80 kB"));
+    }
+
+    [Fact]
+    public void Mac_memory_uses_real_counter_layout_and_does_not_double_count_speculative_pages()
+    {
+        Assert.Equal(300, MacOsMetricsReader.ParseMemory(1000, 4, 100, 50, 25));
+        Assert.Equal(0, MacOsMetricsReader.ParseMemory(1000, 4, 200, 50, 25));
+        Assert.Equal(1000, MacOsMetricsReader.ParseMemory(1000, 4, 0, 0, 0));
     }
 }

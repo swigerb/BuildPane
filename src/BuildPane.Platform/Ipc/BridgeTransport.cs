@@ -94,6 +94,7 @@ internal static class BridgeTransport
     internal static void CheckSocket(string runtimeDirectory)
     {
         string path = SocketPath(runtimeDirectory);
+        if (!File.Exists(path)) throw new FileNotFoundException("No daemon socket is listening.", path);
         if (GetStat(path, true) is not { } stat || (stat.Mode & 0xf000) != 0xc000 || stat.Uid != GetEuid() ||
             (stat.Mode & 0x3f) != 0)
             throw new UnauthorizedAccessException("The bridge socket must be private and owned by the current user.");
@@ -117,36 +118,38 @@ internal static class BridgeTransport
         if (OperatingSystem.IsMacOS())
         {
             var stat = new MacStat();
-            return (link ? LStatMac(path, ref stat) : StatMac(path, ref stat)) == 0 ? (stat.Mode, stat.Uid) : null;
+            bool intel = RuntimeInformation.ProcessArchitecture == Architecture.X64;
+            int result = intel ? (link ? LStatMacIntel(path, ref stat) : StatMacIntel(path, ref stat))
+                : (link ? LStatMac(path, ref stat) : StatMac(path, ref stat));
+            return result == 0 ? (stat.Mode, stat.Uid) : null;
         }
         var linux = new LinuxStat();
-        return (link ? LStatLinux(path, ref linux) : StatLinux(path, ref linux)) == 0 ? (linux.Mode, linux.Uid) : null;
+        return StatxLinux(-100, path, link ? 0x100 : 0, 0x0b, out linux) == 0 ? (linux.Mode, linux.Uid) : null;
     }
 
     [DllImport("libc", EntryPoint = "geteuid", SetLastError = true)] private static extern uint GetEuid();
-    [DllImport("libc", EntryPoint = "stat", SetLastError = true)]
-    private static extern int StatLinux([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref LinuxStat stat);
-    [DllImport("libc", EntryPoint = "lstat", SetLastError = true)]
-    private static extern int LStatLinux([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref LinuxStat stat);
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int StatxLinux(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, uint mask, out LinuxStat stat);
     [DllImport("libc", EntryPoint = "stat", SetLastError = true)]
     private static extern int StatMac([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref MacStat stat);
     [DllImport("libc", EntryPoint = "lstat", SetLastError = true)]
     private static extern int LStatMac([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref MacStat stat);
+    [DllImport("libc", EntryPoint = "stat$INODE64", SetLastError = true)]
+    private static extern int StatMacIntel([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref MacStat stat);
+    [DllImport("libc", EntryPoint = "lstat$INODE64", SetLastError = true)]
+    private static extern int LStatMacIntel([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref MacStat stat);
     [DllImport("kernel32.dll", EntryPoint = "WaitNamedPipeW", SetLastError = true, CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool WaitNamedPipe(string name, int timeout);
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
     private struct LinuxStat
     {
-        public ulong Device, Inode, NumberOfLinks;
-        public uint Mode, Uid, Gid;
-        public int Rdev, Padding;
-        public long Size, BlockSize, Blocks, Atime, AtimeNsec, Mtime, MtimeNsec, Ctime, CtimeNsec;
-        public long Reserved1, Reserved2, Reserved3;
+        [FieldOffset(28)] public ushort Mode;
+        [FieldOffset(32)] public uint Uid;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Size = 144)]
     private struct MacStat
     {
         public int Device;
@@ -155,7 +158,9 @@ internal static class BridgeTransport
         public uint Uid, Gid;
         public int Rdev;
         public long Atime, AtimeNsec, Mtime, MtimeNsec, Ctime, CtimeNsec, Birthtime, BirthtimeNsec;
-        public long Size, Blocks, BlockSize;
-        public uint Flags, Gen, Lspare, Qspare1, Qspare2;
+        public long Size, Blocks;
+        public int BlockSize;
+        public uint Flags, Gen, Lspare;
+        public long Qspare1, Qspare2;
     }
 }

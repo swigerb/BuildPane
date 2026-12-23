@@ -16,7 +16,7 @@ public sealed class WindowsStartupManager(IProcessRunner processes, IAppPaths pa
         string file = Path.Combine(paths.StateDirectory, $"startup-{Guid.NewGuid():N}.xml");
         try
         {
-            await File.WriteAllTextAsync(file, BuildXml(mode, launch, WindowsTerminal()), cancellationToken);
+            await File.WriteAllTextAsync(file, BuildXml(mode, launch, WindowsTerminal()), new UnicodeEncoding(false, true), cancellationToken);
             var result = await StartupHelpers.RunAsync(processes, "schtasks.exe", ["/Create", "/TN", TaskName, "/XML", file, "/F"],
                 cancellationToken, optional: true);
             if (result.ExitCode != 0)
@@ -25,14 +25,19 @@ public sealed class WindowsStartupManager(IProcessRunner processes, IAppPaths pa
                 var existing = await QueryAsync(cancellationToken);
                 if (existing.ExitCode == 0) throw new BuildPaneException("The existing BuildPane task cannot be replaced: " +
                     StartupHelpers.Clean(result.StandardError, result.StandardOutput));
+                string script = RegistryScriptPath;
+                await File.WriteAllTextAsync(script, BuildScript(mode, launch, WindowsTerminal()), new UTF8Encoding(true), cancellationToken);
+                string command = BuildRegistryCommand(script);
+                if (command.Length > 260) throw new BuildPaneException("The startup script path is too long for the Windows Run registry value.");
                 await StartupHelpers.RunAsync(processes, "reg.exe", ["ADD", RegistryKey, "/v", TaskName, "/t", "REG_SZ", "/d",
-                    BuildRegistryCommand(mode, launch, WindowsTerminal()), "/f"], cancellationToken);
+                    command, "/f"], cancellationToken);
             }
             else
             {
                 var registry = await RegistryQueryAsync(cancellationToken);
                 if (registry.ExitCode == 0)
                     await StartupHelpers.RunAsync(processes, "reg.exe", ["DELETE", RegistryKey, "/v", TaskName, "/f"], cancellationToken);
+                if (File.Exists(RegistryScriptPath)) File.Delete(RegistryScriptPath);
             }
         }
         finally { if (File.Exists(file)) File.Delete(file); }
@@ -46,6 +51,7 @@ public sealed class WindowsStartupManager(IProcessRunner processes, IAppPaths pa
         var registry = await RegistryQueryAsync(cancellationToken);
         if (registry.ExitCode == 0)
             await StartupHelpers.RunAsync(processes, "reg.exe", ["DELETE", RegistryKey, "/v", TaskName, "/f"], cancellationToken);
+        if (File.Exists(RegistryScriptPath)) File.Delete(RegistryScriptPath);
     }
 
     public async Task<StartupStatus> GetStatusAsync(CancellationToken cancellationToken = default)
@@ -63,7 +69,18 @@ public sealed class WindowsStartupManager(IProcessRunner processes, IAppPaths pa
             if (parts.Length == 0) return new StartupStatus(true, null, false, "The startup registry value is empty.");
             try
             {
-                string script = Encoding.Unicode.GetString(Convert.FromBase64String(parts[^1]));
+                string script;
+                int fileIndex = command.IndexOf(" -File ", StringComparison.OrdinalIgnoreCase);
+                if (fileIndex >= 0)
+                {
+                    string scriptFile = command[(fileIndex + " -File ".Length)..].Trim().Trim('"');
+                    if (!File.Exists(scriptFile)) return new StartupStatus(true, null, false, "The startup script could not be found.");
+                    script = File.ReadAllText(scriptFile);
+                }
+                else
+                {
+                    script = Encoding.Unicode.GetString(Convert.FromBase64String(parts[^1]));
+                }
                 StartupMode? mode = script.Contains("# BuildPane startup:interactive", StringComparison.Ordinal) ? StartupMode.Interactive :
                     script.Contains("# BuildPane startup:background", StringComparison.Ordinal) ? StartupMode.Background : null;
                 string? file = script.Split('\n').FirstOrDefault(x => x.StartsWith("# BuildPane launch:", StringComparison.Ordinal))?["# BuildPane launch:".Length..].Trim();
@@ -87,8 +104,10 @@ public sealed class WindowsStartupManager(IProcessRunner processes, IAppPaths pa
             bool executable = string.IsNullOrWhiteSpace(launchFile) || !Path.IsPathRooted(launchFile) || File.Exists(launchFile);
             if (root.Element(ns + "Settings")?.Element(ns + "Enabled")?.Value == "false")
                 return new StartupStatus(false, null, true);
+            var trigger = root.Element(ns + "Triggers")?.Element(ns + "LogonTrigger");
             bool healthy = mode is not null && !string.IsNullOrWhiteSpace(command) && (!OperatingSystem.IsWindows() || File.Exists(command)) && executable &&
-                !string.IsNullOrWhiteSpace(arguments) && !string.IsNullOrWhiteSpace(StartupHelpers.Element(root.Element(ns + "Triggers")?.Element(ns + "LogonTrigger")));
+                !string.IsNullOrWhiteSpace(arguments) && trigger is not null && trigger.Element(ns + "Enabled")?.Value != "false" &&
+                (!OperatingSystem.IsWindows() || trigger.Element(ns + "UserId")?.Value == System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value);
             return new StartupStatus(true, mode, healthy, healthy ? null : "The task is missing its executable or logon trigger.");
         }
         catch (Exception e) when (e is System.Xml.XmlException or FormatException)
@@ -103,6 +122,8 @@ public sealed class WindowsStartupManager(IProcessRunner processes, IAppPaths pa
     private Task<ProcessResult> RegistryQueryAsync(CancellationToken cancellationToken) =>
         StartupHelpers.RunAsync(processes, "reg.exe", ["QUERY", RegistryKey, "/v", TaskName], cancellationToken, optional: true);
 
+    private string RegistryScriptPath => Path.Combine(paths.StateDirectory, "startup.ps1");
+
     private static bool IsDenied(ProcessResult result) =>
         result.StandardError.Contains("access is denied", StringComparison.OrdinalIgnoreCase) ||
         result.StandardError.Contains("access denied", StringComparison.OrdinalIgnoreCase) ||
@@ -116,19 +137,22 @@ public sealed class WindowsStartupManager(IProcessRunner processes, IAppPaths pa
         return null;
     }
 
-    internal static string BuildXml(StartupMode mode, LaunchCommand launch, string? terminal = null)
+    internal static string BuildXml(StartupMode mode, LaunchCommand launch, string? terminal = null, string? userSid = null)
     {
         string shell = PowerShell();
         string encoded = Encode(mode, launch, terminal);
+        string? sid = userSid ?? (OperatingSystem.IsWindows() ? System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value
+            ?? throw new BuildPaneException("Could not determine the current Windows user SID.") : null);
         XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
         var principal = new XElement(ns + "Principal", new XAttribute("id", "Author"));
-        if (OperatingSystem.IsWindows())
-            principal.Add(new XElement(ns + "UserId", System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName));
+        if (sid is not null) principal.Add(new XElement(ns + "UserId", sid));
         principal.Add(new XElement(ns + "LogonType", "InteractiveToken"), new XElement(ns + "RunLevel", "LeastPrivilege"));
-        var xml = new XDocument(new XElement(ns + "Task", new XAttribute("version", "1.2"),
+        var trigger = new XElement(ns + "LogonTrigger", new XElement(ns + "Enabled", "true"));
+        if (sid is not null) trigger.Add(new XElement(ns + "UserId", sid));
+        var xml = new XDocument(new XDeclaration("1.0", "utf-16", "yes"), new XElement(ns + "Task", new XAttribute("version", "1.2"),
             new XElement(ns + "RegistrationInfo", new XElement(ns + "Description", "BuildPane startup:" + mode.ToString().ToLowerInvariant()),
                 new XElement(ns + "Documentation", launch.FileName)),
-            new XElement(ns + "Triggers", new XElement(ns + "LogonTrigger", new XElement(ns + "Enabled", "true"))),
+            new XElement(ns + "Triggers", trigger),
             new XElement(ns + "Principals", principal),
             new XElement(ns + "Settings", new XElement(ns + "MultipleInstancesPolicy", "IgnoreNew"), new XElement(ns + "DisallowStartIfOnBatteries", "false"),
                 new XElement(ns + "StopIfGoingOnBatteries", "false"), new XElement(ns + "AllowHardTerminate", "true"),
@@ -136,16 +160,19 @@ public sealed class WindowsStartupManager(IProcessRunner processes, IAppPaths pa
                 new XElement(ns + "Hidden", mode == StartupMode.Background ? "true" : "false"), new XElement(ns + "ExecutionTimeLimit", "PT0S")),
             new XElement(ns + "Actions", new XAttribute("Context", "Author"), new XElement(ns + "Exec",
                 new XElement(ns + "Command", shell), new XElement(ns + "Arguments", "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encoded)))));
-        return xml.ToString();
+        return xml.Declaration + "\n" + xml.ToString();
     }
 
-    internal static string BuildRegistryCommand(StartupMode mode, LaunchCommand launch, string? terminal = null) =>
-        StartupHelpers.QuoteWindows(PowerShell()) + " -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + Encode(mode, launch, terminal);
+    internal static string BuildRegistryCommand(string script) =>
+        StartupHelpers.QuoteWindows(PowerShell()) + " -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File " + StartupHelpers.QuoteWindows(script);
 
     private static string PowerShell() => Path.Combine(Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows",
         "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
-    private static string Encode(StartupMode mode, LaunchCommand launch, string? terminal)
+    private static string Encode(StartupMode mode, LaunchCommand launch, string? terminal) =>
+        Convert.ToBase64String(Encoding.Unicode.GetBytes(BuildScript(mode, launch, terminal)));
+
+    private static string BuildScript(StartupMode mode, LaunchCommand launch, string? terminal)
     {
         string host = Path.Combine(Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows", "System32", "conhost.exe");
         List<string> command = mode == StartupMode.Background
@@ -160,6 +187,6 @@ public sealed class WindowsStartupManager(IProcessRunner processes, IAppPaths pa
             script.Append("$env:").Append(key).Append(" = ").Append(StartupHelpers.QuotePowerShell(value)).Append(';');
         script.Append("& ").AppendJoin(" ", command.Select(StartupHelpers.QuotePowerShell));
         script.Append("; if ($LASTEXITCODE -ne $null) { exit $LASTEXITCODE }");
-        return Convert.ToBase64String(Encoding.Unicode.GetBytes(script.ToString()));
+        return script.ToString();
     }
 }

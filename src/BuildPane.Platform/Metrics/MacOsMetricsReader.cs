@@ -30,12 +30,14 @@ internal static class MacOsMetricsReader
             uint count = (uint)(Marshal.SizeOf<VmStatistics>() / sizeof(uint));
             if (HostPageSize(HostSelf(), out nuint pageSize) != 0 || pageSize == 0 ||
                 HostStatistics64(HostSelf(), 4, ref stats, ref count) != 0) return (null, total);
-            long available = ((long)stats.Free + stats.Inactive + stats.Purgeable + stats.Speculative) * (long)pageSize;
-            return (Math.Max(0, total - available), total);
+            return (ParseMemory(total, (long)pageSize, stats.Free, stats.Inactive, stats.Purgeable), total);
         }
         catch (DllNotFoundException) { return (null, null); }
         catch (EntryPointNotFoundException) { return (null, null); }
     }
+
+    internal static long ParseMemory(long total, long pageSize, uint free, uint inactive, uint purgeable) =>
+        Math.Clamp(total - ((long)free + inactive + purgeable) * pageSize, 0, total);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct CpuStatistics
@@ -43,14 +45,12 @@ internal static class MacOsMetricsReader
         public uint User, System, Idle, Nice;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Explicit, Size = 152)]
     private struct VmStatistics
     {
-        public uint Free, Active, Inactive, Wire, ZeroFill, Reactivations, Pageins, Pageouts, Faults, Cows,
-            Lookups, Hits, Purges, Purgeable, Speculative, Decompressions, Compressions, Swapins, Swapouts,
-            External, Internal, TotalUncompressed, Compressed, SwapPurged, FileBacked, Anonymous, Pagesize,
-            Compressor, Throttled, Swapouts64, Swapins64, Purges64, Purgeable64, Speculative64, Decompressions64,
-            Compressions64, Reserved, Reserved2;
+        [FieldOffset(0)] public uint Free;
+        [FieldOffset(8)] public uint Inactive;
+        [FieldOffset(88)] public uint Purgeable;
     }
 
     [DllImport("/usr/lib/libSystem.dylib", EntryPoint = "mach_host_self")]

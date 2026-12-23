@@ -31,7 +31,7 @@ public sealed class LinuxStartupManager(IProcessRunner processes, IAppPaths path
     {
         if (File.Exists(UnitPath))
         {
-            await StartupHelpers.RunAsync(processes, "systemctl", ["--user", "disable", "--now", Unit], cancellationToken, optional: true);
+            await StartupHelpers.RunAsync(processes, "systemctl", ["--user", "disable", Unit], cancellationToken, optional: true);
             File.Delete(UnitPath);
             await StartupHelpers.RunAsync(processes, "systemctl", ["--user", "daemon-reload"], cancellationToken);
         }
