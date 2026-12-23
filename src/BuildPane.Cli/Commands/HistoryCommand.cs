@@ -1,0 +1,28 @@
+using BuildPane.Cli.Composition;
+using BuildPane.Core.Abstractions;
+using BuildPane.Core.Models;
+
+namespace BuildPane.Cli.Commands;
+
+public sealed class HistoryCommand(CommandOutput outputService, IRunHistoryStore history) : BuildPaneCommand<HistorySettings>(outputService)
+{
+    protected override async Task<int> RunAsync(HistorySettings settings, CancellationToken cancellationToken)
+    {
+        var jobs = await history.QueryAsync(Query(settings), cancellationToken);
+        if (settings.Json) Output.Json<IReadOnlyList<JobExecution>>(jobs);
+        else if (jobs.Count == 0) Output.Line("No runs found.");
+        else Output.Table(["Started", "Runner", "Repository", "Job", "Result", "Duration"], jobs.Select(job =>
+            new string?[] { job.StartedAt.ToString("u"), job.RunnerId, job.Repository, job.JobName, job.Result.ToString(),
+                job.CompletedAt is null ? null : CommandHelpers.Duration(job.ElapsedAt(job.CompletedAt.Value)) }));
+        return 0;
+    }
+
+    internal static RunHistoryQuery Query(HistorySettings settings)
+    {
+        if (settings.Limit < 1) throw new BuildPaneException("--limit must be positive.");
+        DateTimeOffset? since = settings.Since is null ? null : DateTimeOffset.TryParse(settings.Since, out var date) ? date
+            : throw new BuildPaneException("--since must be a date.");
+        return new() { Limit = settings.Limit, Repository = settings.Repository, RunnerId = settings.Runner,
+            Result = settings.Result is null ? null : CommandHelpers.Parse<JobResult>(settings.Result, JobResult.Unknown), Since = since };
+    }
+}

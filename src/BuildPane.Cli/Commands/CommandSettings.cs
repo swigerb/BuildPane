@@ -1,0 +1,138 @@
+using System.ComponentModel;
+using Spectre.Console.Cli;
+
+namespace BuildPane.Cli.Commands;
+
+public class OutputSettings : CommandSettings
+{
+    [CommandOption("--json")]
+    [Description("Write clean JSON to standard output.")]
+    public bool Json { get; init; }
+}
+
+public class WatchSettings : OutputSettings
+{
+    [CommandOption("--no-tui")]
+    [Description("Stream plain output instead of opening the dashboard.")]
+    public bool NoTui { get; init; }
+}
+
+public sealed class StartSettings : WatchSettings
+{
+    [CommandOption("--watch")]
+    [Description("Attach to the daemon after starting it.")]
+    public bool Watch { get; init; }
+}
+
+public sealed class StopSettings : CommandSettings
+{
+    [CommandOption("--force")]
+    [Description("Cancel active jobs instead of draining them.")]
+    public bool Force { get; init; }
+}
+
+public class AddSettings : CommandSettings
+{
+    [CommandOption("--name")]
+    [Description("Runner name.")]
+    public string? Name { get; init; }
+
+    [CommandOption("--repo|--repository|--target")]
+    [Description("Repository (owner/repo) or organization.")]
+    public string? Target { get; init; }
+
+    [CommandOption("--scope")]
+    [Description("Repository or organization.")]
+    public string? Scope { get; init; }
+
+    [CommandOption("--org|--organization")]
+    [Description("Organization to register with.")]
+    public string? Organization { get; init; }
+
+    [CommandOption("--url|--github-url")]
+    [Description("GitHub URL (defaults to https://github.com).")]
+    public string GitHubUrl { get; init; } = "https://github.com";
+
+    [CommandOption("--labels")]
+    [Description("Comma-separated labels.")]
+    public string? Labels { get; init; }
+
+    [CommandOption("--group|--runner-group")]
+    [Description("Runner group.")]
+    public string? Group { get; init; }
+
+    [CommandOption("--directory|--install-directory")]
+    [Description("Custom installation directory without whitespace.")]
+    public string? Directory { get; init; }
+
+    [CommandOption("--work-directory")]
+    [Description("Runner work directory.")]
+    public string? WorkDirectory { get; init; }
+
+    [CommandOption("--ephemeral")]
+    [Description("Recycle after one job; unattended recycling requires gh authentication.")]
+    public bool Ephemeral { get; init; }
+
+    [CommandOption("--replace")]
+    [Description("Replace an existing GitHub registration with the same name.")]
+    public bool Replace { get; init; }
+
+    [CommandOption("--allow-public|--confirm-public")]
+    [Description("Explicitly accept the security risk of a public repository.")]
+    public bool AllowPublic { get; init; }
+
+    [CommandOption("--token-stdin|--registration-token-stdin")]
+    [Description("Read the registration token from standard input, never from a command-line argument.")]
+    public bool TokenStdin { get; init; }
+}
+
+public sealed class InitSettings : AddSettings
+{
+    [CommandOption("--startup|--startup-mode")]
+    [Description("Optional startup mode: interactive or background.")]
+    public string? Startup { get; init; }
+}
+
+public class RunnerIdSettings : CommandSettings
+{
+    [CommandArgument(0, "<runner>")]
+    [Description("Configured runner id.")]
+    public required string Runner { get; init; }
+}
+
+public sealed class RunnerRemoveSettings : RunnerIdSettings
+{
+    [CommandOption("--local-only")]
+    [Description("Remove local configuration without contacting GitHub.")]
+    public bool LocalOnly { get; init; }
+
+    [CommandOption("--token-stdin|--removal-token-stdin")]
+    [Description("Read a removal token from standard input.")]
+    public bool TokenStdin { get; init; }
+}
+
+public sealed class HistorySettings : OutputSettings
+{
+    [CommandOption("--limit")]
+    [DefaultValue(50)]
+    public int Limit { get; init; } = 50;
+
+    [CommandOption("--repo|--repository")]
+    public string? Repository { get; init; }
+
+    [CommandOption("--runner")]
+    public string? Runner { get; init; }
+
+    [CommandOption("--result")]
+    public string? Result { get; init; }
+
+    [CommandOption("--since")]
+    public string? Since { get; init; }
+}
+
+public sealed class StartupEnableSettings : CommandSettings
+{
+    [CommandOption("--mode")]
+    [Description("interactive or background.")]
+    public string? Mode { get; init; }
+}
