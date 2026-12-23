@@ -59,7 +59,7 @@ public sealed class ShutdownProcessTests
             await stop.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
             Assert.Equal(0, stop.ExitCode);
             Assert.Equal("", await stopError);
-            Assert.Contains("shutdown requested", await stopOutput);
+            Assert.Contains("Daemon stopped", await stopOutput);
             Assert.True(await Home.WaitForExitAsync(listener));
             Assert.True(await Home.WaitForExitAsync(daemon));
         }
