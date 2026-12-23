@@ -86,7 +86,7 @@ BuildPane starts `bin/Runner.Listener run` directly, not `run.cmd` or `run.sh`. 
 
 | Exit code | Meaning | Reaction |
 | --- | --- | --- |
-| 0 | Stopped, or ephemeral job done | `Stopped`, or `Recycling` for an ephemeral runner that ran a job |
+| 0 | Stopped, ephemeral job done, or registration deleted during a session | `Stopped`; `Recycling` for an ephemeral runner that ran a job; `NeedsRegistration` if the output said the registration is gone |
 | 1 | Unrecoverable | `Faulted`; `NeedsRegistration` if the output said the registration is gone |
 | 2 | Retryable | `BackingOff` |
 | 3, 4 | Self-update | `Updating`: wait up to 30 s for `update.finished`, delete it, start again |
@@ -94,7 +94,16 @@ BuildPane starts `bin/Runner.Listener run` directly, not `run.cmd` or `run.sh`. 
 | 7 | Version too old | `Faulted`, suggesting `buildpane runner update` |
 | other | Crash | `BackingOff` |
 
-Code 7 is only reported when `ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1`, which BuildPane sets. Exit code 0 without a requested stop is a crash if the runner is persistent. Backoff starts at 1 second, doubles up to 5 minutes with jitter, and resets after 5 minutes of healthy connection.
+Code 7 is only reported when `ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1`, which BuildPane sets. Exit code 0 from a persistent runner without a requested stop is a crash, unless the registration is gone. Backoff starts at 1 second, doubles up to 5 minutes with jitter, and resets after 5 minutes of healthy connection.
+
+A deleted registration is recognized by its message, because the exit code depends on when the runner notices:
+
+| When | stderr | Exit code |
+| --- | --- | --- |
+| Creating a session | `Failed to create a session. The runner registration has been deleted from the server, please re-configure. ...` or `The runner no longer exists on the server. Please reconfigure the runner.` | 1 |
+| During a session | `The runner no longer exists on the server. Cleaning up local configuration.` | 0, after the runner has deleted its local configuration |
+
+These messages have no timestamp. They and `Runner connect error` go to stderr; the other lines used here go to stdout. The supervisor must read both, and must not rely on the order of lines from different streams.
 
 ### States
 
@@ -110,10 +119,12 @@ Code 7 is only reported when `ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE
 | `Draining` | `Stopping` | the job completed |
 | `Starting`, `Listening`, `Reconnecting`, `Busy`, `Draining` | `Stopping` | idle stop, or stop with cancel |
 | `Stopping` | `Stopped` / `Starting` | exited / restart requested |
-| `Listening` | `Reconnecting` and back | `Runner connect error` / `Runner reconnected` |
+| `Listening` | `Reconnecting` and back | `Runner connect error` / `Runner reconnected.` |
 | any live state | `Updating`, `BackingOff`, `NeedsRegistration`, `Faulted` | see exit codes |
 | `BackingOff`, `Updating` | `Starting` | delay elapsed / update finished |
 | `BackingOff`, `NeedsRegistration`, `Faulted` | `Starting` / `Stopped` | restart / stop |
+
+`Listening for Jobs` is printed once per session. It is not repeated after a job or after a connection problem during the session, so nothing may wait for it to leave `Busy` or `Reconnecting`. The runner can start a new session in the same process when GitHub changes its configuration, so a repeated line must be harmless.
 
 A connection problem during a job leaves the state at `Busy`. The dashboard summarizes `Listening` as listening, `Busy` and `Draining` as building, `Recycling` as recycling, and `Stopped`, `BackingOff`, `NeedsRegistration` and `Faulted` as offline.
 
@@ -156,7 +167,8 @@ With `start --watch`, closing the terminal never stops a build.
 
 | Source | Provides |
 | --- | --- |
-| Listener stdout | connection state, job name, start, end and **result** |
+| Listener stdout | connected, reconnected, job name, start, end and **result** |
+| Listener stderr | connection errors, lost registration |
 | Job hooks | repository, workflow, branch, commit, actor, run number |
 | `_diag/Worker_*.log` | step names, results and times; result fallback if the listener dies |
 | `_diag/pages/*_{job id}_*.log` | step output with `##[error]` and `##[warning]` |
@@ -173,7 +185,10 @@ These are the relevant formats. None of them is a documented interface, so unkno
 
 - Results are `Succeeded`, `SucceededWithIssues`, `Failed`, `Canceled`, `Skipped` and `Abandoned`. The completed hook runs before the result exists and cannot report it.
 - Worker log messages can span lines. The multi-line `Job message:` dump is skipped entirely.
-- A step without an explicit result counts as succeeded.
+- `Step result:` with nothing after it means the step succeeded.
+- A skipped step has no `Step result:` line, only `Skipping step due to condition evaluation.` It is `Skipped`, not succeeded.
+- If a step's condition cannot be evaluated, there is no `Step result:` line either, only `Update job result with current step result 'Failed'.` The step failed.
+- A step whose log ends without any of these lines is `Unknown` and must not be shown as succeeded.
 - The runner buffers step output, so it arrives in blocks of a few kilobytes rather than line by line.
 - Files are opened with `FileShare.ReadWrite | FileShare.Delete`, because the runner is still writing them and later deletes them.
 
