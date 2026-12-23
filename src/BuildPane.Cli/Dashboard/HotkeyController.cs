@@ -13,7 +13,6 @@ public sealed class HotkeyController(IKeyReader keys)
         switch (char.ToUpperInvariant(key.KeyChar))
         {
             case 'Q':
-                if (QuitRequested) ForceQuitRequested = true;
                 QuitRequested = true;
                 return null;
             case 'P':

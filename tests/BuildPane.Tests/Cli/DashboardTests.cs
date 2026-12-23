@@ -320,6 +320,80 @@ public sealed class DashboardTests
         Assert.Equal(2, source.Commands.Count(command => command.Kind == DashboardCommandKind.Shutdown));
     }
 
+    [Fact]
+    public async Task Repeated_local_quit_only_drains_even_across_polls()
+    {
+        var source = new FakeSource(DashboardMode.Local);
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys('q', 'q');
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await WaitForAsync(() => source.Commands.Count > 0);
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Equal(new DashboardCommand(DashboardCommandKind.Shutdown), Assert.Single(source.Commands));
+        Assert.Contains("Draining", console.Output);
+        source.Complete("done", false);
+        Assert.Equal("done", await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Rejected_force_cannot_erase_an_accepted_drain_or_trigger_later_force()
+    {
+        var source = new FakeSource(DashboardMode.Local) { RejectForceShutdown = true };
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys('q');
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await WaitForAsync(() => source.Commands.Count == 1);
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Equal(new DashboardCommand(DashboardCommandKind.Shutdown), Assert.Single(source.Commands));
+        Assert.DoesNotContain("force rejected", console.Output);
+        Assert.Contains("Draining", console.Output);
+        source.Complete("done", false);
+        Assert.Equal("done", await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Failing_restart_is_visible_during_drain_and_drain_notice_returns()
+    {
+        var source = new FakeSource(DashboardMode.Local);
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys('q');
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await WaitForAsync(() => source.Commands.Count == 1);
+        source.CommandFailure = new BuildPaneException("RESTARTFAILED");
+        keys.Add('r');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await WaitForAsync(() => source.Commands.Count == 2);
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Contains("RESTARTFAILED", console.Output);
+        Assert.DoesNotContain("force rejected", console.Output);
+        source.Complete("done", false);
+        Assert.Equal("done", await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        var view = new DashboardViewState();
+        view.SetPersistentNotice("DRAIN");
+        view.SetNotice("RESTARTFAILED");
+        Assert.Contains("RESTARTFAILED", Frame(Snapshot("idle"), view, 80, 24, Now));
+        Assert.Contains("RESTARTFAILED", Frame(Snapshot("idle"), view, 80, 24, Now.AddSeconds(4)));
+        Assert.Contains("DRAIN", Frame(Snapshot("idle"), view, 80, 24, Now.AddSeconds(6)));
+    }
+
     [Theory]
     [InlineData(80, 24)]
     [InlineData(100, 30)]
@@ -372,6 +446,13 @@ public sealed class DashboardTests
         var console = new TestConsole().Width(width).Height(height).SupportsUnicode(true);
         console.Write(DashboardView.Render(snapshot, view, width, height, now ?? Now));
         return console.Output.Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        while (!condition()) await Task.Delay(10, timeout.Token);
     }
 
     private static DashboardSnapshot Snapshot(string scenario)
@@ -484,6 +565,7 @@ public sealed class DashboardTests
         public Exception? LogFailure { get; set; }
         public Exception? CommandFailure { get; set; }
         public bool RejectShutdown { get; set; }
+        public bool RejectForceShutdown { get; set; }
         public DashboardMode Mode => mode;
         public DashboardSnapshot Current => Snapshot("idle");
         public Task<string?> Completion => completion.Task;
@@ -505,6 +587,8 @@ public sealed class DashboardTests
         {
             Commands.Add(command);
             if (command.Kind == DashboardCommandKind.Shutdown && RejectShutdown) return Task.FromResult(new DashboardCommandResult(false, "rejected"));
+            if (command.Kind == DashboardCommandKind.Shutdown && command.StopMode == StopMode.CancelJobs && RejectForceShutdown)
+                return Task.FromResult(new DashboardCommandResult(false, "force rejected"));
             if (CommandFailure is not null) throw CommandFailure;
             return Task.FromResult(new DashboardCommandResult(true));
         }

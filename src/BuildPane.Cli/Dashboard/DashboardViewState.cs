@@ -25,7 +25,7 @@ public sealed class DashboardViewState
 
     public void SetNotice(string? notice) { Notice = notice; noticeStarted = notice is null ? null : DateTimeOffset.UtcNow; noticeUntil = null; }
     public void SetPersistentNotice(string? notice) => PersistentNotice = notice;
-    public string? VisibleNotice => PersistentNotice ?? Notice;
+    public string? VisibleNotice => Notice ?? PersistentNotice;
     public void StampNotice(DateTimeOffset now) { if (noticeStarted is not null && noticeUntil is null) noticeUntil = now.AddSeconds(5); }
 
     public void TogglePause()

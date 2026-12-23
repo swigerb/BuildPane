@@ -18,7 +18,6 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         Task reader = ReadLogsAsync(logs.Writer, linked.Token);
         var commands = new List<(DashboardCommand Request, Task<DashboardCommandResult> Task)>();
         bool quitSent = false;
-        bool forced = false;
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
         IRenderable Render() => DashboardView.Render(source.Current, view, console.Profile.Width, console.Profile.Height, time.GetUtcNow());
@@ -46,11 +45,6 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     commands.Add(Send(new DashboardCommand(DashboardCommandKind.Shutdown), linked.Token));
                     quitSent = true;
                     context.UpdateTarget(Render());
-                }
-                if (hotkeys.ForceQuitRequested && !forced)
-                {
-                    forced = true;
-                    commands.Add(Send(new DashboardCommand(DashboardCommandKind.Shutdown, StopMode: StopMode.CancelJobs), linked.Token));
                 }
                 if (completion.IsCompleted)
                 {
