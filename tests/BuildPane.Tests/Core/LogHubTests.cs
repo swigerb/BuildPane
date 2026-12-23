@@ -1,0 +1,57 @@
+using BuildPane.Core.Logging;
+using BuildPane.Core.Models;
+using BuildPane.Core.Redaction;
+
+namespace BuildPane.Tests.Core;
+
+public sealed class LogHubTests
+{
+    [Fact]
+    public async Task Removes_complete_ansi_sequences_and_controls_before_redacting()
+    {
+        string token = "ghp_" + "1234567890abcdef";
+        var redactor = new SecretRedactor();
+        redactor.AddSecret("my-known-secret");
+        var hub = new LogHub(redactor, TimeProvider.System);
+        hub.Publish("r", LogSource.Stdout, LogSeverity.Info, $"\u001b[31m{token}\u001b[0m\n\u009b32mpassed\u009b0m\nmy-known\0-secret\n\u001b]0;hidden-title\u0007visible");
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cancellation.CancelAfter(TimeSpan.FromSeconds(5));
+        await using var entries = hub.SubscribeAsync(cancellation.Token).GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        string[] expected = ["***", "passed", "***", "visible"];
+        foreach (string value in expected)
+        {
+            Assert.True(await entries.MoveNextAsync());
+            Assert.Equal(value, entries.Current.Text);
+        }
+    }
+
+    [Fact]
+    public async Task Registers_multiline_masks_before_splitting_output()
+    {
+        var hub = new LogHub(new SecretRedactor(), TimeProvider.System);
+        hub.Publish(null, LogSource.Stdout, LogSeverity.Info, "::add-mask::first-line%0Asecond-line\nfirst-line\nsecond-line");
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cancellation.CancelAfter(TimeSpan.FromSeconds(5));
+        await using var entries = hub.SubscribeAsync(cancellation.Token).GetAsyncEnumerator(cancellation.Token);
+        string[] expected = ["::add-mask::***", "***", "***"];
+        foreach (string value in expected)
+        {
+            Assert.True(await entries.MoveNextAsync());
+            Assert.Equal(value, entries.Current.Text);
+        }
+    }
+
+    [Fact]
+    public async Task Publishes_redacted_lines_with_sequences_and_capacity()
+    {
+        var hub = new LogHub(new SecretRedactor(), TimeProvider.System, 2);
+        hub.Publish("r", LogSource.Stdout, LogSeverity.Info, "first\npassword=hidden\nthird");
+        using var cancellation = new CancellationTokenSource();
+        await using var entries = hub.SubscribeAsync(cancellation.Token).GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        Assert.True(await entries.MoveNextAsync());
+        Assert.Equal(2, entries.Current.Sequence);
+        Assert.DoesNotContain("hidden", entries.Current.Text);
+        Assert.True(await entries.MoveNextAsync());
+        Assert.Equal("third", entries.Current.Text);
+    }
+}
