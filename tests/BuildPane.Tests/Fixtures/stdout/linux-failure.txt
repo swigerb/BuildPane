@@ -1,4 +1,4 @@
-2026-12-23 21:01:01Z: Runner.Listener v2.339.1
+Current runner version: '2.339.1'
 2026-12-23 21:01:02Z: Listening for Jobs
 2026-12-23 21:01:12Z: Running job: integration
 2026-12-23 21:01:18Z: Job started

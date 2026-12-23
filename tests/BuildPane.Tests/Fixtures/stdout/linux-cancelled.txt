@@ -1,7 +1,7 @@
 2026-12-23 21:10:01Z: Listening for Jobs
 2026-12-23 21:10:04Z: Running job: matrix / linux
 2026-12-23 21:10:05Z: Job started
-2026-12-23 21:10:15Z: Runner connect error: The operation was canceled.
+2026-12-23 21:10:15Z: Runner connect error: The operation was canceled. Retrying until reconnected.
 2026-12-23 21:10:16Z: Runner reconnected
 2026-12-23 21:10:35Z: Job matrix / linux completed with result: Canceled
 2026-12-23 21:10:36Z: Listening for Jobs

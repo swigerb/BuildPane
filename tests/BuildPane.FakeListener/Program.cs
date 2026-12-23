@@ -78,9 +78,9 @@ void Mark(string name)
     }
 }
 
-void Emit(string message)
+void Emit(string message, bool timestamp = true)
 {
-    Console.WriteLine($"{DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture)}: {message}");
+    Console.WriteLine(timestamp ? $"{DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture)}: {message}" : message);
     Console.Out.Flush();
 }
 
@@ -98,7 +98,7 @@ void Complete(string result)
     Mark("completed");
 }
 
-Emit("Runner.Listener v2.339.1");
+Emit("Current runner version: '2.339.1'", timestamp: false);
 Emit("Listening for Jobs");
 Mark("listening");
 
@@ -117,7 +117,7 @@ try
 
     if (scenario == "reconnect")
     {
-        Emit("Runner connect error: Simulated connection failure.");
+        Emit("Runner connect error: Simulated connection failure. Retrying until reconnected.");
         Mark("connection-lost");
         Emit("Runner reconnected");
         Mark("reconnected");
@@ -134,8 +134,8 @@ try
 
     if (scenario == "update")
     {
-        Emit("Runner update is available, version 2.340.0.");
-        Emit("Runner will exit for update.");
+        Emit("Runner update is available.", timestamp: false);
+        Emit("Runner will exit shortly for update, should be back online within 10 seconds.", timestamp: false);
         Mark("update");
         return exitOverride ?? 3;
     }
