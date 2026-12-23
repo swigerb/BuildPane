@@ -26,9 +26,9 @@ dotnet test --project tests/BuildPane.Tests --filter-class "BuildPane.Tests.Core
 | Path | Contains |
 | --- | --- |
 | `src/BuildPane.Core` | Domain contracts, configuration, redaction and SQLite history |
-| `src/BuildPane.Runner` | Project for runner downloads, registration, supervision and diagnostics |
-| `src/BuildPane.Platform` | Project for host metrics, daemon IPC and OS startup |
-| `src/BuildPane.Cli` | Project for CLI commands and the terminal dashboard |
+| `src/BuildPane.Runner` | Runner downloads, registration, supervision and diagnostics |
+| `src/BuildPane.Platform` | Host metrics, daemon IPC and OS startup |
+| `src/BuildPane.Cli` | CLI commands and the terminal dashboard |
 | `tests/BuildPane.Tests` | Automated tests and synthetic runner fixtures |
 | `tests/BuildPane.FakeListener` | Stand-in for the runner listener used by integration tests |
 | `docs/architecture.md` | Component boundaries and behavior |
