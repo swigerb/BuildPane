@@ -66,6 +66,8 @@ public sealed record JobExecution
 
 public enum StepStatus
 {
+    /// <summary>The log ended without an outcome. Show it as neither succeeded nor failed.</summary>
+    Unknown,
     Running,
     Succeeded,
     Failed,
