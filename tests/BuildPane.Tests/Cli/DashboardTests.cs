@@ -140,16 +140,18 @@ public sealed class DashboardTests
     }
 
     [Fact]
-    public void Unrecognized_step_results_are_dim_unknowns_not_passes()
+    public void Unknown_step_results_are_dim_unknowns_not_passes()
     {
         DashboardSnapshot snapshot = Snapshot("building");
         RunnerState runner = snapshot.Runners[0];
         JobExecution job = runner.CurrentJob!;
         JobStep[] steps = job.Steps.ToArray();
-        steps[2] = steps[2] with { Status = (StepStatus)999, CompletedAt = null };
+        steps[2] = steps[2] with { Status = StepStatus.Unknown, CompletedAt = null };
         snapshot = snapshot with { Runners = [runner with { CurrentJob = job with { Steps = steps } }] };
         string output = Frame(snapshot, new DashboardViewState(), 160, 45);
         Assert.Contains("? Build solution", output);
+        Assert.DoesNotContain("✓ Build solution", output);
+        Assert.DoesNotContain("✖ Build solution", output);
     }
 
     [Fact]

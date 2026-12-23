@@ -73,7 +73,8 @@ internal static class Display
         StepStatus.Failed => "✖",
         StepStatus.Canceled => "×",
         StepStatus.Skipped => "·",
-        _ => "·",
+        StepStatus.Unknown => "?",
+        _ => "?",
     };
 
     private static string Spinner(DateTimeOffset now)
