@@ -1,0 +1,15 @@
+[2026-12-23 21:10:05Z INFO Worker] Job message:
+ {
+   "jobId": "44444444-4444-4444-4444-444444444444",
+   "jobDisplayName": "matrix / linux"
+ }
+[2026-12-23 21:10:06Z INFO StepsRunner] Processing step: DisplayName='Checkout'
+[2026-12-23 21:10:06Z INFO StepsRunner] Step result: Succeeded
+[2026-12-23 21:10:07Z INFO StepsRunner] Processing step: DisplayName='Run tests'
+[2026-12-23 21:10:07Z INFO ProcessInvokerWrapper] /usr/bin/bash -e /home/runner/work/_temp/12345678-1234-1234-1234-123456789abc.sh
+[2026-12-23 21:10:25Z INFO StepsRunner] Cancel current running step.
+[2026-12-23 21:10:25Z INFO StepsRunner] Step result: Canceled
+[2026-12-23 21:10:26Z INFO StepsRunner] Processing step: DisplayName='Cleanup'
+[2026-12-23 21:10:26Z INFO StepsRunner] Skipping step due to condition evaluation.
+[2026-12-23 21:10:26Z INFO StepsRunner] Step result: Skipped
+[2026-12-23 21:10:27Z INFO Worker] Job completed.
