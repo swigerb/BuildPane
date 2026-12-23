@@ -7,7 +7,23 @@ namespace BuildPane.Runner.Supervision;
 
 public sealed class SupervisorLock(IAppPaths paths, string? runnerLockDirectory = null) : ISupervisorLock
 {
-    private readonly string runnerLocks = runnerLockDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BuildPane", "locks");
+    private readonly string runnerLocks = ResolveRunnerLockDirectory(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), runnerLockDirectory);
+
+    internal string RunnerLockDirectory => runnerLocks;
+
+    internal static string ResolveRunnerLockDirectory(string? localApplicationData, string? runnerLockDirectory = null)
+    {
+        if (runnerLockDirectory is null)
+        {
+            if (string.IsNullOrWhiteSpace(localApplicationData))
+                throw new BuildPaneException("Cannot determine the supervisor runner lock directory: local application data is unavailable.");
+            runnerLockDirectory = Path.Combine(localApplicationData, "BuildPane", "locks");
+        }
+        if (!Path.IsPathFullyQualified(runnerLockDirectory))
+            throw new BuildPaneException($"The supervisor runner lock directory must be fully qualified: '{runnerLockDirectory}'.");
+        return runnerLockDirectory;
+    }
 
     public IDisposable? TryAcquire() => Acquire(Path.Combine(paths.StateDirectory, "supervisor.lock"));
     public IDisposable? TryAcquireRunner(RunnerProfile profile)
