@@ -12,7 +12,13 @@ public abstract class BuildPaneCommand<T>(CommandOutput output) : AsyncCommand<T
     public sealed override async Task<int> ExecuteAsync(CommandContext context, T settings, CancellationToken cancellationToken)
     {
         try { return await RunAsync(settings, cancellationToken); }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return 0; }
+        catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested)
+        {
+            if (this is WatchCommand or DaemonCommand) return 0;
+            if (!string.IsNullOrWhiteSpace(error.Message) && !error.Message.Equals("The operation was canceled.", StringComparison.Ordinal) &&
+                !error.Message.Equals("A task was canceled.", StringComparison.Ordinal)) Output.ErrorLine(error.Message);
+            return 130;
+        }
         catch (BuildPaneException error) { Output.ErrorLine(error.Message); return 1; }
     }
 

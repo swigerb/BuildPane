@@ -19,7 +19,8 @@ public sealed class StopCommand(CommandOutput outputService, IRunnerBridge bridg
         await using IDashboardSource source = connection.Source!;
         var result = await source.SendAsync(new DashboardCommand(DashboardCommandKind.Shutdown, StopMode: settings.Force ? StopMode.CancelJobs : StopMode.Drain), cancellationToken);
         if (!result.Accepted) throw new BuildPaneException(result.Message ?? "Shutdown was not accepted.");
-        Output.Line(settings.Force ? "Daemon shutdown requested; active jobs will be canceled." : "Daemon shutdown requested; active jobs will drain.");
+        Output.Line(settings.Force ? "Daemon shutdown requested; active jobs will be canceled." :
+            "Daemon shutdown requested; waiting for active jobs to finish. Use 'buildpane stop --force' to cancel them.");
         return 0;
     }
 }

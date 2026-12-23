@@ -5,7 +5,7 @@ using BuildPane.Core.Models;
 namespace BuildPane.Cli.Commands;
 
 public sealed class StatusCommand(CommandOutput outputService, IConfigStore config, IRunnerBridge bridge, IHostMetricsProvider metrics,
-    IAppPaths paths, TimeProvider time) : BuildPaneCommand<OutputSettings>(outputService)
+    IAppPaths paths, TimeProvider time, ISupervisorLock supervisorLock) : BuildPaneCommand<OutputSettings>(outputService)
 {
     protected override async Task<int> RunAsync(OutputSettings settings, CancellationToken cancellationToken)
     {
@@ -35,7 +35,8 @@ public sealed class StatusCommand(CommandOutput outputService, IConfigStore conf
         if (settings.Json) Output.Json(new StatusOutput(source is not null, configuration.Runners, snapshot));
         else
         {
-            Output.Line(source is null ? "Daemon: not running" : "Daemon: running");
+            Output.Line(source is null ? supervisorLock.IsHeld() ? "Daemon: not running; local watch is supervising." : "Daemon: not running" :
+                source.Mode == DashboardMode.Local ? "Daemon: not running; local watch is supervising." : "Daemon: running");
             if (configuration.Runners.Count == 0) Output.Line("No runners configured. Run 'buildpane init' to add one.");
             else Output.Table(["Runner", "Target", "State", "Job"], configuration.Runners.Select(runner =>
                 {

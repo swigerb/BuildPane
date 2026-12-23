@@ -3,24 +3,52 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Runner.Supervision;
 
-public sealed class LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time) : IDashboardSource
+public sealed class LocalDashboardSource : IDashboardSource
 {
+    private readonly IRunnerFleet fleet;
+    private readonly IHostMetricsProvider metrics;
+    private readonly IRunHistoryStore history;
+    private readonly ILogHub log;
+    private readonly BuildPaneConfig? config;
+    private readonly IConfigStore? configStore;
+    private readonly TimeProvider time;
     private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private DashboardSnapshot current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
+    private DashboardSnapshot current;
     private Task? loop;
     private readonly CancellationTokenSource cancellation = new();
+    private CancellationTokenSource? linked;
     private int started;
+    private int disposed;
+    private int drainStarted;
+    private int forceStarted;
+
+    public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time)
+        : this(fleet, metrics, history, log, config, null, version, time) { }
+
+    private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time)
+        : this(fleet, metrics, history, log, null, configStore, version, time) { }
+
+    public static LocalDashboardSource FromConfigStore(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time)
+        => new(fleet, metrics, history, log, configStore, version, time);
+
+    private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig? config, IConfigStore? configStore, string version, TimeProvider time)
+    {
+        this.fleet = fleet; this.metrics = metrics; this.history = history; this.log = log;
+        this.config = config; this.configStore = configStore; this.time = time;
+        current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
+    }
 
     public DashboardMode Mode => DashboardMode.Local;
     public DashboardSnapshot Current => Volatile.Read(ref current);
     public Task<string?> Completion => completion.Task;
+    public bool DrainRequested => Volatile.Read(ref drainStarted) != 0;
 
-    public Task StartAsync(CancellationToken cancellationToken = default)
+    public async Task StartAsync(CancellationToken cancellationToken = default)
     {
-        if (Interlocked.Exchange(ref started, 1) != 0) return Task.CompletedTask;
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, cancellationToken);
-        loop = Task.Run(() => UpdateAsync(linked.Token), CancellationToken.None);
-        return Task.CompletedTask;
+        if (Interlocked.Exchange(ref started, 1) != 0) return;
+        BuildPaneConfig settings = config ?? await configStore!.LoadAsync(cancellationToken);
+        linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, cancellationToken);
+        loop = Task.Run(() => UpdateAsync(settings, linked.Token), CancellationToken.None);
     }
 
     public IAsyncEnumerable<LogEntry> ReadLogsAsync(CancellationToken cancellationToken = default) => log.SubscribeAsync(cancellationToken);
@@ -32,6 +60,12 @@ public sealed class LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvide
             if (command.RunnerId is null) return new(false, "A runner id is required.");
             return new(await fleet.RestartAsync(command.RunnerId, cancellationToken));
         }
+        if (command.StopMode == StopMode.CancelJobs)
+        {
+            if (Interlocked.Exchange(ref forceStarted, 1) != 0) return new(true);
+            Interlocked.Exchange(ref drainStarted, 1);
+        }
+        else if (Interlocked.Exchange(ref drainStarted, 1) != 0) return new(true);
         await fleet.StopAsync(command.StopMode, cancellationToken);
         completion.TrySetResult(null);
         return new(true);
@@ -39,16 +73,21 @@ public sealed class LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvide
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         await cancellation.CancelAsync();
         if (loop is not null) await loop;
+        linked?.Dispose();
         cancellation.Dispose();
     }
 
-    private async Task UpdateAsync(CancellationToken token)
+    private async Task UpdateAsync(BuildPaneConfig config, CancellationToken token)
     {
         using PeriodicTimer timer = new(TimeSpan.FromSeconds(config.Settings.MetricsIntervalSeconds), time);
         try
         {
+            if (config.Settings.HistoryRetentionDays > 0)
+                try { await history.PruneAsync(time.GetUtcNow().AddDays(-config.Settings.HistoryRetentionDays), token); }
+                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "History pruning unavailable: " + e.Message); }
             while (true)
             {
                 HostMetricsSnapshot? host = Current.Host;

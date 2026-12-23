@@ -37,7 +37,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 }
                 if (source.Mode == DashboardMode.Local && !quitSent && source.Current.Runners.Any(runner => runner.Status == RunnerStatus.Draining))
                 {
-                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C again cancels it");
+                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C cancels it");
                 }
                 if (hotkeys.QuitRequested && !quitSent)
                 {
@@ -45,7 +45,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     {
                         break;
                     }
-                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C again cancels it");
+                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C cancels it");
                     commands.Add(Send(new DashboardCommand(DashboardCommandKind.Shutdown), linked.Token));
                     quitSent = true;
                     context.UpdateTarget(Render());

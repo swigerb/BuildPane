@@ -32,7 +32,8 @@ public static class ServiceRegistration
         services.AddSingleton<IAppPaths>(_ => new AppPaths());
         services.AddSingleton<IConfigStore, JsonConfigStore>();
         services.AddSingleton<ISecretRedactor, SecretRedactor>();
-        services.AddSingleton<ILogHub>(sp => new LogHub(sp.GetRequiredService<ISecretRedactor>(), sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<ILogHub>(sp => new LogHub(sp.GetRequiredService<ISecretRedactor>(), sp.GetRequiredService<TimeProvider>(),
+            logPath: Path.Combine(sp.GetRequiredService<IAppPaths>().LogsDirectory, "daemon.log")));
         services.AddSingleton<IRunHistoryStore, SqliteRunHistoryStore>();
         services.AddSingleton<IMinutesEstimator>(_ => new MinutesEstimator());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
@@ -52,9 +53,9 @@ public static class ServiceRegistration
         services.AddSingleton<IRunnerBridge>(sp => new RunnerBridge(sp.GetRequiredService<IAppPaths>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<LaunchCommand>(_ => ApplicationVersion.Launch());
         services.AddSingleton<IStartupManager>(sp => StartupManagerFactory.Create(sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<LaunchCommand>()));
-        services.AddSingleton<LocalDashboardSource>(sp => new LocalDashboardSource(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
+        services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
-            sp.GetRequiredService<IConfigStore>().LoadAsync().GetAwaiter().GetResult(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<SupervisionHost>();
         services.AddSingleton<ShutdownSignals>();
         services.AddSingleton<DaemonLauncher>();
