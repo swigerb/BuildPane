@@ -12,7 +12,7 @@ public sealed class LogHubTests
         var hub = new LogHub(new SecretRedactor(), TimeProvider.System, 2);
         hub.Publish("r", LogSource.Stdout, LogSeverity.Info, "first\npassword=hidden\nthird");
         using var cancellation = new CancellationTokenSource();
-        await using var entries = hub.SubscribeAsync(cancellation.Token).GetAsyncEnumerator();
+        await using var entries = hub.SubscribeAsync(cancellation.Token).GetAsyncEnumerator(TestContext.Current.CancellationToken);
         Assert.True(await entries.MoveNextAsync());
         Assert.Equal(2, entries.Current.Sequence);
         Assert.DoesNotContain("hidden", entries.Current.Text);

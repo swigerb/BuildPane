@@ -13,11 +13,11 @@ public sealed class JsonConfigStoreTests
         var store = new JsonConfigStore(paths);
         try
         {
-            Assert.Empty((await store.LoadAsync()).Runners);
-            await store.UpdateAsync(value => value with { Settings = value.Settings with { LogBufferLines = 42 } });
-            Assert.Equal(42, (await store.LoadAsync()).Settings.LogBufferLines);
-            await Assert.ThrowsAsync<ConfigException>(() => store.UpdateAsync(value => value with { Settings = value.Settings with { LogBufferLines = 0 } }));
-            Assert.Equal(42, (await store.LoadAsync()).Settings.LogBufferLines);
+            Assert.Empty((await store.LoadAsync(TestContext.Current.CancellationToken)).Runners);
+            await store.UpdateAsync(value => value with { Settings = value.Settings with { LogBufferLines = 42 } }, TestContext.Current.CancellationToken);
+            Assert.Equal(42, (await store.LoadAsync(TestContext.Current.CancellationToken)).Settings.LogBufferLines);
+            await Assert.ThrowsAsync<ConfigException>(() => store.UpdateAsync(value => value with { Settings = value.Settings with { LogBufferLines = 0 } }, TestContext.Current.CancellationToken));
+            Assert.Equal(42, (await store.LoadAsync(TestContext.Current.CancellationToken)).Settings.LogBufferLines);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

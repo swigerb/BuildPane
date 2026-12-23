@@ -16,11 +16,11 @@ public sealed class SqliteRunHistoryStoreTests
             using var store = new SqliteRunHistoryStore(paths);
             DateTimeOffset start = DateTimeOffset.UtcNow;
             var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "r", JobName = "j", StartedAt = start, CompletedAt = start.AddMinutes(2), Result = JobResult.Succeeded, Repository = "o/r", Saved = new(2, 3.34m) };
-            await store.SaveAsync(job);
-            await store.SaveAsync(job with { JobName = "updated" });
-            Assert.Equal("updated", Assert.Single(await store.QueryAsync(new() { Repository = "o/r" })).JobName);
-            Assert.Equal(3.34m, (await store.SummarizeAsync(new())).LinuxEquivalentMinutesSaved);
-            Assert.Equal(1, await store.PruneAsync(start.AddMinutes(1)));
+            await store.SaveAsync(job, TestContext.Current.CancellationToken);
+            await store.SaveAsync(job with { JobName = "updated" }, TestContext.Current.CancellationToken);
+            Assert.Equal("updated", Assert.Single(await store.QueryAsync(new() { Repository = "o/r" }, TestContext.Current.CancellationToken)).JobName);
+            Assert.Equal(3.34m, (await store.SummarizeAsync(new(), TestContext.Current.CancellationToken)).LinuxEquivalentMinutesSaved);
+            Assert.Equal(1, await store.PruneAsync(start.AddMinutes(1), TestContext.Current.CancellationToken));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
