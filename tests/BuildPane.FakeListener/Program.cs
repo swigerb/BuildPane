@@ -133,7 +133,7 @@ try
 
     if (scenario == "registration-lost")
     {
-        Emit("The runner registration has been deleted from the server, please re-configure.", timestamp: false, error: true);
+        Emit("The runner no longer exists on the server. Cleaning up local configuration.", timestamp: false, error: true);
         Mark("registration-lost");
         return exitOverride ?? 0;
     }

@@ -1,1 +1,1 @@
-The runner registration has been deleted from the server, please re-configure.
+The runner no longer exists on the server. Cleaning up local configuration.

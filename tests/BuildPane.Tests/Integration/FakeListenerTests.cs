@@ -5,7 +5,7 @@ namespace BuildPane.Tests.Integration;
 public sealed class FakeListenerTests
 {
     [Theory]
-    [InlineData("registration-lost", 0, "The runner registration has been deleted")]
+    [InlineData("registration-lost", 0, "The runner no longer exists on the server. Cleaning up local configuration.")]
     [InlineData("registration-create-failed", 1, "Failed to create a session")]
     [InlineData("retry", 2, "Simulated retryable")]
     [InlineData("crash", 42, "Simulated listener crash")]
