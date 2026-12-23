@@ -1,12 +1,12 @@
 [2026-12-23 21:01:13Z INFO Worker] Job message:
-  {
-   "jobId": "33333333-3333-3333-3333-333333333333",
-   "jobDisplayName": "integration",
-   "variables": {
-     "system.github.workspace": "/home/runner/work/sample/sample",
-     "fake": "Processing step: DisplayName='not a step'"
-   }
- }
+ {
+  "jobId": "33333333-3333-3333-3333-333333333333",
+  "jobDisplayName": "integration",
+  "variables": {
+    "system.github.workspace": "/home/runner/work/sample/sample",
+    "fake": "Processing step: DisplayName='not a step'"
+  }
+}
 [2026-12-23 21:01:14Z INFO StepsRunner] Processing step: DisplayName='Checkout'
 [2026-12-23 21:01:15Z INFO StepsRunner] Step result: Succeeded
 [2026-12-23 21:01:16Z INFO StepsRunner] Processing step: DisplayName='Run tests'
