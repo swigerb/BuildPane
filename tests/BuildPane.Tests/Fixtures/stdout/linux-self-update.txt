@@ -1,0 +1,5 @@
+2026-12-23 21:30:01Z: Listening for Jobs
+2026-12-23 21:30:02Z: Runner update is available, version 2.340.0.
+2026-12-23 21:30:03Z: Runner will exit for update.
+2026-12-23 21:30:04Z: Runner.Listener v2.340.0
+2026-12-23 21:30:05Z: Listening for Jobs

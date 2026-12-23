@@ -1,0 +1,23 @@
+[2026-12-23 20:54:03Z INFO Worker] Waiting to receive the job message from the channel.
+[2026-12-23 20:54:04Z INFO Worker] Message received.
+[2026-12-23 20:54:04Z INFO Worker] Job message:
+ {
+   "jobId": "11111111-1111-1111-1111-111111111111",
+   "jobDisplayName": "build",
+   "variables": {
+     "system.github.workspace": "D:\\a\\sample\\sample",
+   "example": "this is not a step marker: Processing step: DisplayName='fake'",
+   "fake": "Step result: Failed"
+ }
+[2026-12-23 20:54:05Z INFO StepsRunner] Processing step: DisplayName='Checkout'
+[2026-12-23 20:54:05Z INFO StepsRunner] Current state: job state = 'InProgress'
+[2026-12-23 20:54:06Z INFO StepsRunner] Step result: Succeeded
+[2026-12-23 20:54:06Z INFO StepsRunner] Processing step: DisplayName='Run tests'
+[2026-12-23 20:54:06Z INFO ProcessInvokerWrapper] C:\Program Files\PowerShell\7\pwsh.exe -command . 'D:\a\_temp\12345678-1234-1234-1234-123456789abc.ps1'
+[2026-12-23 20:54:09Z INFO StepsRunner] Step result:
+[2026-12-23 20:54:09Z INFO StepsRunner] Processing step: DisplayName='Run tests'
+[2026-12-23 20:54:10Z INFO StepsRunner] Step result: Succeeded
+[2026-12-23 20:54:11Z INFO StepsRunner] Processing step: DisplayName='Optional'
+[2026-12-23 20:54:11Z INFO StepsRunner] Skipping step due to condition evaluation.
+[2026-12-23 20:54:11Z INFO StepsRunner] Step result: Skipped
+[2026-12-23 20:54:12Z INFO Worker] Job completed.
