@@ -1,0 +1,56 @@
+using System.Net.Sockets;
+using BuildPane.Core.Abstractions;
+using BuildPane.Core.Models;
+
+namespace BuildPane.Platform.Ipc;
+
+public sealed class RunnerBridge(IAppPaths paths, string appVersion, TimeProvider time) : IRunnerBridge
+{
+    public async Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default)
+    {
+        paths.EnsureCreated();
+        if (!OperatingSystem.IsWindows())
+        {
+            if (File.Exists(BridgeTransport.SocketPath(paths.RuntimeDirectory)))
+            {
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+                    await using var stream = await BridgeTransport.ConnectAsync(paths.DataDirectory, paths.RuntimeDirectory, timeout.Token);
+                    throw new IOException("A bridge is already listening.");
+                }
+                catch (SocketException) { BridgeTransport.RemoveStaleSocket(paths.RuntimeDirectory); }
+                catch (OperationCanceledException) { BridgeTransport.RemoveStaleSocket(paths.RuntimeDirectory); }
+            }
+        }
+        using var server = new BridgeServer(source, appVersion, time);
+        await server.RunAsync(paths, cancellationToken);
+    }
+
+    public async Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timer.CancelAfter(timeout);
+        try
+        {
+            if (OperatingSystem.IsWindows() && !BridgeTransport.PipeExists(paths.DataDirectory))
+                return new BridgeConnection(BridgeConnectStatus.NotRunning, Message: "No daemon is running.");
+            Stream stream = await BridgeTransport.ConnectAsync(paths.DataDirectory, paths.RuntimeDirectory, timer.Token);
+            return await BridgeClientSource.ConnectAsync(stream, appVersion, time, timer.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new BridgeConnection(BridgeConnectStatus.Unresponsive, Message: "The daemon did not answer in time.");
+        }
+        catch (Exception e) when (e is IOException or SocketException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or
+                                  System.Text.Json.JsonException or InvalidDataException or NotSupportedException or FormatException)
+        {
+            if (e is UnauthorizedAccessException) return new BridgeConnection(BridgeConnectStatus.AccessDenied, Message: e.Message);
+            if (e is FileNotFoundException or DirectoryNotFoundException ||
+                e is SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.AddressNotAvailable } ||
+                e is TimeoutException || e is System.ComponentModel.Win32Exception { NativeErrorCode: 2 or 231 })
+                return new BridgeConnection(BridgeConnectStatus.NotRunning, Message: "No daemon is running.");
+            return new BridgeConnection(BridgeConnectStatus.Unresponsive, Message: e.Message);
+        }
+    }
+}

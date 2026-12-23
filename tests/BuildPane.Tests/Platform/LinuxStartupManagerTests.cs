@@ -1,0 +1,41 @@
+using BuildPane.Core.Models;
+using BuildPane.Platform.Startup;
+
+namespace BuildPane.Tests.Platform;
+
+public sealed class LinuxStartupManagerTests
+{
+    [Fact]
+    public async Task Generates_unit_and_uses_user_systemd_commands()
+    {
+        var launch = new LaunchCommand("/opt/build pane/buildpane", ["100%real", "$value", "a\"b"]);
+        string unit = LinuxStartupManager.BuildUnit(launch);
+        Assert.Contains("\"/opt/build pane/buildpane\" \"100%%real\" \"$$value\" \"a\\\"b\" \"daemon\"", unit);
+        Assert.Contains("KillMode=mixed", unit);
+        Assert.Contains("TimeoutStopSec=45", unit);
+        Assert.Contains("WantedBy=default.target", unit);
+        Assert.Contains("Environment=\"DOTNET_ROOT=", unit);
+        Assert.Contains("Environment=\"PATH=", unit);
+        var paths = new TestPaths();
+        try
+        {
+            var fake = new FakeProcesses
+            {
+                Result = spec => spec.Arguments.Contains("is-enabled") ? new(0, "enabled\n", "") :
+                    spec.Arguments.Contains("is-active") ? new(0, "active\n", "") : new(0, "", ""),
+            };
+            var manager = new LinuxStartupManager(fake, paths, launch, paths.Root);
+            await Assert.ThrowsAsync<BuildPaneException>(() => manager.EnableAsync(StartupMode.Interactive, TestContext.Current.CancellationToken));
+            await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
+            string file = Path.Combine(paths.Root, ".config", "systemd", "user", "buildpane.service");
+            Assert.Equal(unit, File.ReadAllText(file));
+            Assert.Equal(["--user", "enable", "--now", "buildpane.service"], fake.Calls[1].Arguments);
+            var status = await manager.GetStatusAsync(TestContext.Current.CancellationToken);
+            Assert.True(status.IsHealthy);
+            Assert.Equal(StartupMode.Background, status.Mode);
+            await manager.DisableAsync(TestContext.Current.CancellationToken);
+            Assert.False(File.Exists(file));
+        }
+        finally { paths.Delete(); }
+    }
+}

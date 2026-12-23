@@ -1,0 +1,130 @@
+using System.Collections.Concurrent;
+using System.Net.Sockets;
+using System.Threading.Channels;
+using BuildPane.Core.Abstractions;
+using BuildPane.Core.Ipc;
+using BuildPane.Core.Models;
+
+namespace BuildPane.Platform.Ipc;
+
+internal sealed class BridgeClientSource : IDashboardSource
+{
+    private readonly Stream stream;
+    private readonly TimeProvider time;
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Channel<LogEntry> logs = Channel.CreateUnbounded<LogEntry>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<DashboardCommandResult>> commands = new();
+    private readonly SemaphoreSlim writer = new(1, 1);
+    private int nextId;
+
+    private BridgeClientSource(Stream stream, TimeProvider time, DashboardSnapshot initial)
+    {
+        this.stream = stream;
+        this.time = time;
+        Current = initial;
+    }
+
+    public DashboardMode Mode => DashboardMode.Attached;
+    public DashboardSnapshot Current { get; private set; }
+    public Task<string?> Completion => completion.Task;
+
+    internal static async Task<BridgeConnection> ConnectAsync(Stream stream, string appVersion, TimeProvider time, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await FrameCodec.WriteAsync(stream, new HelloMessage(BridgeProtocol.Version, appVersion), BridgeProtocol.MaxClientFrameBytes, cancellationToken);
+            var answer = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxServerFrameBytes, cancellationToken);
+            if (answer is RejectedMessage rejected)
+            {
+                await stream.DisposeAsync();
+                return new BridgeConnection(BridgeConnectStatus.IncompatibleVersion, Message: rejected.Reason);
+            }
+            if (answer is not WelcomeMessage welcome || welcome.ProtocolVersion != BridgeProtocol.Version)
+                throw new InvalidDataException("The daemon did not send a compatible welcome.");
+            var first = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxServerFrameBytes, cancellationToken);
+            if (first is not SnapshotMessage snapshot) throw new InvalidDataException("The daemon did not send an initial snapshot.");
+            var client = new BridgeClientSource(stream, time, snapshot.Snapshot);
+            _ = client.ReadAsync();
+            return new BridgeConnection(BridgeConnectStatus.Connected, client);
+        }
+        catch
+        {
+            await stream.DisposeAsync();
+            throw;
+        }
+    }
+
+    public async IAsyncEnumerable<LogEntry> ReadLogsAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var entry in logs.Reader.ReadAllAsync(cancellationToken)) yield return entry;
+    }
+
+    public async Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default)
+    {
+        if (completion.Task.IsCompleted) return new DashboardCommandResult(false, "The daemon connection is closed.");
+        int id = Interlocked.Increment(ref nextId);
+        var result = new TaskCompletionSource<DashboardCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        commands[id] = result;
+        try
+        {
+            await writer.WaitAsync(cancellationToken);
+            try
+            {
+                await FrameCodec.WriteAsync(stream, new CommandMessage(id, command), BridgeProtocol.MaxClientFrameBytes, cancellationToken);
+            }
+            finally { writer.Release(); }
+            return await result.Task.WaitAsync(cancellationToken);
+        }
+        catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException)
+        {
+            return new DashboardCommandResult(false, "The daemon connection was lost.");
+        }
+        finally { commands.TryRemove(id, out _); }
+    }
+
+    private async Task ReadAsync()
+    {
+        try
+        {
+            while (!lifetime.IsCancellationRequested)
+            {
+                var frame = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxServerFrameBytes, lifetime.Token)
+                    .WaitAsync(TimeSpan.FromSeconds(10), time);
+                switch (frame)
+                {
+                    case SnapshotMessage snapshot: Current = snapshot.Snapshot; break;
+                    case LogsMessage batch:
+                        foreach (var entry in batch.Entries) logs.Writer.TryWrite(entry);
+                        break;
+                    case CommandResultMessage result when commands.TryGetValue(result.Id, out var pending):
+                        pending.TrySetResult(result.Result);
+                        break;
+                    case GoodbyeMessage goodbye:
+                        completion.TrySetResult(goodbye.Reason);
+                        return;
+                    default: throw new InvalidDataException("Unexpected daemon frame.");
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or InvalidDataException or FormatException or
+                                  OperationCanceledException or TimeoutException or SocketException or ObjectDisposedException or NotSupportedException)
+        {
+            completion.TrySetResult("The daemon connection was lost.");
+        }
+        finally
+        {
+            completion.TrySetResult("The daemon connection was lost.");
+            logs.Writer.TryComplete();
+            foreach (var pending in commands.Values) pending.TrySetResult(new DashboardCommandResult(false, "The daemon connection was lost."));
+            await stream.DisposeAsync();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        completion.TrySetResult(null);
+        lifetime.Cancel();
+        await stream.DisposeAsync();
+    }
+}
