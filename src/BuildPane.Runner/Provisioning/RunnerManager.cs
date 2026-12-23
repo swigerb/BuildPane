@@ -14,7 +14,7 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         string directory = request.InstallDirectory ?? Path.Combine(current.Settings.RunnersDirectory ?? paths.RunnersDirectory, id);
         RunnerProfile profile = new() { Id = id, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = directory, WorkDirectory = request.WorkDirectory ?? "_work", GitHubUrl = request.GitHubUrl, Labels = request.Labels, RunnerGroup = request.RunnerGroup, Ephemeral = request.Ephemeral };
         if (Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any()) throw new BuildPaneException("Runner installation directory is not empty.");
-        bool extracted = false, registered = false;
+        bool extracted = false, registered = false, registrationAttempted = false;
         try
         {
             progress?.Report(new(ProvisioningStage.ResolvingRelease));
@@ -22,10 +22,11 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             progress?.Report(new(ProvisioningStage.Downloading));
             string archive = await downloader.DownloadAsync(release, progress is null ? null : new Progress<DownloadProgress>(value => progress.Report(new(ProvisioningStage.Downloading, value))), cancellationToken);
             progress?.Report(new(ProvisioningStage.Extracting));
-            await downloader.ExtractAsync(archive, directory, cancellationToken);
             extracted = true;
+            await downloader.ExtractAsync(archive, directory, cancellationToken);
             progress?.Report(new(ProvisioningStage.Registering));
             SecretValue token = request.RegistrationToken ?? await github.CreateRunnerTokenAsync(RunnerTokenKind.Registration, request.Scope, request.Target, request.GitHubUrl, cancellationToken);
+            registrationAttempted = true;
             await registrar.RegisterAsync(profile, token, request.Replace, cancellationToken);
             registered = true;
             progress?.Report(new(ProvisioningStage.InstallingHooks));
@@ -35,10 +36,40 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             if (request.InstallDirectory is null) File.WriteAllText(Path.Combine(paths.StateDirectory, id + ".owned"), directory);
             return new(profile, release.Version, hook);
         }
-        catch
+        catch (Exception error)
         {
-            if (registered) await registrar.UnregisterAsync(profile, null, cancellationToken);
-            if (extracted && Directory.Exists(directory)) Directory.Delete(directory, true);
+            List<string> failures = [];
+            if (registered || registrationAttempted && registrar.IsRegistered(profile))
+            {
+                SecretValue? removalToken = null;
+                try { removalToken = await github.CreateRunnerTokenAsync(RunnerTokenKind.Removal, request.Scope, request.Target, request.GitHubUrl, CancellationToken.None); }
+                catch (Exception failure) when (failure is RegistrationTokenRequiredException or BuildPaneException)
+                {
+                    failures.Add("Could not obtain a removal token; the runner may still be registered on GitHub. Remove it manually in GitHub settings.");
+                }
+                try { await registrar.UnregisterAsync(profile, removalToken, CancellationToken.None); }
+                catch (Exception)
+                {
+                    failures.Add("Could not unregister the runner; it may still be registered on GitHub. Remove it manually in GitHub settings.");
+                }
+                if (removalToken is not null && failures.Count != 0)
+                    failures.Add("Remote removal did not complete.");
+            }
+            if (extracted && Directory.Exists(directory))
+            {
+                try { Directory.Delete(directory, true); }
+                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+                {
+                    failures.Add("Could not remove the incomplete installation directory: " + directory);
+                }
+            }
+            if (failures.Count != 0)
+            {
+                string message = error.Message + " " + string.Join(" ", failures);
+                if (error is OperationCanceledException canceled)
+                    throw new OperationCanceledException(message, canceled, canceled.CancellationToken);
+                throw new BuildPaneException(message, error);
+            }
             throw;
         }
     }
@@ -66,16 +97,28 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         string temporary = profile.InstallDirectory + "." + Guid.NewGuid().ToString("N");
         string backup = profile.InstallDirectory + ".backup-" + Guid.NewGuid().ToString("N");
         await downloader.ExtractAsync(archive, temporary, cancellationToken);
-        bool installed = false;
+        bool installed = false, workMoved = false;
+        string? workSource = null, workDestination = null;
         try
         {
             Directory.Move(profile.InstallDirectory, backup);
-            foreach (string name in new[] { ".runner", ".credentials", ".credentials_rsaparams", ".env", ".path", profile.WorkDirectory })
+            foreach (string name in new[] { ".runner", ".credentials", ".credentials_rsaparams", ".env", ".path" })
             {
-                string source = Path.IsPathFullyQualified(name) ? name : Path.Combine(backup, name);
-                string destination = Path.IsPathFullyQualified(name) ? name : Path.Combine(temporary, name);
-                if (File.Exists(source)) File.Move(source, destination, true);
-                else if (Directory.Exists(source)) Directory.Move(source, destination);
+                string source = Path.Combine(backup, name);
+                if (File.Exists(source)) File.Copy(source, Path.Combine(temporary, name), true);
+            }
+            string originalWork = Path.GetFullPath(Path.Combine(profile.InstallDirectory, profile.WorkDirectory));
+            string relative = Path.GetRelativePath(profile.InstallDirectory, originalWork);
+            if (relative != "." && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative))
+            {
+                workSource = Path.Combine(backup, relative);
+                workDestination = Path.Combine(temporary, relative);
+                if (Directory.Exists(workSource))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(workDestination)!);
+                    Directory.Move(workSource, workDestination);
+                    workMoved = true;
+                }
             }
             Directory.Move(temporary, profile.InstallDirectory);
             installed = true;
@@ -83,6 +126,11 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         }
         catch
         {
+            if (workMoved && workSource is not null && workDestination is not null && Directory.Exists(workDestination))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(workSource)!);
+                Directory.Move(workDestination, workSource);
+            }
             if (Directory.Exists(backup) && !Directory.Exists(profile.InstallDirectory)) Directory.Move(backup, profile.InstallDirectory);
             throw;
         }

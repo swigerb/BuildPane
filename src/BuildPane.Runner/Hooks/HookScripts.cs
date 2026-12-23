@@ -24,7 +24,7 @@ internal static class HookScripts
                 } catch { Write-Warning "BuildPane hook telemetry failed: $($_.Exception.Message)" }
                 __CHAIN__
                 exit 0
-                """.Replace("__KIND__", Ps(eventKind)).Replace("__RUNNER__", Ps(profile.Id)).Replace("__QUEUE__", Ps(queue)).Replace("__CHAIN__", ChainPs(chained));
+                """.ReplaceLineEndings("\n").Replace("__KIND__", Ps(eventKind)).Replace("__RUNNER__", Ps(profile.Id)).Replace("__QUEUE__", Ps(queue)).Replace("__CHAIN__", ChainPs(chained));
         }
         return """
             #!/bin/sh
@@ -47,12 +47,12 @@ internal static class HookScripts
             ) 2>/dev/null || :
             __CHAIN__
             exit 0
-            """.Replace("__KIND__", JsonSerializer.Serialize(eventKind)).Replace("__RUNNER__", JsonSerializer.Serialize(profile.Id)).Replace("__QUEUE__", Sh(queue)).Replace("__CHAIN__", ChainSh(chained));
+            """.ReplaceLineEndings("\n").Replace("__KIND__", JsonSerializer.Serialize(eventKind)).Replace("__RUNNER__", JsonSerializer.Serialize(profile.Id)).Replace("__QUEUE__", Sh(queue)).Replace("__CHAIN__", ChainSh(chained));
     }
 
     private static string Ps(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
     private static string Sh(string value) => "'" + value.Replace("'", "'\"'\"'", StringComparison.Ordinal) + "'";
 
     private static string ChainPs(string? path) => path is null ? "" : "try { $old = " + Ps(path) + "; if ($old -match '\\.ps1$') { & $old } else { & $old }; if ($LASTEXITCODE -ne 0) { Write-Warning 'BuildPane chained hook failed (job continues)' } } catch { Write-Warning 'BuildPane chained hook failed (job continues)' }";
-    private static string ChainSh(string? path) => path is null ? "" : "if [ -f " + Sh(path) + " ]; then " + Sh(path) + " || printf '%s\\n' 'BuildPane chained hook failed (job continues)' >&2; fi";
+    private static string ChainSh(string? path) => path is null ? "" : "if [ -f " + Sh(path) + " ]; then if [ -x " + Sh(path) + " ]; then " + Sh(path) + "; else case " + Sh(path) + " in *.sh) sh " + Sh(path) + ";; *) " + Sh(path) + ";; esac; fi || printf '%s\\n' 'BuildPane chained hook failed (job continues)' >&2; fi";
 }

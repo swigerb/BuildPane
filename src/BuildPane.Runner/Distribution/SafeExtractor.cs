@@ -47,9 +47,11 @@ internal static class SafeExtractor
                     if (entry.EntryType == TarEntryType.Directory) Directory.CreateDirectory(path);
                     else if (entry.EntryType is TarEntryType.RegularFile or TarEntryType.V7RegularFile or TarEntryType.ContiguousFile)
                     {
-                        using Stream input = entry.DataStream!;
                         using FileStream output = new(path, FileMode.CreateNew);
-                        input.CopyTo(output);
+                        if (entry.DataStream is Stream input)
+                        {
+                            using (input) input.CopyTo(output);
+                        }
                         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, entry.Mode & (UnixFileMode)0x1FF);
                     }
                     else if (entry.EntryType is TarEntryType.SymbolicLink or TarEntryType.HardLink)
