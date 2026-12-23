@@ -18,8 +18,8 @@ internal sealed class PaneContent(string title, IReadOnlyList<PaneLine> lines, i
     bool joinLeft = false, bool joinRight = false, PaneLine? titleLine = null) : IRenderable
 {
     private static readonly Regex Ansi = new(
-        @"(?:(?:\x1B\[|\x9B)[0-?]*[ -/]*[@-~]|(?:\x1B\]|\x9D)[^\x07\x1B\x9C]*(?:\x07|\x1B\\|\x9C)|\x1B[@-_])",
-        RegexOptions.CultureInvariant);
+        @"(?:(?:\x1B\[|\x9B)[0-?]*[ -/]*[@-~]|(?:\x1B\]|\x9D)[^\x07\x1B\x9C\x9D]*(?:\x07|\x1B\\|\x9C)|\x1B[@-_])",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public Measurement Measure(RenderOptions options, int maxWidth) => new(1, maxWidth);
 
@@ -216,7 +216,7 @@ internal sealed class PaneContent(string title, IReadOnlyList<PaneLine> lines, i
         var builder = new StringBuilder(value.Length);
         foreach (char character in value)
         {
-            if (!char.IsControl(character) && character != '\uFFFD')
+            if (!char.IsControl(character) && character != '\uFFFD' && character is not (>= '\u202A' and <= '\u202E') and not (>= '\u2066' and <= '\u2069'))
             {
                 builder.Append(character);
             }

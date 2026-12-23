@@ -259,6 +259,114 @@ public sealed class DashboardTests
         Assert.Empty(source.Commands);
     }
 
+    [Fact]
+    public async Task Quiet_open_log_stream_does_not_prevent_plain_completion()
+    {
+        var source = new FakeSource(DashboardMode.Local);
+        using var writer = new StringWriter(CultureInfo.InvariantCulture);
+        Task<string?> running = new PlainTextStreamer(writer, source, false).RunAsync(TestContext.Current.CancellationToken);
+        source.Complete("daemon stopped", false);
+        Assert.Equal("daemon stopped", await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Dashboard_command_failures_and_log_failures_are_visible_without_hiding_completion()
+    {
+        var source = new FakeSource(DashboardMode.Attached);
+        source.LogFailure = new IOException("log failed");
+        source.CommandFailure = new BuildPaneException("connection lost");
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys('r');
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
+        for (int index = 0; index < 3; index++) time.Advance(TimeSpan.FromMilliseconds(200));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        source.Complete("daemon stopped", false);
+        Assert.Equal("daemon stopped", await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Contains("log failed", console.Output);
+        var commandSource = new FakeSource(DashboardMode.Attached) { CommandFailure = new BuildPaneException("connection lost") };
+        var commandConsole = new TestConsole().Width(80).Height(24);
+        var commandKeys = new FakeKeys('r');
+        var commandTime = new FakeTimeProvider(Now);
+        Task<string?> commandRunning = new DashboardApp(commandConsole, commandSource, commandKeys, commandTime).RunAsync(TestContext.Current.CancellationToken);
+        commandTime.Advance(TimeSpan.FromMilliseconds(200));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        commandSource.Complete("done", false);
+        Assert.Equal("done", await commandRunning.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Contains("connection lost", commandConsole.Output);
+    }
+
+    [Fact]
+    public async Task Local_quit_keeps_polling_and_rejected_shutdown_can_be_retried()
+    {
+        var source = new FakeSource(DashboardMode.Local);
+        source.RejectShutdown = true;
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys('q');
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.False(running.IsCompleted);
+        Assert.Contains("rejected", console.Output);
+        Assert.Contains(source.Commands, command => command.Kind == DashboardCommandKind.Shutdown);
+        source.RejectShutdown = false;
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        source.Complete("done", false);
+        Assert.Equal("done", await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Equal(2, source.Commands.Count(command => command.Kind == DashboardCommandKind.Shutdown));
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(100, 30)]
+    [InlineData(120, 40)]
+    [InlineData(160, 45)]
+    public void Notice_is_reserved_with_twelve_steps_and_overlays(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob!;
+        job = job with { Steps = Enumerable.Range(1, 12).Select(index => new JobStep(index, $"Step {index}", StepStatus.Running, Now)).ToArray() };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job }] };
+        foreach (string overlay in new[] { "none", "history", "help" })
+        {
+            var view = new DashboardViewState();
+            view.SetNotice("NOTICE-123");
+            if (overlay == "history") view.ToggleHistory();
+            if (overlay == "help") view.ToggleHelp();
+            Assert.Contains("NOTICE-123", Frame(snapshot, view, width, height));
+        }
+    }
+
+    [Fact]
+    public void Every_runner_status_has_a_badge()
+    {
+        foreach (RunnerStatus status in Enum.GetValues<RunnerStatus>())
+        {
+            DashboardSnapshot snapshot = Snapshot("idle");
+            snapshot = snapshot with { Runners = [snapshot.Runners[0] with { Status = status }] };
+            string output = Frame(snapshot, new(), 160, 45);
+            Assert.DoesNotContain("No runners", output);
+        }
+        Assert.Contains("No runners", Frame(Snapshot("idle") with { Runners = [] }, new(), 160, 45));
+    }
+
+    [Fact]
+    public void Notice_expires_and_can_be_replaced()
+    {
+        var view = new DashboardViewState();
+        view.SetNotice("first");
+        Frame(Snapshot("idle"), view, 80, 24, Now);
+        Assert.Contains("first", Frame(Snapshot("idle"), view, 80, 24, Now.AddSeconds(4)));
+        Assert.DoesNotContain("first", Frame(Snapshot("idle"), view, 80, 24, Now.AddSeconds(6)));
+        view.SetPersistentNotice("persistent");
+        Assert.Contains("persistent", Frame(Snapshot("idle"), view, 80, 24, Now.AddMinutes(1)));
+    }
+
     private static string Frame(DashboardSnapshot snapshot, DashboardViewState view, int width, int height, DateTimeOffset? now = null)
     {
         var console = new TestConsole().Width(width).Height(height).SupportsUnicode(true);
@@ -373,17 +481,21 @@ public sealed class DashboardTests
         private readonly Channel<LogEntry> logs = Channel.CreateUnbounded<LogEntry>();
         private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<DashboardCommand> Commands { get; } = [];
+        public Exception? LogFailure { get; set; }
+        public Exception? CommandFailure { get; set; }
+        public bool RejectShutdown { get; set; }
         public DashboardMode Mode => mode;
         public DashboardSnapshot Current => Snapshot("idle");
         public Task<string?> Completion => completion.Task;
         public void Add(LogEntry entry) => logs.Writer.TryWrite(entry);
-        public void Complete(string? reason)
+        public void Complete(string? reason, bool closeLogs = true)
         {
-            logs.Writer.TryComplete();
+            if (closeLogs) logs.Writer.TryComplete();
             completion.TrySetResult(reason);
         }
         public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            if (LogFailure is not null) throw LogFailure;
             await foreach (LogEntry entry in logs.Reader.ReadAllAsync(cancellationToken))
             {
                 yield return entry;
@@ -392,6 +504,8 @@ public sealed class DashboardTests
         public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default)
         {
             Commands.Add(command);
+            if (command.Kind == DashboardCommandKind.Shutdown && RejectShutdown) return Task.FromResult(new DashboardCommandResult(false, "rejected"));
+            if (CommandFailure is not null) throw CommandFailure;
             return Task.FromResult(new DashboardCommandResult(true));
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

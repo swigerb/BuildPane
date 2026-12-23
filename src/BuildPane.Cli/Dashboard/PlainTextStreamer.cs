@@ -14,6 +14,13 @@ public sealed class PlainTextStreamer(TextWriter output, IDashboardSource source
         await using var logs = source.ReadLogsAsync(linked.Token).GetAsyncEnumerator(cancellationToken);
         Task<bool> next = logs.MoveNextAsync().AsTask();
         Task<string?> completion = source.Completion;
+        async Task<string?> FinishAsync()
+        {
+            await linked.CancelAsync();
+            try { await next; }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+            return await completion;
+        }
         while (true)
         {
             if (next.IsCompleted)
@@ -32,7 +39,7 @@ public sealed class PlainTextStreamer(TextWriter output, IDashboardSource source
                     await WriteAsync(logs.Current, cancellationToken);
                     next = logs.MoveNextAsync().AsTask();
                 }
-                return await completion;
+                return await FinishAsync();
             }
             if (await Task.WhenAny(next, completion) == completion)
             {
@@ -41,7 +48,7 @@ public sealed class PlainTextStreamer(TextWriter output, IDashboardSource source
                     await WriteAsync(logs.Current, cancellationToken);
                     next = logs.MoveNextAsync().AsTask();
                 }
-                return await completion;
+                return await FinishAsync();
             }
         }
     }
@@ -56,7 +63,8 @@ public sealed class PlainTextStreamer(TextWriter output, IDashboardSource source
         else
         {
             string text = PaneContent.Clean(entry.Text);
-            await output.WriteLineAsync(FormattableString.Invariant($"{entry.Timestamp:O} [{entry.Severity}] {text}").AsMemory(), cancellationToken);
+            string runner = entry.RunnerId is null ? "" : $" [{PaneContent.Clean(entry.RunnerId)}]";
+            await output.WriteLineAsync(FormattableString.Invariant($"{entry.Timestamp:O}{runner} [{entry.Severity}] {text}").AsMemory(), cancellationToken);
         }
     }
 }

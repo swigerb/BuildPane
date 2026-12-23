@@ -11,6 +11,10 @@ public sealed class DashboardViewState
     public bool HistoryOpen { get; private set; }
     public bool HelpOpen { get; private set; }
     public string? Notice { get; private set; }
+    public string? PersistentNotice { get; private set; }
+    private DateTimeOffset? noticeUntil;
+    private DateTimeOffset? noticeStarted;
+    public void ExpireNotice(DateTimeOffset now) { if (noticeUntil is not null && now >= noticeUntil) { Notice = null; noticeUntil = null; } }
     public LogBuffer Logs { get; } = new();
 
     public RunnerState? FocusedRunner(DashboardSnapshot snapshot)
@@ -19,7 +23,10 @@ public sealed class DashboardViewState
             ?? (snapshot.Runners.Count > 0 ? snapshot.Runners[0] : null);
     }
 
-    public void SetNotice(string? notice) => Notice = notice;
+    public void SetNotice(string? notice) { Notice = notice; noticeStarted = notice is null ? null : DateTimeOffset.UtcNow; noticeUntil = null; }
+    public void SetPersistentNotice(string? notice) => PersistentNotice = notice;
+    public string? VisibleNotice => PersistentNotice ?? Notice;
+    public void StampNotice(DateTimeOffset now) { if (noticeStarted is not null && noticeUntil is null) noticeUntil = now.AddSeconds(5); }
 
     public void TogglePause()
     {

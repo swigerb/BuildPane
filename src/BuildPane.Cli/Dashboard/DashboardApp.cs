@@ -16,17 +16,21 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var logs = Channel.CreateBounded<LogEntry>(new BoundedChannelOptions(2000) { FullMode = BoundedChannelFullMode.DropOldest });
         Task reader = ReadLogsAsync(logs.Writer, linked.Token);
-        var commands = new List<Task<DashboardCommandResult>>();
+        var commands = new List<(DashboardCommand Request, Task<DashboardCommandResult> Task)>();
         bool quitSent = false;
+        bool forced = false;
+        bool reportedLogs = false;
         Task<string?> completion = source.Completion;
         IRenderable Render() => DashboardView.Render(source.Current, view, console.Profile.Width, console.Profile.Height, time.GetUtcNow());
         await console.Live(Render()).AutoClear(false).Overflow(VerticalOverflow.Ellipsis).StartAsync(async context =>
         {
             while (!linked.IsCancellationRequested)
             {
+                view.StampNotice(time.GetUtcNow());
+                view.ExpireNotice(time.GetUtcNow());
                 foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                 {
-                    commands.Add(source.SendAsync(command, linked.Token));
+                    commands.Add(Send(command, linked.Token));
                 }
                 while (logs.Reader.TryRead(out LogEntry? entry))
                 {
@@ -38,8 +42,15 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     {
                         break;
                     }
-                    commands.Add(source.SendAsync(new DashboardCommand(DashboardCommandKind.Shutdown), linked.Token));
+                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C again cancels it");
+                    commands.Add(Send(new DashboardCommand(DashboardCommandKind.Shutdown), linked.Token));
                     quitSent = true;
+                    context.UpdateTarget(Render());
+                }
+                if (hotkeys.ForceQuitRequested && !forced)
+                {
+                    forced = true;
+                    commands.Add(Send(new DashboardCommand(DashboardCommandKind.Shutdown, StopMode: StopMode.CancelJobs), linked.Token));
                 }
                 if (completion.IsCompleted)
                 {
@@ -47,15 +58,36 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 }
                 for (int index = commands.Count - 1; index >= 0; index--)
                 {
-                    if (commands[index].IsCompleted)
+                    if (commands[index].Task.IsCompleted)
                     {
-                        DashboardCommandResult result = await commands[index];
-                        if (!result.Accepted)
+                        (DashboardCommand request, Task<DashboardCommandResult> command) = commands[index];
+                        try
                         {
-                            view.SetNotice(result.Message ?? "Command was not accepted.");
+                            DashboardCommandResult result = await command;
+                            if (!result.Accepted)
+                            {
+                                view.SetNotice(result.Message ?? "Command was not accepted.");
+                                if (request.Kind == DashboardCommandKind.Shutdown)
+                                {
+                                    quitSent = false; hotkeys.ResetQuit(); view.SetPersistentNotice(null);
+                                }
+                            }
+                        }
+                        catch (Exception exception) when (exception is not OperationCanceledException || !linked.IsCancellationRequested)
+                        {
+                            view.SetNotice(exception.Message);
+                            if (request.Kind == DashboardCommandKind.Shutdown)
+                            {
+                                quitSent = false; hotkeys.ResetQuit(); view.SetPersistentNotice(null);
+                            }
                         }
                         commands.RemoveAt(index);
                     }
+                }
+                if (!reportedLogs && reader.IsCompleted)
+                {
+                    reportedLogs = true;
+                    if (reader.IsFaulted) view.SetNotice(reader.Exception?.GetBaseException().Message ?? "Log stream failed.");
                 }
                 context.UpdateTarget(Render());
                 Task<bool> tick = frameTimer.WaitForNextTickAsync(linked.Token).AsTask();
@@ -77,7 +109,19 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
         {
         }
+        catch (Exception) when (reader.IsFaulted)
+        {
+        }
         return completion.IsCompleted ? await completion : null;
+
+        (DashboardCommand, Task<DashboardCommandResult>) Send(DashboardCommand command, CancellationToken token)
+        {
+            Task<DashboardCommandResult> task;
+            try { task = source.SendAsync(command, token); }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
+            { task = Task.FromException<DashboardCommandResult>(exception); }
+            return (command, task);
+        }
     }
 
     private async Task ReadLogsAsync(ChannelWriter<LogEntry> writer, CancellationToken cancellationToken)
