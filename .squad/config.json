@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "defaultModel": "mai-code-2.1",
+  "agentModelOverrides": {
+    "lead": "claude-opus-5.6"
+  }
+}
