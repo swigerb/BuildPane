@@ -1,4 +1,4 @@
-using System.Net.Http.Json;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -7,6 +7,8 @@ namespace BuildPane.Runner.GitHub;
 
 public sealed class GitHubClient(IProcessRunner processes, HttpClient http, ISecretRedactor redactor) : IGitHubClient
 {
+    private static readonly ProductInfoHeaderValue UserAgent = new("BuildPane", typeof(GitHubClient).Assembly.GetName().Version?.ToString() ?? "1.0");
+
     public async Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default)
     {
         try
@@ -47,7 +49,9 @@ public sealed class GitHubClient(IProcessRunner processes, HttpClient http, ISec
         }
         try
         {
-            using HttpResponseMessage response = await http.GetAsync(Api(gitHubUrl, "repos/" + repository), cancellationToken);
+            using var request = new HttpRequestMessage(HttpMethod.Get, Api(gitHubUrl, "repos/" + repository));
+            request.Headers.UserAgent.Add(UserAgent);
+            using HttpResponseMessage response = await http.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode) return RepositoryVisibility.Unknown;
             using JsonDocument document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
             if (document.RootElement.TryGetProperty("private", out JsonElement value) && value.ValueKind == JsonValueKind.False) return RepositoryVisibility.Public;
