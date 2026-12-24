@@ -9,11 +9,11 @@ public sealed class InitCommand(CommandOutput outputService, IRunnerManager mana
 {
     protected override async Task<int> RunAsync(InitSettings settings, CancellationToken cancellationToken)
     {
+        StartupMode? mode = settings.Startup is null ? null : CommandHelpers.Parse<StartupMode>(settings.Startup, StartupMode.Background);
         var request = await RegistrationInput.RequestAsync(Output, settings, github, paths, config, true, cancellationToken);
         var result = await RegistrationInput.ProgressAsync(Output, progress => manager.AddAsync(request, progress, cancellationToken));
         Output.Line($"Added {result.Profile.Name} ({result.Profile.Id}), runner {result.RunnerVersion}.");
         if (result.Hooks.Message is not null) Output.ErrorLine(result.Hooks.Message);
-        StartupMode? mode = settings.Startup is null ? null : CommandHelpers.Parse<StartupMode>(settings.Startup, StartupMode.Background);
         if (mode is null && CommandHelpers.Interactive(Output) &&
             await Output.Console.ConfirmAsync("Configure BuildPane to start with this operating system?", false, cancellationToken))
         {

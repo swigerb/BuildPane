@@ -141,6 +141,42 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Init_validates_startup_before_contacting_github_or_registering()
+    {
+        var setup = new Setup();
+        var result = await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--startup", "invalid"], TestContext.Current.CancellationToken);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Invalid value 'invalid'. Expected Interactive, Background.", setup.Errors.ToString());
+        Assert.Equal(0, setup.GitHub.VisibilityCalls);
+        Assert.Null(setup.Manager.Request);
+        Assert.False(setup.Startup.Enabled);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" \r\n\t")]
+    public async Task Init_rejects_empty_token_stdin_before_contacting_github_or_registering(string token)
+    {
+        var setup = new Setup(input: token);
+        var result = await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--token-stdin"], TestContext.Current.CancellationToken);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Registration token from standard input is empty.", setup.Errors.ToString());
+        Assert.Equal(0, setup.GitHub.VisibilityCalls);
+        Assert.Null(setup.Manager.Request);
+    }
+
+    [Fact]
+    public async Task Init_accepts_valid_startup_and_trimmed_token_before_enabling_startup()
+    {
+        var setup = new Setup(input: "  token-value\n");
+        var result = await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--token-stdin", "--startup", "interactive"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("token-value", setup.Manager.Request!.RegistrationToken!.Reveal());
+        Assert.Equal(StartupMode.Interactive, setup.Startup.Mode);
+        Assert.True(setup.Startup.Enabled);
+    }
+
+    [Fact]
     public async Task Status_history_and_stats_json_is_clean()
     {
         var setup = new Setup();
@@ -329,12 +365,12 @@ public sealed class CommandTests
         internal AppPaths Paths { get; } = new(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
         internal CommandAppTester Tester { get; }
 
-        internal Setup(TimeProvider? time = null)
+        internal Setup(TimeProvider? time = null, string input = "private-token\n")
         {
             var services = new ServiceCollection().AddBuildPane();
             if (time is not null) services.AddSingleton(time);
             services.AddSingleton<IAnsiConsole>(Console);
-            services.AddSingleton(new CommandOutput(Console, Errors, new StringReader("private-token\n"), true));
+            services.AddSingleton(new CommandOutput(Console, Errors, new StringReader(input), true));
             services.AddSingleton<IConfigStore>(Config);
             services.AddSingleton<IRunnerManager>(Manager);
             services.AddSingleton<IGitHubClient>(GitHub);
@@ -381,9 +417,11 @@ public sealed class CommandTests
     private sealed class FakeGitHub : IGitHubClient
     {
         internal RepositoryVisibility Visibility { get; set; } = RepositoryVisibility.Unknown;
+        internal int VisibilityCalls { get; private set; }
         public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(GitHubCliStatus.Authenticated);
         public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(new SecretValue("fake"));
-        public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(Visibility);
+        public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default)
+        { VisibilityCalls++; return Task.FromResult(Visibility); }
     }
 
     private sealed class FakeBridge : IRunnerBridge
