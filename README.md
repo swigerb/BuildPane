@@ -37,11 +37,14 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane` / `buildpane watch` | Open the dashboard; attach to a daemon if one is running | Yes (`watch`; the default command also accepts it) |
 | `buildpane init` | Set up a runner interactively | No |
 | `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | No |
+| `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | No |
+| `buildpane watch` (`H` history) | Select recent runs with arrows and Enter; Esc returns, X confirms rerunning failed jobs | No |
 | `buildpane runner list` | List configured runners | Yes |
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
 | `buildpane daemon` | Supervise runners in the background | Yes (streams log entries) |
 | `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
+| `buildpane clean` | Reclaim stale runner work folders and diagnostic logs | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
 | `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts; a run ID shows all matching jobs | Yes |
 | `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | No |
@@ -50,10 +53,17 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
+Use `buildpane watch --notify` for terminal notifications when jobs finish. Configure `notifications.onFailure` or `notifications.onComplete` to enable them by default; both are off initially. Notifications are never emitted in plain text, JSON or redirected output.
+`buildpane init` and `buildpane runner add` print a ready-to-copy `runs-on` snippet with the default and custom labels, plus the runner group when configured.
 
 In the dashboard, `P` pauses log scrolling; use `↑`/`↓` to scroll one line, `PgUp`/`PgDn` to scroll one page, and `End` to resume at the live tail. The paused indicator shows lines back / matching lines. `N` cycles all runners and individual runners; `F` filters to warnings and errors.
 
+The dashboard shows `[runner update]` when a newer GitHub Actions runner release is known for an installed runner. The background check is cached for a day and never blocks startup.
+The active job shows known steps, elapsed time and a historical average when available. Run numbers link to GitHub in supported terminals; the fleet shows each runner's current job or idle state.
+
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry the same command. BuildPane skips GitHub unregistration when it already completed. Use `--local-only` to remove local configuration without unregistering from GitHub.
+
+`buildpane clean --dry-run` previews deletion. The default `--older-than 7` removes work only when its newest entry and the top-level folder are at least seven days old; `--older-than 0` allows any age. Use `--runner <id>` to select one runner or `--diag-only` to leave work folders untouched. The tool cache (`_tool`), runner bookkeeping (`_actions`, `_temp`, `_PipelineMapping`) and loose work-folder files are preserved. Current runner and worker logs are preserved; links are removed but never followed. Supervised runners are skipped: stop BuildPane supervision with `buildpane stop` and retry. An external runner listener or worker also causes its runner to be skipped; stop that runner and retry. Activity is checked again before deletion, but an external runner started in the small window after that check cannot be prevented; stop external runners before cleaning. A checkout containing both `config.sh` and `run.sh` (for example, actions/runner itself) is treated as a runner installation and preserved with exit code `1`. Locked files are reported, and other entries are still cleaned. Exit code `1` means a cleanup or access failure; skipped busy, missing or newer entries alone return `0`. `--json` still emits a result for partial failures. `status` and `doctor` report total `_work` size (including the tool cache); `status --json` calls it `workBytes`. An unmeasured size is shown as unavailable.
 
 ## Start with your operating system
 
@@ -91,5 +101,6 @@ On PowerShell, set `$env:BUILDPANE_E2E_REPOSITORY = "owner/private-test-repo"` b
 ## History and stats
 
 Press `H` in the dashboard to open recent runs and repository statistics.
+The header shows wall-clock runtime and estimated minutes saved. `buildpane stats` separates runtime, rounded billable minutes and Linux-equivalent minutes saved overall and per repository; `--json` preserves those fields and includes the configured multipliers (`minuteMultipliers` is `null` when configuration cannot be read). Statistics remain available when configuration is invalid. The defaults are Linux 1x, Windows 2x and macOS 10x, configurable under `settings.minuteMultipliers`. These are estimates; GitHub's published prices give slightly different ratios, and public or skipped jobs count as zero.
 
 ![BuildPane history and statistics view](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-history.svg)

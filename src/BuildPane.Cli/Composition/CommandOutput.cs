@@ -1,19 +1,22 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Cli.Doctor;
 using BuildPane.Core.Models;
+using BuildPane.Runner.Provisioning;
 using Spectre.Console;
 
 namespace BuildPane.Cli.Composition;
 
-public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null, TextReader? input = null, bool? inputRedirected = null)
+public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null, TextReader? input = null, bool? inputRedirected = null, bool? outputRedirected = null)
 {
     internal IAnsiConsole Console => console;
     internal TextWriter Writer => console.Profile.Out.Writer;
     internal TextWriter Error => error ?? System.Console.Error;
     internal TextReader Input => input ?? System.Console.In;
     internal bool InputRedirected => inputRedirected ?? System.Console.IsInputRedirected;
+    internal bool OutputRedirected => outputRedirected ?? System.Console.IsOutputRedirected;
 
     internal void Line(string text)
     {
@@ -45,8 +48,11 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 [JsonSerializable(typeof(IReadOnlyList<DoctorResult>))]
 [JsonSerializable(typeof(IReadOnlyList<JobExecution>))]
 [JsonSerializable(typeof(RunHistorySummary))]
+[JsonSerializable(typeof(MinuteMultipliers))]
+[JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(CommandMessage))]
+[JsonSerializable(typeof(CleanResult))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;
 
-internal sealed record StatusOutput(bool DaemonRunning, IReadOnlyList<RunnerProfile> ConfiguredRunners, DashboardSnapshot? Snapshot);
+internal sealed record StatusOutput(bool DaemonRunning, IReadOnlyList<RunnerProfile> ConfiguredRunners, DashboardSnapshot? Snapshot, long? WorkBytes);
 internal sealed record CommandMessage(string Message);

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
@@ -6,17 +8,31 @@ using Spectre.Console;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore history) : BuildPaneCommand<HistorySettings>(outputService)
+public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore history, IConfigStore? config = null) : BuildPaneCommand<HistorySettings>(outputService)
 {
     protected override async Task<int> RunAsync(HistorySettings settings, CancellationToken cancellationToken)
     {
         var summary = await history.SummarizeAsync(HistoryCommand.Query(settings, int.MaxValue), cancellationToken);
-        if (settings.Json) Output.Json(summary);
+        MinuteMultipliers? multipliers = null;
+        try { multipliers = config is null ? new() : (await config.LoadAsync(cancellationToken)).Settings.MinuteMultipliers; }
+        catch (ConfigException) { multipliers = null; }
+        if (settings.Json)
+        {
+            JsonObject json = JsonSerializer.SerializeToNode(summary, CliJsonContext.Default.RunHistorySummary)!.AsObject();
+            json["minuteMultipliers"] = multipliers is null ? null : JsonSerializer.SerializeToNode(multipliers, CliJsonContext.Default.MinuteMultipliers);
+            Output.Json(json);
+        }
         else
         {
-            Output.Table(["Runs", "Succeeded", "Failed", "Other", "Average", "Minutes saved"], [new string?[] {
+            Output.Table(["Runs", "Succeeded", "Failed", "Other", "Average"], [new string?[] {
                 summary.TotalRuns.ToString(), summary.Succeeded.ToString(), summary.Failed.ToString(), summary.Other.ToString(),
-                CommandHelpers.Duration(summary.AverageDuration), summary.LinuxEquivalentMinutesSaved.ToString("0.##") }]);
+                CommandHelpers.Duration(summary.AverageDuration) }]);
+            Output.Table(["Wall-clock runtime", "Billable minutes", "Est. minutes saved"], [new string?[] {
+                Display.Duration(summary.TotalDuration), summary.BillableMinutesSaved.ToString(), Display.Number(summary.LinuxEquivalentMinutesSaved) }]);
+            Output.Line(multipliers is null ? "Multipliers: unavailable (configuration could not be read)."
+                : $"Multipliers: Linux {Display.Number(multipliers.Linux)}x  Windows {Display.Number(multipliers.Windows)}x  macOS {Display.Number(multipliers.MacOS)}x");
+            Output.Line("Estimates: rounded up per job; saved minutes use the OS multiplier.");
+            Output.Line("Public and skipped jobs count as 0.");
             if (summary.TotalRuns > 0)
             {
                 Output.Line(settings.Limit is null ? "Run results (percent of all runs):" : "Run results (percent of selected runs):");
@@ -28,9 +44,12 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
             }
             if (summary.Repositories.Count > 0)
             {
-                Output.Table(["Repository", "Runs", "Succeeded", "Failed", "Average", "Minutes saved"], summary.Repositories.Select(repository =>
+                Output.Table(["Repository", "Runs", "Succeeded", "Failed", "Average"], summary.Repositories.Select(repository =>
                     new string?[] { repository.Repository ?? "(unknown)", repository.TotalRuns.ToString(), repository.Succeeded.ToString(), repository.Failed.ToString(),
-                        CommandHelpers.Duration(repository.AverageDuration), repository.LinuxEquivalentMinutesSaved.ToString("0.##") }));
+                        CommandHelpers.Duration(repository.AverageDuration) }));
+                Output.Table(["Repository", "Wall-clock runtime", "Billable minutes", "Est. minutes saved"], summary.Repositories.Select(repository =>
+                    new string?[] { repository.Repository ?? "(unknown)", Display.Duration(repository.TotalDuration), repository.BillableMinutesSaved.ToString(),
+                        Display.Number(repository.LinuxEquivalentMinutesSaved) }));
                 var chart = new BarChart().Width(Math.Max(10, Math.Min(60, Output.Console.Profile.Width - 4)));
                 foreach (var repository in summary.Repositories) chart.AddItem(Markup.Escape(PaneContent.Clean(repository.Repository ?? "(unknown)")), repository.TotalRuns, Color.Cyan1);
                 Output.Console.Write(chart);

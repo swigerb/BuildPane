@@ -5,15 +5,27 @@ namespace BuildPane.Cli.Dashboard;
 public sealed class DashboardViewState(int logBufferLines = 2000)
 {
     public DashboardMode Mode { get; set; }
+    public MinuteMultipliers MinuteMultipliers { get; set; } = new();
     public string? FocusedRunnerId { get; private set; }
     public bool Paused { get; private set; }
     public bool WarningsOnly { get; private set; }
     public bool HistoryOpen { get; private set; }
+    public int HistoryIndex { get; private set; }
+    public Guid? HistorySelection { get; private set; }
+    public JobExecution? HistoryDetail { get; private set; }
+    public bool HistoryLoading { get; private set; }
+    public string? HistoryError { get; private set; }
+    public bool HistoryConfirm { get; private set; }
+    public int HistoryOffset { get; private set; }
+    public string? HistoryAction => HistorySelection is { } id && historyActions.TryGetValue(id, out string? action) ? action : null;
     public bool HelpOpen { get; private set; }
     public string? Notice { get; private set; }
     public string? PersistentNotice { get; private set; }
     private DateTimeOffset? noticeUntil;
     private DateTimeOffset? noticeStarted;
+    private Guid? historyAnchor;
+    private readonly Dictionary<Guid, JobExecution> historyJobs = [];
+    private readonly Dictionary<Guid, string> historyActions = [];
     public void ExpireNotice(DateTimeOffset now) { if (noticeUntil is not null && now >= noticeUntil) { Notice = null; noticeUntil = null; } }
     public LogBuffer Logs { get; } = new(logBufferLines);
 
@@ -27,6 +39,8 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public RunnerState? FocusedRunner(DashboardSnapshot snapshot)
     {
         return snapshot.Runners.FirstOrDefault(runner => runner.RunnerId == FocusedRunnerId)
+            ?? snapshot.Runners.FirstOrDefault(runner => runner.Status is RunnerStatus.Busy or RunnerStatus.Draining && runner.CurrentJob is not null)
+            ?? snapshot.Runners.FirstOrDefault(runner => runner.Status is RunnerStatus.Busy or RunnerStatus.Draining)
             ?? (snapshot.Runners.Count > 0 ? snapshot.Runners[0] : null);
     }
 
@@ -53,7 +67,99 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         Logs.SetWarningsOnly(WarningsOnly);
     }
 
-    public void ToggleHistory() => HistoryOpen = !HistoryOpen;
+    public void ToggleHistory()
+    {
+        HistoryOpen = !HistoryOpen;
+        if (HistoryOpen) { HistoryIndex = 0; historyAnchor = null; }
+        else { ClearHistory(); historyAnchor = null; HistoryIndex = 0; }
+    }
+
+    public int HistoryIndexFor(DashboardSnapshot snapshot)
+    {
+        if (historyAnchor is { } id)
+        {
+            for (int index = 0; index < snapshot.RecentRuns.Count; index++)
+                if (snapshot.RecentRuns[index].Id == id) return index;
+        }
+        return Math.Clamp(HistoryIndex, 0, Math.Max(0, snapshot.RecentRuns.Count - 1));
+    }
+
+    public void SyncHistory(DashboardSnapshot snapshot)
+    {
+        if (!HistoryOpen) return;
+        HistoryIndex = HistoryIndexFor(snapshot);
+        if (HistorySelection is null && snapshot.RecentRuns.Count > 0) historyAnchor = snapshot.RecentRuns[HistoryIndex].Id;
+    }
+
+    public void MoveHistory(DashboardSnapshot snapshot, int delta)
+    {
+        if (HistorySelection is not null)
+        {
+            int count = HistoryDetail?.LogExcerpt?.Split('\n').Length ?? 0;
+            HistoryOffset = Math.Clamp(HistoryOffset + delta, 0, Math.Max(0, count - 1));
+            return;
+        }
+        if (snapshot.RecentRuns.Count == 0) return;
+        HistoryIndex = Math.Clamp(HistoryIndexFor(snapshot) + delta, 0, snapshot.RecentRuns.Count - 1);
+        ClearHistory();
+        historyAnchor = snapshot.RecentRuns[HistoryIndex].Id;
+    }
+
+    public JobExecution? SelectHistory(DashboardSnapshot snapshot)
+    {
+        if (snapshot.RecentRuns.Count == 0) return null;
+        HistoryIndex = HistoryIndexFor(snapshot);
+        JobExecution selected = snapshot.RecentRuns[HistoryIndex];
+        HistorySelection = selected.Id;
+        historyAnchor = selected.Id;
+        historyJobs[selected.Id] = selected;
+        HistoryDetail = null;
+        HistoryError = null;
+        HistoryLoading = true;
+        HistoryConfirm = false;
+        HistoryOffset = 0;
+        return selected;
+    }
+
+    public JobExecution? SelectedHistoryJob(DashboardSnapshot snapshot, Guid? id = null)
+    {
+        Guid? selection = id ?? HistorySelection;
+        if (selection is null) return null;
+        if (HistoryDetail?.Id == selection) return HistoryDetail;
+        JobExecution? job = snapshot.RecentRuns.FirstOrDefault(job => job.Id == selection);
+        return job ?? (historyJobs.TryGetValue(selection.Value, out job) ? job : null);
+    }
+
+    public void SetHistoryDetail(Guid id, JobExecution? job, string? error = null)
+    {
+        if (HistorySelection != id) return;
+        if (job is not null && job.Id != id) { job = null; error = "History did not match this run."; }
+        HistoryDetail = job;
+        if (job is not null) historyJobs[id] = job;
+        HistoryError = error;
+        HistoryLoading = false;
+    }
+
+    public void SetHistoryConfirmation(bool value) => HistoryConfirm = value;
+    public void SetHistoryAction(Guid id, string value) => historyActions[id] = value;
+
+    public bool EscapeHistory()
+    {
+        if (HistoryConfirm) { HistoryConfirm = false; return true; }
+        if (HistorySelection is not null) { ClearHistory(); return true; }
+        if (HistoryOpen) { ToggleHistory(); return true; }
+        return false;
+    }
+
+    private void ClearHistory()
+    {
+        HistorySelection = null;
+        HistoryDetail = null;
+        HistoryLoading = false;
+        HistoryError = null;
+        HistoryConfirm = false;
+        HistoryOffset = 0;
+    }
     public void ToggleHelp() => HelpOpen = !HelpOpen;
 
     public void CycleRunner(DashboardSnapshot snapshot)

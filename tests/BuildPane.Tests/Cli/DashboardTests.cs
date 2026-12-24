@@ -7,7 +7,9 @@ using BuildPane.Cli.Dashboard;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Core.Redaction;
 using Microsoft.Extensions.Time.Testing;
+using Spectre.Console;
 using Spectre.Console.Rendering;
 using Spectre.Console.Testing;
 
@@ -103,7 +105,7 @@ public sealed class DashboardTests
                 Assert.DoesNotContain(" 00:00 ", output);
                 if (width == 80)
                 {
-                    Assert.Contains("+6 more", output);
+                    Assert.Contains("+4 more", output);
                 }
                 else
                 {
@@ -127,6 +129,167 @@ public sealed class DashboardTests
         Assert.Contains("###", output);
         Assert.DoesNotContain("╭", output);
         Assert.DoesNotContain("█", output);
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(80)]
+    [InlineData(100)]
+    [InlineData(160)]
+    public void Header_keeps_brand_mode_status_and_fleet_or_resources_in_two_rows(int width)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        foreach (DashboardMode mode in Enum.GetValues<DashboardMode>())
+        {
+            var view = new DashboardViewState { Mode = mode };
+            string[] lines = Frame(snapshot, view, width, 24).Split('\n');
+            Assert.Contains("BuildPane v1.2.3", lines[0]);
+            Assert.Contains("Building", lines[0]);
+            Assert.Contains(mode == DashboardMode.Local ? "Local" : "Attached to Daemon", lines[0]);
+            if (width < 100) Assert.Contains("CPU 91%", lines[1]);
+            else Assert.Contains("Runners: 3", lines[1]);
+            Assert.Contains("Active Job", lines[2]);
+            Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+        }
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(80)]
+    [InlineData(100)]
+    [InlineData(160)]
+    public void Runner_update_is_literal_subtle_and_only_shown_for_known_outdated_versions(int width)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState runner = snapshot.Runners[0] with { RunnerVersion = "2.330.0" };
+        snapshot = snapshot with { Runners = [runner, snapshot.Runners[1], snapshot.Runners[2]] };
+        Assert.DoesNotContain("[runner update]", Frame(snapshot, new(), width, 24));
+        foreach (string latest in new[] { "2.330.0", "2.329.1", "invalid" })
+            Assert.DoesNotContain("[runner update]", Frame(snapshot with { LatestRunnerVersion = latest }, new(), width, 24));
+        Assert.DoesNotContain("[runner update]", Frame(snapshot with { Runners = [runner with { RunnerVersion = null }], LatestRunnerVersion = "2.331.0" }, new(), width, 24));
+        snapshot = snapshot with { LatestRunnerVersion = "2.331.0" };
+        string[] lines = Frame(snapshot, new(), width, 24).Split('\n');
+        Assert.Contains("[runner update]", lines[width < 100 ? 2 : 1]);
+        if (width < 100) Assert.Contains("CPU 91%", lines[1]);
+        else Assert.Contains("Runners: 3", lines[1]);
+        var view = new DashboardViewState();
+        view.SetNotice("NOTICE-75");
+        lines = Frame(snapshot, view, width, 24).Split('\n');
+        Assert.Contains("NOTICE-75", lines[2]);
+        Assert.Contains("[runner update]", lines[width < 100 ? 2 : 1]);
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+        Assert.DoesNotContain("[runner update]", Frame(snapshot with { Runners = [] }, new(), width, 24));
+    }
+
+    [Theory]
+    [InlineData(60, 20)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Header_prioritizes_long_notices_and_keeps_fleet_counts_with_host_metrics(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState runner = snapshot.Runners[0] with { RunnerVersion = "2.330.0" };
+        snapshot = snapshot with { Runners = [runner, snapshot.Runners[1], snapshot.Runners[2]], LatestRunnerVersion = "2.331.0",
+            StartedAt = Now.AddHours(-3).AddMinutes(-12), Totals = snapshot.Totals with { LinuxEquivalentMinutesSaved = 412 } };
+        var view = new DashboardViewState();
+        const string notice = "Restart could not be requested: the runner buildpane-workstation is unavailable";
+        view.SetNotice(notice);
+        string[] lines = Frame(snapshot, view, width, height).Split('\n');
+        if (width < 100) Assert.Contains("CPU 91%", lines[1]);
+        if (width == 80)
+        {
+            Assert.Contains("3: 1 listening 1 building 1 offline", lines[1]);
+            Assert.Contains(notice, lines[2]);
+            Assert.DoesNotContain("[runner update]", lines[2]);
+            Assert.Contains("412 min", lines[0]);
+        }
+        else if (width == 60)
+        {
+            Assert.Contains("3: 1l 1b 1o", lines[1]);
+            Assert.Contains("412 min", lines[0]);
+            Assert.DoesNotContain("3h 412m", lines[0]);
+        }
+        else
+        {
+            Assert.Contains("Runners: 3", lines[1]);
+            Assert.Contains(notice, lines[2]);
+        }
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Theory]
+    [InlineData(75)]
+    [InlineData(80)]
+    [InlineData(99)]
+    [InlineData(100)]
+    [InlineData(160)]
+    public void Fleet_counts_switch_to_short_form_when_all_states_do_not_fit(int width)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState runner = snapshot.Runners[0];
+        RunnerStatus[] statuses = [RunnerStatus.Listening, RunnerStatus.Busy, RunnerStatus.Recycling, RunnerStatus.Faulted, RunnerStatus.Paused, RunnerStatus.Updating];
+        snapshot = snapshot with { Runners = statuses.Select((status, index) => runner with { RunnerId = index.ToString(CultureInfo.InvariantCulture), Status = status, RunnerVersion = "2.330.0" }).ToArray(),
+            LatestRunnerVersion = "2.340.0" };
+        string[] lines = Frame(snapshot, new(), width, 24).Split('\n');
+        if (width < 100)
+        {
+            Assert.Contains("6: 1l 1b 1r 1o 1p 1t", lines[1]);
+            Assert.DoesNotContain("~", lines[1]);
+        }
+        else
+        {
+            Assert.Contains(width == 100 ? "1l" : "1 listening", lines[1]);
+            Assert.Contains(width == 100 ? "1o" : "1 offline", lines[1]);
+            Assert.Contains(width == 100 ? "1t" : "1 updating", lines[1]);
+            Assert.Contains("[runner update]", lines[1]);
+            Assert.DoesNotContain("~", lines[1]);
+        }
+        if (width < 100)
+        {
+            lines = Frame(snapshot with { Host = null }, new(), width, 24).Split('\n');
+            Assert.Contains(width == 99 ? "1 listening 1 building 1 recycling 1 offline 1 paused 1 updating" : "1l 1b 1r 1o 1p 1t", lines[1]);
+            Assert.DoesNotContain("~", lines[1]);
+        }
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Theory]
+    [InlineData(60, 20)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Header_and_history_separate_runtime_billable_minutes_and_estimates(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        snapshot = snapshot with { Totals = new()
+        {
+            TotalRuns = 4, Succeeded = 3, Failed = 1, TotalDuration = TimeSpan.FromSeconds(61),
+            BillableMinutesSaved = 2, LinuxEquivalentMinutesSaved = 20,
+            Repositories = [new("octo/api", 4, 3, 1, TimeSpan.FromSeconds(15), 20) { TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2 }],
+        } };
+        var view = new DashboardViewState { Mode = DashboardMode.Attached };
+        string[] header = Frame(snapshot, view, width, height).Split('\n');
+        Assert.Contains(width == 60 ? "20 min" : "20 min saved", header[0]);
+        if (width >= 80) Assert.Contains("Runtime 01:01", header[0]);
+        else Assert.DoesNotContain("Runtime", header[0]);
+        Assert.DoesNotContain("Uptime", header[0]);
+        view.ToggleHistory();
+        string output = Frame(snapshot, view, width, height);
+        Assert.Contains("Runtime 01:01", output);
+        Assert.Contains("Billable 2 min", output);
+        Assert.Contains("Est. saved 20 min", output);
+        Assert.Contains("Linux 1x", output);
+        Assert.Contains("Windows 2x", output);
+        Assert.Contains("macOS 10x", output);
+        Assert.Contains("octo/api", output);
+        Assert.Contains("3/4 passed", output);
+        Assert.Contains("01:01", output);
+        if (width == 160) Assert.Contains("public and skipped jobs count as 0", output);
+        view.MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m };
+        output = Frame(snapshot, view, width, height);
+        Assert.Contains("Linux 1.5x", output);
+        Assert.Contains("Windows 3x", output);
+        Assert.Contains("macOS 8x", output);
+        Assert.All(output.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
     }
 
     [Theory]
@@ -183,9 +346,242 @@ public sealed class DashboardTests
         PopulateLogs(view);
         string output = Frame(snapshot, view, 60, 20);
         Assert.Contains("Run tests", output);
-        Assert.Contains("+6 more", output);
+        Assert.Contains("+4 more", output);
         Assert.DoesNotContain("Checkout", output);
         Assert.DoesNotContain("Publish artifacts", output);
+    }
+
+    [Fact]
+    public void Fleet_lists_runner_ids_jobs_and_focus_and_windows_ten_runners()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        var view = new DashboardViewState();
+        string output = Frame(snapshot, view, 160, 45);
+        Assert.Contains("first ⚙", output);
+        Assert.Contains("octo/api/build [red]safe[/]", output);
+        Assert.Contains("second ●", output);
+        Assert.Contains("idle", output);
+        Assert.DoesNotContain(" > ", output);
+        view.CycleRunner(snapshot);
+        output = Frame(snapshot, view, 160, 45);
+        Assert.Contains(" > first", output);
+        RunnerState[] runners = Enumerable.Range(1, 10).Select(index => snapshot.Runners[1] with
+            { RunnerId = $"runner-{index:00}", Name = $"display-{index:00}" }).ToArray();
+        snapshot = snapshot with { Runners = runners };
+        view = new();
+        output = Frame(snapshot, view, 160, 45);
+        Assert.Contains("+5 more", output);
+        Assert.Contains("runner-01", output);
+        Assert.DoesNotContain("runner-10", output);
+        for (int index = 0; index < 10; index++) view.CycleRunner(snapshot);
+        output = Frame(snapshot, view, 160, 45);
+        Assert.Contains(" > runner-10", output);
+        Assert.Contains("+5 more", output);
+        snapshot = snapshot with { Runners = [runners[0]] };
+        output = Frame(snapshot, new(), 160, 45);
+        Assert.Contains(" > runner-01", output);
+    }
+
+    [Theory]
+    [InlineData(100, 30)]
+    [InlineData(120, 30)]
+    [InlineData(160, 45)]
+    public void Fleet_keeps_focus_id_icon_and_job_when_repository_and_job_are_long(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState runner = snapshot.Runners[0] with { RunnerId = "desktop-payments" };
+        runner = runner with { CurrentJob = runner.CurrentJob! with { Repository = "contoso-engineering/payments-service",
+            JobName = "build-and-test (windows-latest)" } };
+        snapshot = snapshot with { Runners = [runner, snapshot.Runners[1], snapshot.Runners[2]] };
+        var view = new DashboardViewState();
+        view.CycleRunner(snapshot);
+        string[] lines = Frame(snapshot, view, width, height).Split('\n');
+        string line = Assert.Single(lines, line => line.Contains("desktop-payments", StringComparison.Ordinal));
+        Assert.Contains(" > desktop-payments ⚙ ", line);
+        Assert.Contains("build-and-test", line);
+        Assert.DoesNotContain("contoso-engineering/payments-service/build-and-test", line);
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(100, 30)]
+    [InlineData(120, 30)]
+    [InlineData(160, 45)]
+    public void Job_keeps_complete_run_number_after_long_elapsed_and_wide_names(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob! with { JobName = "長いジョブ名を使う検証と配信のための作業を繰り返して品質を確かめる詳細な確認と実行と公開の確認😀",
+            StartedAt = Now.AddHours(-1).AddMinutes(-10), AverageDuration = TimeSpan.FromMinutes(95), RunNumber = 1234, RunId = 5678 };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job }], RecentRuns = [] };
+        string[] lines = Frame(snapshot, new(), width, height).Split('\n');
+        string line = Assert.Single(lines, line => line.Contains("Job:", StringComparison.Ordinal));
+        Assert.Contains("1:10:00", line);
+        Assert.Contains("#1234", line);
+        Assert.Contains("長い", line);
+        Assert.DoesNotContain("�", line);
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+        var ansi = new TestConsole().Width(width).Height(height).SupportsAnsi(true).SupportsUnicode(true).EmitAnsiSequences();
+        ansi.Profile.Capabilities.Links = true;
+        ansi.Write(DashboardView.Render(snapshot, new(), width, height, Now));
+        Assert.Contains("#1234", ansi.Output);
+        Assert.Contains("https://github.com/octo/api/actions/runs/5678", ansi.Output);
+        job = job with { JobName = "a-very-long-ascii-job-name-that-must-not-hide-the-run-number" };
+        lines = Frame(snapshot with { Runners = [runner with { CurrentJob = job }] }, new(), width, height).Split('\n');
+        line = Assert.Single(lines, line => line.Contains("Job:", StringComparison.Ordinal));
+        Assert.Contains("#1234", line);
+        Assert.Contains("1:10:00", line);
+    }
+
+    [Fact]
+    public void Job_name_shortening_preserves_whole_terminal_graphemes()
+    {
+        Assert.Equal("A😀…", BuildPane.Cli.Dashboard.Panes.PaneContent.Shorten("A😀BC", 4));
+        Assert.Equal("A…", BuildPane.Cli.Dashboard.Panes.PaneContent.Shorten("A😀BC", 3));
+        Assert.Equal("A…", BuildPane.Cli.Dashboard.Panes.PaneContent.Shorten("A😀B", 2));
+        Assert.Equal("e\u0301…", BuildPane.Cli.Dashboard.Panes.PaneContent.Shorten("e\u0301BCD", 2));
+    }
+
+    [Fact]
+    public void Job_drops_average_before_a_large_run_number_in_a_narrow_pane()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob! with { JobName = "long-job-name-for-narrow-pane", StartedAt = Now.AddHours(-1).AddMinutes(-10),
+            AverageDuration = TimeSpan.FromHours(10000), RunNumber = long.MaxValue };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job }] };
+        string line = Assert.Single(Frame(snapshot, new(), 60, 24).Split('\n'), line => line.Contains("Job:", StringComparison.Ordinal));
+        Assert.Contains("1:10:00", line);
+        Assert.Contains("#9223372036854775807", line);
+        Assert.Contains("long-job", line);
+        Assert.DoesNotContain("avg", line);
+    }
+
+    [Fact]
+    public void All_runners_has_no_focus_marker_and_job_prefers_busy_runner()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState busy = snapshot.Runners[0];
+        RunnerState idle = snapshot.Runners[1];
+        snapshot = snapshot with { Runners = [idle, busy, snapshot.Runners[2]] };
+        var view = new DashboardViewState();
+        Assert.Equal("first", view.FocusedRunner(snapshot)?.RunnerId);
+        string wide = Frame(snapshot, view, 160, 45);
+        Assert.DoesNotContain(" > ", wide);
+        Assert.Contains("Runner first", wide);
+        string narrow = Frame(snapshot, view, 80, 24);
+        Assert.Contains("  first", narrow);
+        Assert.DoesNotContain("[first]", narrow);
+        view.CycleRunner(snapshot);
+        Assert.Equal("second", view.FocusedRunner(snapshot)?.RunnerId);
+    }
+
+    [Fact]
+    public void Paused_position_survives_long_names_filter_and_narrow_footer_never_cuts_off()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { Name = "buildpane-workstation-runner-long" }, snapshot.Runners[1], snapshot.Runners[2]] };
+        var view = new DashboardViewState();
+        for (int index = 1; index <= 2000; index++) view.Logs.Add(new(index, Now, "first", LogSource.Stdout, LogSeverity.Warning, $"line {index}"));
+        view.CycleRunner(snapshot);
+        view.TogglePause();
+        view.ToggleFilter();
+        Frame(snapshot, view, 80, 24);
+        view.Logs.Scroll(991);
+        string output = Frame(snapshot, view, 80, 24);
+        Assert.Contains("[WARN/ERR]", output);
+        Assert.Contains("[PAUSED 991/2000]", output);
+        Assert.DoesNotContain("~", output.Split('\n').Single(line => line.Contains("Live Output", StringComparison.Ordinal)));
+        foreach (int width in Enumerable.Range(120, 7))
+        {
+            string footer = Frame(snapshot, new() { Mode = DashboardMode.Attached }, width, 30).Split('\n')[^1];
+            Assert.Contains("End", footer);
+            Assert.DoesNotContain("~", footer);
+        }
+    }
+
+    [Fact]
+    public void Job_progress_counts_known_steps_and_keeps_active_and_hidden_steps()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        string output = Frame(snapshot, new(), 80, 24);
+        Assert.Contains("Steps (4/8)", output);
+        Assert.Contains("+4 more", output);
+        Assert.Contains("Run tests", output);
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob!;
+        job = job with { Steps = job.Steps.Select(step => step with { Status = StepStatus.Succeeded }).ToArray() };
+        output = Frame(snapshot with { Runners = [runner with { CurrentJob = job }] }, new(), 160, 45);
+        Assert.Contains("Steps (8/8)", output);
+        output = Frame(snapshot with { Runners = [runner with { CurrentJob = job with { Steps = [] } }] }, new(), 160, 45);
+        Assert.Contains("Steps (0/0)", output);
+        Assert.Contains("Waiting for step telemetry", output);
+    }
+
+    [Fact]
+    public void Job_average_uses_matching_completed_history_and_only_warns_above_one_and_a_half()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob! with { JobKey = "build", StartedAt = Now.AddMinutes(-2), RunNumber = 45, RunId = 123 };
+        JobExecution prior = job with { Id = Guid.NewGuid(), StartedAt = Now.AddHours(-1), CompletedAt = Now.AddHours(-1).AddMinutes(2), Result = JobResult.Succeeded };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job }], RecentRuns = [] };
+        Assert.DoesNotContain("avg", Frame(snapshot, new(), 160, 45));
+        snapshot = snapshot with { RecentRuns = [prior] };
+        Assert.Contains("02:00 / ~02:00 avg", Frame(snapshot, new(), 160, 45));
+        snapshot = snapshot with { RecentRuns = [prior, prior with { Id = Guid.NewGuid(), CompletedAt = prior.StartedAt.AddMinutes(4) },
+            prior with { Id = Guid.NewGuid(), Workflow = "other", CompletedAt = prior.StartedAt.AddMinutes(30) },
+            prior with { Id = Guid.NewGuid(), JobKey = "other", CompletedAt = prior.StartedAt.AddMinutes(30) },
+            prior with { Id = Guid.NewGuid(), Result = JobResult.Canceled, CompletedAt = prior.StartedAt.AddMinutes(30) }] };
+        Assert.Contains("02:00 / ~03:00 avg", Frame(snapshot, new(), 160, 45));
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job with { AverageDuration = TimeSpan.FromSeconds(80) } }], RecentRuns = [] };
+        Assert.Contains("02:00 / ~01:20 avg", Frame(snapshot, new(), 160, 45));
+        Assert.NotEqual(Color.Yellow, ElapsedColor(snapshot));
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job with { AverageDuration = TimeSpan.FromSeconds(79) } }] };
+        Assert.Equal(Color.Yellow, ElapsedColor(snapshot));
+    }
+
+    [Fact]
+    public void Job_run_links_are_escaped_validated_and_plain_without_link_support()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob! with { RunNumber = 45, RunId = 123 };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job }] };
+        var ansi = new TestConsole().Width(160).Height(45).SupportsAnsi(true).SupportsUnicode(true).EmitAnsiSequences();
+        ansi.Profile.Capabilities.Links = true;
+        ansi.Write(DashboardView.Render(snapshot, new(), 160, 45, Now));
+        Assert.Contains("#45", ansi.Output);
+        Assert.Contains("\e]8;", ansi.Output);
+        Assert.Contains("https://github.com/octo/api/actions/runs/123", ansi.Output);
+        var plain = new TestConsole().Width(160).Height(45).SupportsAnsi(true).SupportsUnicode(true).EmitAnsiSequences();
+        plain.Profile.Capabilities.Links = false;
+        plain.Write(DashboardView.Render(snapshot, new(), 160, 45, Now));
+        Assert.Contains("#45", plain.Output);
+        Assert.DoesNotContain("\e]8;", plain.Output);
+        foreach (string repository in new[] { "evil/../repo", "evil/repo?x=1", "https://evil.test/repo", "owner/repo\nbad" })
+        {
+            ansi = new TestConsole().Width(160).Height(45).SupportsAnsi(true).SupportsUnicode(true).EmitAnsiSequences();
+            ansi.Profile.Capabilities.Links = true;
+            ansi.Write(DashboardView.Render(snapshot with { Runners = [runner with { CurrentJob = job with { Repository = repository } }] }, new(), 160, 45, Now));
+            Assert.DoesNotContain("\e]8;", ansi.Output);
+            Assert.Contains("#45", ansi.Output);
+        }
+    }
+
+    [Fact]
+    public void Idle_card_shows_default_and_custom_runs_on_labels_once()
+    {
+        DashboardSnapshot snapshot = Snapshot("idle");
+        RunnerState runner = snapshot.Runners[0] with { Labels = ["gpu", "self-hosted"] };
+        snapshot = snapshot with { Runners = [runner] };
+        string output = Frame(snapshot, new(), 80, 24);
+        Assert.Contains("self-hosted", output);
+        Assert.Contains(OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux", output);
+        Assert.Contains(System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "ARM64" : "X64", output);
+        Assert.Contains("gpu", output);
+        Assert.Equal(1, output.Split("self-hosted", StringSplitOptions.None).Length - 1);
     }
 
     [Fact]
@@ -246,6 +642,193 @@ public sealed class DashboardTests
         Assert.Equal(DashboardCommandKind.RestartRunner, command.Kind);
         Assert.Equal("first", command.RunnerId);
         Assert.True(controller.QuitRequested);
+    }
+
+    [Fact]
+    public void D_targets_one_runner_or_explicit_focus_and_renders_at_both_widths()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        var view = new DashboardViewState();
+        var controller = new HotkeyController(new FakeKeys('d'));
+        Assert.Empty(controller.Poll(snapshot, view));
+        Assert.Contains("Select a runner", view.Notice);
+        view.CycleRunner(snapshot);
+        view.CycleRunner(snapshot);
+        DashboardSnapshot replaced = snapshot with { Runners = [snapshot.Runners[0], snapshot.Runners[1] with { RunnerId = "third" }] };
+        Assert.Empty(new HotkeyController(new FakeKeys('d')).Poll(replaced, view));
+        DashboardCommand pause = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
+        Assert.Equal(DashboardCommandKind.PauseRunner, pause.Kind);
+        Assert.Equal("second", pause.RunnerId);
+        snapshot = snapshot with { Runners = [snapshot.Runners[1] with { Status = RunnerStatus.Paused }] };
+        DashboardCommand resume = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
+        Assert.Equal(DashboardCommandKind.ResumeRunner, resume.Kind);
+        foreach (int width in new[] { 80, 160 })
+        {
+            string frame = Frame(snapshot, new(), width, width == 80 ? 24 : 45);
+            Assert.Contains("[D]", frame);
+            Assert.Contains("Paused", frame);
+            Assert.All(frame.Split('\n'), line => Assert.True(line.Length <= width));
+        }
+        snapshot = Snapshot("multi");
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { Status = RunnerStatus.Draining }, snapshot.Runners[1] with { Status = RunnerStatus.Paused }] };
+        foreach (int width in new[] { 80, 160 })
+        {
+            string[] lines = Frame(snapshot, new(), width, width == 80 ? 24 : 45).Split('\n');
+            Assert.Contains("1 draining", lines[1]);
+            Assert.Contains("1 paused", lines[1]);
+        }
+    }
+
+    [Theory]
+    [InlineData(60, 20)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void History_selects_failed_runs_renders_details_and_keeps_log_keys_when_closed(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution failed = snapshot.RecentRuns[1] with { FailingStep = "tests", LogExcerpt = "error line one\nerror line two" };
+        snapshot = snapshot with { RecentRuns = [snapshot.RecentRuns[0], failed] };
+        var view = new DashboardViewState();
+        var controller = new HotkeyController(new FakeKeys());
+        controller.Handle(new('h', ConsoleKey.H, false, false, false), snapshot, view);
+        controller.Handle(Key(ConsoleKey.DownArrow), snapshot, view);
+        Assert.Equal(1, view.HistoryIndex);
+        controller.Handle(Key(ConsoleKey.Enter), snapshot, view);
+        Assert.Equal(failed.Id, view.HistorySelection);
+        view.SetHistoryDetail(failed.Id, failed);
+        string frame = Frame(snapshot, view, width, height);
+        Assert.Contains("Failing step: tests", frame);
+        Assert.Contains("error line one", frame);
+        Assert.All(frame.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+        controller.Handle(new('x', ConsoleKey.X, false, false, false), snapshot, view);
+        Assert.True(view.HistoryConfirm);
+        Assert.Contains("Rerun failed jobs?", Frame(snapshot, view, width, height));
+        controller.Handle(Key(ConsoleKey.Escape), snapshot, view);
+        Assert.False(view.HistoryConfirm);
+        controller.Handle(Key(ConsoleKey.Escape), snapshot, view);
+        Assert.Null(view.HistorySelection);
+        controller.Handle(Key(ConsoleKey.Escape), snapshot, view);
+        Assert.False(view.HistoryOpen);
+        view.Logs.Add(new(1, Now, null, LogSource.Stdout, LogSeverity.Info, "one"));
+        view.Logs.Add(new(2, Now, null, LogSource.Stdout, LogSeverity.Info, "two"));
+        view.TogglePause();
+        view.Logs.SetPageSize(1);
+        controller.Handle(Key(ConsoleKey.UpArrow), snapshot, view);
+        Assert.Equal(1, view.Logs.Offset);
+    }
+
+    [Fact]
+    public async Task Attached_history_loads_excerpts_on_demand_and_rerun_is_confirmed_without_blocking_rendering()
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution selected = snapshot.RecentRuns[1] with { RunId = 42, FailingStep = "tests", LogExcerpt = "safe ***" };
+        snapshot = snapshot with { RecentRuns = [selected with { LogExcerpt = null }] };
+        var source = new FakeSource(DashboardMode.Attached) { Snapshot = snapshot };
+        var history = new History { Jobs = [selected], Hold = true };
+        var processes = new RerunProcesses();
+        var rerun = new RerunService(history, new Config(new()), new RerunGitHub(), processes, new SecretRedactor());
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys();
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time, history: history, rerun: rerun).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Null(history.Last);
+        keys.Add('h');
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return history.Last?.Id == selected.Id; });
+        Assert.True(history.Last!.IncludeExcerpt);
+        Assert.False(running.IsCompleted);
+        history.Release.TrySetResult();
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("safe ***", StringComparison.Ordinal); });
+        Assert.Contains("Failing step: tests", console.Output);
+        keys.Add('x');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Rerun failed jobs?", StringComparison.Ordinal); });
+        Assert.Equal(0, processes.Calls);
+        keys.Add('y');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return processes.Calls == 1; });
+        Assert.Equal(["run", "rerun", "42", "--failed", "--repo", "octo/api"], processes.Spec!.Arguments);
+        Assert.False(running.IsCompleted);
+        processes.Release.TrySetResult();
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Requested rerun of failed jobs.", StringComparison.Ordinal); });
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public void History_selection_and_highlight_follow_identity_when_new_runs_are_prepended()
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution selected = snapshot.RecentRuns[0] with { JobName = "run-42", RunId = 42 };
+        JobExecution next = snapshot.RecentRuns[1] with { JobName = "run-43", RunId = 43 };
+        snapshot = snapshot with { RecentRuns = [selected, next] };
+        var view = new DashboardViewState();
+        view.ToggleHistory();
+        view.SyncHistory(snapshot);
+        Assert.Same(selected, view.SelectHistory(snapshot));
+        view.EscapeHistory();
+        JobExecution newest = selected with { Id = Guid.NewGuid(), JobName = "run-99", RunId = 99 };
+        snapshot = snapshot with { RecentRuns = [newest, selected, next] };
+        view.SyncHistory(snapshot);
+        Assert.Equal(1, view.HistoryIndex);
+        string frame = Frame(snapshot, view, 80, 24);
+        Assert.Contains(">✓ octo/api  run-42", frame);
+        Assert.DoesNotContain(">✓ octo/api  run-99", frame);
+        Assert.Same(selected, view.SelectHistory(snapshot));
+        Assert.Equal(selected.Id, view.HistorySelection);
+        Assert.Same(selected, view.SelectedHistoryJob(snapshot));
+        Assert.Equal(42, view.SelectedHistoryJob(snapshot)?.RunId);
+        snapshot = snapshot with { RecentRuns = [newest, next] };
+        Assert.Same(selected, view.SelectedHistoryJob(snapshot));
+        view.EscapeHistory();
+        Assert.Same(selected, view.SelectedHistoryJob(snapshot, selected.Id));
+    }
+
+    [Fact]
+    public async Task Refreshed_selection_reruns_its_identity_and_overlapping_requests_report_only_on_their_own_runs()
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution first = snapshot.RecentRuns[1] with { JobName = "first-run", RunId = 42 };
+        JobExecution second = snapshot.RecentRuns[0] with { JobName = "second-run", RunId = 43 };
+        snapshot = snapshot with { RecentRuns = [first, second] };
+        var source = new FakeSource(DashboardMode.Attached) { Snapshot = snapshot };
+        var history = new History { Jobs = [first, second] };
+        var processes = new RerunProcesses { Failure = "first failure" };
+        var rerun = new RerunService(history, new Config(new()), new RerunGitHub(), processes, new SecretRedactor());
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys();
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time, history: history, rerun: rerun).RunAsync(TestContext.Current.CancellationToken);
+        keys.Add('h');
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Failing step: unknown", StringComparison.Ordinal); });
+        keys.Add('x');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Rerun failed jobs?", StringComparison.Ordinal); });
+        JobExecution newest = first with { Id = Guid.NewGuid(), JobName = "newest-run", RunId = 99 };
+        source.Snapshot = snapshot with { RecentRuns = [newest, first, second] };
+        keys.Add('y');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return processes.Calls == 1; });
+        Assert.Equal(["run", "rerun", "42", "--failed", "--repo", "octo/api"], processes.Spec!.Arguments);
+        keys.Add(ConsoleKey.Escape);
+        keys.Add(ConsoleKey.DownArrow);
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("second-run", StringComparison.Ordinal); });
+        keys.Add('x');
+        keys.Add('y');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Another rerun is already in progress", StringComparison.Ordinal); });
+        Assert.Equal(1, processes.Calls);
+        int start = console.Output.Length;
+        processes.Release.TrySetResult();
+        await processes.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Length > start; });
+        Assert.DoesNotContain("first failure", console.Output[start..]);
+        keys.Add(ConsoleKey.Escape);
+        keys.Add(ConsoleKey.UpArrow);
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("first failure", StringComparison.Ordinal); });
+        Assert.Equal(1, processes.Calls);
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -433,6 +1016,65 @@ public sealed class DashboardTests
         Assert.Contains("third", console.Output);
         source.Complete(null, false);
         await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Watch_notify_emits_osc9_once_and_plain_modes_never_emit_it()
+    {
+        var source = new FakeSource(DashboardMode.Attached);
+        JobExecution job = Snapshot("building").Runners[0].CurrentJob!;
+        source.Snapshot = Snapshot("building");
+        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var time = new FakeTimeProvider(Now);
+        Task display = WatchCommand.DisplayAsync(new CommandOutput(console, outputRedirected: false), source, new() { Notify = true }, new FakeKeys(), time, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("BuildPane", StringComparison.Ordinal); });
+        source.Snapshot = source.Snapshot with { Runners = [source.Snapshot.Runners[0] with { CurrentJob = null, LastJob = job with { JobName = "notify-test", CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed } }] };
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("\e]9;BuildPane: notify-test failed\a", StringComparison.Ordinal); });
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        source.Complete(null, false);
+        await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(1, console.Output.Split("\e]9;", StringSplitOptions.None).Length - 1);
+
+        foreach (WatchSettings settings in new[] { new WatchSettings { NoTui = true, Notify = true }, new WatchSettings { Json = true, Notify = true } })
+        {
+            var plain = new FakeSource(DashboardMode.Attached);
+            var output = new TestConsole().Width(80).Height(24);
+            plain.Complete(null, false);
+            await WatchCommand.DisplayAsync(new CommandOutput(output), plain, settings, new FakeKeys(), time, TestContext.Current.CancellationToken);
+            Assert.DoesNotContain("\e]9;", output.Output);
+        }
+        var redirected = new FakeSource(DashboardMode.Attached);
+        var redirectedConsole = new TestConsole().Width(80).Height(24).Interactive();
+        var redirectedTime = new FakeTimeProvider(Now);
+        redirected.Snapshot = Snapshot("building");
+        Task redirectedDisplay = WatchCommand.DisplayAsync(new CommandOutput(redirectedConsole, outputRedirected: true), redirected,
+            new() { Notify = true }, new FakeKeys(), redirectedTime, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => { redirectedTime.Advance(TimeSpan.FromMilliseconds(200)); return redirectedConsole.Output.Contains("BuildPane", StringComparison.Ordinal); });
+        redirected.Snapshot = redirected.Snapshot with { Runners = [redirected.Snapshot.Runners[0] with { CurrentJob = null, LastJob = job with { JobName = "redirected-test", CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed } }] };
+        await WaitForAsync(() => { redirectedTime.Advance(TimeSpan.FromMilliseconds(200)); return redirectedConsole.Output.Contains("redirected-test", StringComparison.Ordinal); });
+        redirected.Complete(null, false);
+        await redirectedDisplay.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("\e]9;", redirectedConsole.Output);
+    }
+
+    [Fact]
+    public async Task Watch_notify_announces_the_final_job_when_it_finishes_with_source_completion()
+    {
+        var source = new FakeSource(DashboardMode.Attached) { Snapshot = Snapshot("building") };
+        JobExecution job = source.Snapshot.Runners[0].CurrentJob!;
+        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var time = new FakeTimeProvider(Now);
+        Task display = WatchCommand.DisplayAsync(new CommandOutput(console, outputRedirected: false), source, new() { Notify = true },
+            new FakeKeys(), time, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => console.Output.Contains("BuildPane", StringComparison.Ordinal));
+        source.Snapshot = source.Snapshot with { Runners = [source.Snapshot.Runners[0] with { Status = RunnerStatus.Stopped, CurrentJob = null,
+            LastJob = job with { JobName = "final-job", CompletedAt = Now, Result = JobResult.Failed } }] };
+        source.Complete(null, false);
+
+        await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Contains("\e]9;BuildPane: final-job failed\a", console.Output);
+        Assert.Equal(1, console.Output.Split("\e]9;", StringSplitOptions.None).Length - 1);
     }
 
     [Fact]
@@ -693,6 +1335,14 @@ public sealed class DashboardTests
         return console.Output.Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
+    private static Color? ElapsedColor(DashboardSnapshot snapshot)
+    {
+        var console = new TestConsole().Width(160).Height(45);
+        var options = RenderOptions.Create(console, console.Profile.Capabilities);
+        return ((IRenderable)BuildPane.Cli.Dashboard.Panes.JobPane.Render(snapshot, new(), 25, false, 160)).Render(options, 160)
+            .First(segment => segment.Text.Contains("02:00", StringComparison.Ordinal) && segment.Style.Foreground != Color.Grey).Style.Foreground;
+    }
+
     private static async Task WaitForAsync(Func<bool> condition)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -754,7 +1404,7 @@ public sealed class DashboardTests
                 SampledAt = Now, CpuPercent = 91, MemoryUsedBytes = 12L * 1024 * 1024 * 1024, MemoryTotalBytes = 16L * 1024 * 1024 * 1024,
                 Disks = [new DiskMetrics("_work", 8, 100, true)],
             },
-            Totals = new RunHistorySummary { TotalRuns = 10, Succeeded = 8, Failed = 2, LinuxEquivalentMinutesSaved = 123.45m },
+            Totals = new RunHistorySummary { TotalRuns = 10, Succeeded = 8, Failed = 2, TotalDuration = TimeSpan.FromMinutes(6), BillableMinutesSaved = 6, LinuxEquivalentMinutesSaved = 123.45m },
         };
     }
 
@@ -822,7 +1472,8 @@ public sealed class DashboardTests
         public bool RejectShutdown { get; set; }
         public bool RejectForceShutdown { get; set; }
         public DashboardMode Mode => mode;
-        public DashboardSnapshot Current => Snapshot("idle");
+        public DashboardSnapshot Snapshot { get; set; } = DashboardTests.Snapshot("idle");
+        public DashboardSnapshot Current => Snapshot;
         public Task<string?> Completion => completion.Task;
         public void Add(LogEntry entry) => logs.Writer.TryWrite(entry);
         public void Complete(string? reason, bool closeLogs = true)
@@ -848,5 +1499,48 @@ public sealed class DashboardTests
             return Task.FromResult(new DashboardCommandResult(true));
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class History : IRunHistoryStore
+    {
+        internal IReadOnlyList<JobExecution> Jobs { get; set; } = [];
+        internal RunHistoryQuery? Last { get; private set; }
+        internal bool Hold { get; set; }
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public async Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
+        {
+            Last = query;
+            if (query.Id is not null && Hold) await Release.Task.WaitAsync(cancellationToken);
+            return query.Id is { } id ? Jobs.Where(job => job.Id == id).ToArray() : query.RunId is { } run ? Jobs.Where(job => job.RunId == run).ToArray() : Jobs;
+        }
+        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult(RunHistorySummary.Empty);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
+        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
+    }
+
+    private sealed class RerunGitHub : IGitHubClient
+    {
+        public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(GitHubCliStatus.Authenticated);
+        public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private sealed class RerunProcesses : IProcessRunner
+    {
+        internal int Calls { get; private set; }
+        internal ProcessSpec? Spec { get; private set; }
+        internal string? Failure { get; set; }
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default)
+        {
+            Calls++; Spec = spec;
+            await Release.Task.WaitAsync(cancellationToken);
+            Completed.TrySetResult();
+            return new(Failure is null ? 0 : 1, "", Failure ?? "");
+        }
+        public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
 }

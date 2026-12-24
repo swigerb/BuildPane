@@ -29,7 +29,7 @@ internal static class LogPane
             lines.Add(new(new Fragment($" {entry.Timestamp:HH:mm:ss} ", Color.Grey),
                 new Fragment(marker, Color.Grey), new Fragment(entry.Text, color)));
         }
-        int scopeBudget = width < 75 ? 12 : width < 100 ? 22 : 35;
+        int scopeBudget = width < 75 ? 12 : width < 100 ? 14 : 35;
         string name = runner?.Name ?? "";
         if (name.Length > scopeBudget) name = name[..(scopeBudget - 1)] + "…";
         string scope = runner is null ? "[ALL RUNNERS]" : $"[{name}]";
