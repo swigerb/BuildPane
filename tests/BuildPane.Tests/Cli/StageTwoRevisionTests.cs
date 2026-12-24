@@ -159,12 +159,17 @@ public sealed class StageTwoRevisionTests
         await fleet.DrainEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Contains("Waiting for active jobs", console.Output);
         Assert.DoesNotContain("Daemon stopped.", console.Output);
-        Task<int> second = command.ExecuteAsync(null!, new StopSettings(), TestContext.Current.CancellationToken);
+        var secondConsole = new TestConsole();
+        var secondCommand = new StopCommand(new CommandOutput(secondConsole), new ConnectedBridge(source));
+        Task<int> second = secondCommand.ExecuteAsync(null!, new StopSettings(), TestContext.Current.CancellationToken);
         Assert.False(second.IsCompleted);
+        Assert.Contains("Waiting for active jobs", secondConsole.Output);
+        Assert.DoesNotContain("Daemon stopped.", secondConsole.Output);
         fleet.Release();
         Assert.Equal(0, await first.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         Assert.Equal(0, await second.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         Assert.Contains("Daemon stopped.", console.Output);
+        Assert.Contains("Daemon stopped.", secondConsole.Output);
         await source.DisposeAsync();
     }
 

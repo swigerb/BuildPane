@@ -1,0 +1,156 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using BuildPane.Cli.Dashboard;
+using BuildPane.Core.Models;
+using Spectre.Console;
+using Spectre.Console.Testing;
+
+namespace BuildPane.Tests.Cli;
+
+public sealed class DashboardImageTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 23, 20, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void Dashboard_documentation_images_render_from_real_frames()
+    {
+        string? destination = Environment.GetEnvironmentVariable("BUILDPANE_DOC_IMAGES");
+        foreach (bool history in new[] { false, true })
+        {
+            var state = new DashboardViewState { Mode = DashboardMode.Local };
+            if (history) state.ToggleHistory();
+            for (int index = 0; index < 15; index++)
+            {
+                string[] messages = ["Listening for Jobs", "Connected to GitHub", "Running job: build", "Checking out octo/api",
+                    "Restoring .NET dependencies", "Cache hit: nuget", "Build succeeded: 0 warnings", "Starting test runner",
+                    "Passed: 42 tests", "Uploading diagnostics", "Collecting test results", "Waiting for final step",
+                    "Runner heartbeat received", "Job still running", "Waiting for final step"];
+                state.Logs.Add(new(index, Now.AddSeconds(index - 15), "linux-01", index == 6 ? LogSource.Step : LogSource.Stdout,
+                    index == 6 ? LogSeverity.Notice : LogSeverity.Info, messages[index]));
+            }
+            var console = new TestConsole().Width(120).Height(34).SupportsAnsi(true).SupportsUnicode(true).Colors(ColorSystem.TrueColor).EmitAnsiSequences();
+            console.Write(DashboardView.Render(Snapshot(history), state, 120, 34, Now));
+            string svg = Svg(console.Output, history ? "BuildPane history and statistics" : "BuildPane live job dashboard");
+            Assert.Contains(history ? "History &amp; Stats" : "Run tests", svg);
+            Assert.Contains("BuildPane", svg);
+            Assert.Contains("#39c5cf", svg);
+            Assert.Contains("#3fb950", svg);
+            if (!history) Assert.Contains("+3 more", svg);
+            Assert.DoesNotContain("\u001b", svg);
+            Assert.Equal("svg", XDocument.Parse(svg).Root!.Name.LocalName);
+            if (destination is not null)
+            {
+                Directory.CreateDirectory(destination);
+                File.WriteAllText(Path.Combine(destination, history ? "dashboard-history.svg" : "dashboard-running.svg"), svg);
+            }
+        }
+    }
+
+    private static DashboardSnapshot Snapshot(bool history)
+    {
+        var runner = new RunnerState { RunnerId = "linux-01", Name = "linux-01", Target = "octo/api", Status = RunnerStatus.Listening,
+            ChangedAt = Now.AddHours(-2), Labels = ["self-hosted", "linux"], RunnerVersion = "2.339.1" };
+        var job = new JobExecution { Id = Guid.Parse("11111111-1111-1111-1111-111111111111"), RunnerId = runner.RunnerId,
+            JobName = "build", Repository = "octo/api", Workflow = "CI", Branch = "main", CommitSha = "7e3b6a2f81", Actor = "octocat",
+            StartedAt = Now.AddMinutes(-2), Steps = [
+                new(1, "Checkout", StepStatus.Succeeded, Now.AddSeconds(-115), Now.AddSeconds(-110)),
+                new(2, "Restore dependencies", StepStatus.Succeeded, Now.AddSeconds(-108), Now.AddSeconds(-97)),
+                new(3, "Build solution", StepStatus.Succeeded, Now.AddSeconds(-95), Now.AddSeconds(-72)),
+                new(4, "Run tests", StepStatus.Running, Now.AddSeconds(-70)),
+                new(5, "Upload reports", StepStatus.Skipped, Now.AddSeconds(-15)),
+                new(6, "Publish artifacts", StepStatus.Skipped, Now.AddSeconds(-14)),
+                new(7, "Publish summary", StepStatus.Skipped, Now.AddSeconds(-13)),
+                new(8, "Clean workspace", StepStatus.Skipped, Now.AddSeconds(-12)),
+            ] };
+        JobExecution[] recent = [
+            job with { Id = Guid.NewGuid(), JobName = "build", StartedAt = Now.AddMinutes(-16), CompletedAt = Now.AddMinutes(-14), Result = JobResult.Succeeded },
+            job with { Id = Guid.NewGuid(), JobName = "lint", StartedAt = Now.AddMinutes(-28), CompletedAt = Now.AddMinutes(-27), Result = JobResult.Succeeded },
+            job with { Id = Guid.NewGuid(), JobName = "test", Repository = "octo/web", StartedAt = Now.AddMinutes(-43), CompletedAt = Now.AddMinutes(-40), Result = JobResult.Failed },
+            job with { Id = Guid.NewGuid(), JobName = "build", StartedAt = Now.AddMinutes(-62), CompletedAt = Now.AddMinutes(-60), Result = JobResult.Succeeded },
+            job with { Id = Guid.NewGuid(), JobName = "release", StartedAt = Now.AddHours(-2), CompletedAt = Now.AddHours(-2).AddMinutes(3), Result = JobResult.Succeeded },
+            job with { Id = Guid.NewGuid(), JobName = "lint", Repository = "octo/tools", StartedAt = Now.AddHours(-3), CompletedAt = Now.AddHours(-3).AddMinutes(1), Result = JobResult.Canceled },
+        ];
+        runner = history ? runner with { LastJob = recent[0] } : runner with { Status = RunnerStatus.Busy, CurrentJob = job };
+        return new() { CapturedAt = Now, StartedAt = Now.AddHours(-3), Version = "1.2.3", ProcessId = 42,
+            Runners = [runner, new() { RunnerId = "windows-01", Name = "windows-01", Target = "octo/web", Status = RunnerStatus.Listening,
+                ChangedAt = Now.AddHours(-1), Labels = ["self-hosted", "windows"] },
+                new() { RunnerId = "macos-01", Name = "macos-01", Target = "octo/tools", Status = RunnerStatus.Recycling,
+                    ChangedAt = Now.AddMinutes(-1), Labels = ["self-hosted", "macos"] }],
+            Host = new() { SampledAt = Now, CpuPercent = 64, MemoryUsedBytes = 10L * 1024 * 1024 * 1024, MemoryTotalBytes = 16L * 1024 * 1024 * 1024,
+                Disks = [new("_work", 246L * 1024 * 1024 * 1024, 512L * 1024 * 1024 * 1024, false)] },
+            RecentRuns = recent, Totals = new() { TotalRuns = 48, Succeeded = 44, Failed = 3, Other = 1, AverageDuration = TimeSpan.FromMinutes(2),
+                LinuxEquivalentMinutesSaved = 126.5m, Repositories = [new("octo/api", 30, 28, 2, TimeSpan.FromMinutes(2), 80),
+                    new("octo/web", 12, 11, 1, TimeSpan.FromMinutes(3), 34), new("octo/tools", 6, 5, 0, TimeSpan.FromMinutes(1), 12.5m)] } };
+    }
+
+    private static string Svg(string ansi, string title)
+    {
+        const int cell = 9, lineHeight = 20, padding = 16;
+        var output = new StringBuilder();
+        output.Append(CultureInfo.InvariantCulture, $"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{120 * cell + padding * 2}\" height=\"{34 * lineHeight + padding * 2}\" viewBox=\"0 0 {120 * cell + padding * 2} {34 * lineHeight + padding * 2}\" role=\"img\"><title>{title}</title><rect width=\"100%\" height=\"100%\" rx=\"10\" fill=\"#0d1117\"/><g font-family=\"Cascadia Mono,Consolas,DejaVu Sans Mono,monospace\" font-size=\"14\">");
+        string color = "#c9d1d9";
+        bool bold = false;
+        int row = 0, column = 0;
+        foreach (Match token in Regex.Matches(ansi, @"\x1b\[([0-9;]*)m|([^\x1b\r\n]+)|(\r?\n)"))
+        {
+            if (token.Groups[3].Success) { row++; column = 0; continue; }
+            if (token.Groups[1].Success)
+            {
+                string[] parts = token.Groups[1].Value.Split(';');
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    if (parts[i] is "" or "0") { color = "#c9d1d9"; bold = false; }
+                    else if (parts[i] == "1") bold = true;
+                    else if (parts[i] == "22") bold = false;
+                    else if (parts[i] == "39") color = "#c9d1d9";
+                    else if (parts[i] == "38" && i + 2 < parts.Length && parts[i + 1] == "5")
+                    {
+                        int index = int.Parse(parts[i + 2], CultureInfo.InvariantCulture);
+                        if (index < 16)
+                        {
+                            string[] palette = ["#000000", "#800000", "#3fb950", "#808000", "#000080", "#800080", "#008080", "#c0c0c0",
+                                "#8b949e", "#f85149", "#3fb950", "#d29922", "#0000ff", "#ff00ff", "#39c5cf", "#ffffff"];
+                            color = palette[index];
+                        }
+                        else if (index < 232)
+                        {
+                            int value = index - 16, red = value / 36, green = value / 6 % 6, blue = value % 6;
+                            color = $"#{(red == 0 ? 0 : 55 + red * 40):x2}{(green == 0 ? 0 : 55 + green * 40):x2}{(blue == 0 ? 0 : 55 + blue * 40):x2}";
+                        }
+                        else { int gray = 8 + (index - 232) * 10; color = $"#{gray:x2}{gray:x2}{gray:x2}"; }
+                        i += 2;
+                    }
+                    else if (parts[i] is "38" && i + 4 < parts.Length && parts[i + 1] == "2")
+                    {
+                        color = $"#{int.Parse(parts[i + 2], CultureInfo.InvariantCulture):x2}{int.Parse(parts[i + 3], CultureInfo.InvariantCulture):x2}{int.Parse(parts[i + 4], CultureInfo.InvariantCulture):x2}";
+                        i += 4;
+                    }
+                }
+                continue;
+            }
+            string text = token.Groups[2].Value;
+            int start = column;
+            var enumerator = StringInfo.GetTextElementEnumerator(text);
+            while (enumerator.MoveNext())
+            {
+                string value = enumerator.GetTextElement();
+                if (value == "\t") column = (column / 4 + 1) * 4;
+                else column += new Spectre.Console.Rendering.Segment(value).CellCount();
+            }
+            color = color switch
+            {
+                "#00ffff" => "#39c5cf",
+                "#008000" or "#00ff00" => "#3fb950",
+                "#ffff00" => "#d29922",
+                "#ff0000" => "#f85149",
+                "#808080" => "#8b949e",
+                _ => color
+            };
+            if (!string.IsNullOrWhiteSpace(text))
+                output.Append(CultureInfo.InvariantCulture, $"<text x=\"{padding + start * cell}\" y=\"{padding + row * lineHeight + 15}\" textLength=\"{(column - start) * cell}\" lengthAdjust=\"spacingAndGlyphs\" fill=\"{color}\"{(bold ? " font-weight=\"bold\"" : "")} xml:space=\"preserve\">{System.Security.SecurityElement.Escape(text)}</text>");
+        }
+        return output.Append("</g></svg>").ToString();
+    }
+}
