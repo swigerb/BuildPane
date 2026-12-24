@@ -955,6 +955,7 @@ public sealed class CommandTests
         internal bool RunnerAvailable { get; set; }
         public IDisposable? TryAcquire() => Available ? new Lease() : null;
         public IDisposable? TryAcquireRunner(RunnerProfile profile) => RunnerAvailable ? new Lease() : null;
+        public IDisposable? TryAcquireCleaning(RunnerProfile profile) => new Lease();
         public bool IsHeld() => false;
         private sealed class Lease : IDisposable { public void Dispose() { } }
     }

@@ -7,7 +7,7 @@ public sealed record CleanOptions(string? RunnerId = null, int OlderThanDays = 7
 public sealed record CleanItem(string RunnerId, string Path, string? Reason = null, long? Bytes = null, bool? Failed = null);
 public sealed record CleanResult(bool DryRun, IReadOnlyList<CleanItem> Removed, IReadOnlyList<CleanItem> Skipped, long ReclaimedBytes, bool HasFailures);
 
-public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, TimeProvider time, Func<RunnerProfile, bool>? running = null)
+public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, TimeProvider time, Func<RunnerProfile, bool>? running = null, IRunnerBridge? bridge = null)
 {
     private static readonly HashSet<string> Bookkeeping = new(StringComparer.OrdinalIgnoreCase) { "_tool", "_actions", "_temp", "_PipelineMapping" };
 
@@ -22,15 +22,38 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
         var removed = new List<CleanItem>();
         var skipped = new List<CleanItem>();
         bool failed = false;
+        await using IDashboardSource? dashboard = await DashboardAsync(cancellationToken);
         foreach (RunnerProfile profile in profiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (Active(profile, skipped)) continue;
+            IDisposable? cleaning;
+            try { cleaning = locks.TryAcquireCleaning(profile); }
+            catch (BuildPaneException e) { skipped.Add(new(profile.Id, profile.InstallDirectory, e.Message, Failed: true)); failed = true; continue; }
+            using IDisposable? cleaningLease = cleaning;
+            if (cleaning is null)
+            {
+                skipped.Add(new(profile.Id, profile.InstallDirectory, "Runner cleanup is already in progress; retry when it finishes."));
+                continue;
+            }
+            RunnerState? state = dashboard?.Current.Runners.FirstOrDefault(runner => runner.RunnerId == profile.Id);
+            if (state is not null && state.Status != RunnerStatus.Paused)
+            {
+                string reason = state.Status switch
+                {
+                    RunnerStatus.Draining => "Runner is draining an active job; wait until it is paused and retry.",
+                    RunnerStatus.Busy => "Runner is busy; wait until it is paused and retry.",
+                    RunnerStatus.Listening => "Runner is idle but supervised; pause it and wait until it is paused, then retry.",
+                    _ => $"Runner is supervised ({state.Status}); pause it and wait until it is paused, then retry.",
+                };
+                skipped.Add(new(profile.Id, profile.InstallDirectory, reason));
+                continue;
+            }
             IDisposable? lease;
             try { lease = locks.TryAcquireRunner(profile); }
             catch (BuildPaneException e) { skipped.Add(new(profile.Id, profile.InstallDirectory, e.Message, Failed: true)); failed = true; continue; }
             using IDisposable? acquired = lease;
-            if (lease is null)
+            if (lease is null && state?.Status != RunnerStatus.Paused)
             {
                 skipped.Add(new(profile.Id, profile.InstallDirectory, "Runner is supervised or busy. Stop BuildPane supervision (buildpane stop) and retry."));
                 continue;
@@ -114,6 +137,13 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
         }
         long reclaimed = removed.Sum(item => item.Bytes ?? 0);
         return new(options.DryRun, removed, skipped, reclaimed, failed || skipped.Any(item => item.Failed == true));
+    }
+
+    private async Task<IDashboardSource?> DashboardAsync(CancellationToken token)
+    {
+        if (bridge is null) return null;
+        var connection = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), token);
+        return connection.Status == BridgeConnectStatus.Connected ? connection.Source : null;
     }
 
     private bool Active(RunnerProfile profile, List<CleanItem> skipped)
