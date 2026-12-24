@@ -56,6 +56,11 @@ try {
         $executable = 'buildpane'
     }
     $binary = Join-Path $destination $executable
+    $license = Join-Path $destination 'LICENSE'
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing root executable '$executable' in '$archiveName'." }
+    if (-not (Test-Path -LiteralPath $license -PathType Leaf) -or -not (Get-Content -LiteralPath $license -Raw).Contains('MIT License')) { throw "Missing MIT LICENSE in '$archiveName'." }
+    if (-not $IsWindows -and (([IO.File]::GetUnixFileMode($binary) -band [IO.UnixFileMode]::UserExecute) -eq 0)) { throw "Executable permission missing in '$archiveName'." }
+    if (@(Get-ChildItem -LiteralPath $destination -File -Recurse).Count -ne 2) { throw "Unexpected nested or extra files in '$archiveName'." }
     & (Join-Path $PSScriptRoot 'release-smoke.ps1') -Binary $binary -Version $Version -Rid $Rid
 } finally {
     if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
