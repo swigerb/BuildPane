@@ -10,7 +10,7 @@ public sealed class StatusCommand(CommandOutput outputService, IConfigStore conf
     protected override async Task<int> RunAsync(OutputSettings settings, CancellationToken cancellationToken)
     {
         var configuration = await config.LoadAsync(cancellationToken);
-        var connection = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), cancellationToken);
+        var connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (connection.Status is not (BridgeConnectStatus.Connected or BridgeConnectStatus.NotRunning))
             throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.");
         await using IDashboardSource? source = connection.Source;

@@ -260,6 +260,28 @@ public sealed class CommandTests
         Assert.Contains("already running", setup.Errors.ToString());
     }
 
+    [Theory]
+    [InlineData("watch")]
+    [InlineData("status")]
+    [InlineData("start")]
+    [InlineData("stop")]
+    public async Task Commands_retry_an_unresponsive_daemon(string command)
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var setup = new Setup(time);
+        setup.Bridge.Source.Complete();
+        setup.Bridge.UnresponsiveAttempts = 1;
+        string[] arguments = command == "watch" ? [command, "--no-tui"] : [command];
+        var running = setup.Tester.RunAsync(arguments, TestContext.Current.CancellationToken);
+        for (int index = 0; index < 50 && !running.IsCompleted; index++)
+        {
+            time.Advance(TimeSpan.FromMilliseconds(200));
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal(0, (await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(2, setup.Bridge.Attempts);
+    }
+
     [Fact]
     public void Detached_daemon_discards_inherited_output_without_losing_launch_arguments()
     {
@@ -307,9 +329,10 @@ public sealed class CommandTests
         internal AppPaths Paths { get; } = new(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
         internal CommandAppTester Tester { get; }
 
-        internal Setup()
+        internal Setup(TimeProvider? time = null)
         {
             var services = new ServiceCollection().AddBuildPane();
+            if (time is not null) services.AddSingleton(time);
             services.AddSingleton<IAnsiConsole>(Console);
             services.AddSingleton(new CommandOutput(Console, Errors, new StringReader("private-token\n"), true));
             services.AddSingleton<IConfigStore>(Config);
@@ -367,9 +390,12 @@ public sealed class CommandTests
     {
         internal FakeSource Source { get; } = new();
         internal bool Connected { get; set; } = true;
+        internal int UnresponsiveAttempts { get; set; }
+        internal int Attempts { get; private set; }
         public Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Connected ? new BridgeConnection(BridgeConnectStatus.Connected, Source) : new BridgeConnection(BridgeConnectStatus.NotRunning));
+            Task.FromResult(++Attempts <= UnresponsiveAttempts ? new BridgeConnection(BridgeConnectStatus.Unresponsive) :
+                Connected ? new BridgeConnection(BridgeConnectStatus.Connected, Source) : new BridgeConnection(BridgeConnectStatus.NotRunning));
     }
 
     private sealed class FakeSource : IDashboardSource
