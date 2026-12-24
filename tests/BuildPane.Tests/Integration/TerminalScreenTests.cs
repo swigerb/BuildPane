@@ -11,6 +11,8 @@ public sealed class TerminalScreenTests
         Assert.Equal("X2345678\nnew     \n        ", screen.Text);
         screen.Write("\u001b[3;1H123456789");
         Assert.Equal("new     \n12345678\n9       ", screen.Text);
+        screen.Write("\u001b[1;2H\u001b[2X");
+        Assert.Equal("n       \n12345678\n9       ", screen.Text);
     }
 
     [Fact]
@@ -22,4 +24,11 @@ public sealed class TerminalScreenTests
         Assert.Equal(0, await terminal.WaitForExitAsync(TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task Pseudo_terminal_resolves_an_executable_from_path()
+    {
+        await using var terminal = PseudoTerminal.Start("dotnet", ["--version"], new Dictionary<string, string?>(), 80, 24);
+        await terminal.WaitAsync(text => System.Text.RegularExpressions.Regex.IsMatch(text, @"\d+\.\d+\.\d+"), "dotnet version", TestContext.Current.CancellationToken);
+        Assert.Equal(0, await terminal.WaitForExitAsync(TestContext.Current.CancellationToken));
+    }
 }

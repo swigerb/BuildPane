@@ -80,7 +80,10 @@ void Mark(string name)
 {
     if (stateDirectory is not null)
     {
-        File.WriteAllText(Path.Combine(stateDirectory, name), Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        using var file = new FileStream(Path.Combine(stateDirectory, name), FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        byte[] value = System.Text.Encoding.UTF8.GetBytes(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        file.Write(value);
+        file.SetLength(value.Length);
     }
 }
 

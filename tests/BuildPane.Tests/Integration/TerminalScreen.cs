@@ -112,6 +112,7 @@ internal sealed class TerminalScreen(int width, int height)
                 if (Number(0) == 1) Clear(0, row, column, row);
                 if (Number(0) == 2) Clear(0, row, width - 1, row);
                 break;
+            case 'X': Clear(column, row, Math.Min(width - 1, column + Math.Max(1, Number(0, 1)) - 1), row); break;
             case 's': savedRow = row; savedColumn = column; break;
             case 'u': row = savedRow; column = savedColumn; break;
         }

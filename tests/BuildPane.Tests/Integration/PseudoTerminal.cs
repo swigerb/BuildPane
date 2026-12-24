@@ -17,6 +17,7 @@ internal sealed class PseudoTerminal : IAsyncDisposable
     private readonly Action? close;
     private readonly Action? release;
     private readonly Func<int>? exitCode;
+    private int disposed;
     private readonly Func<string, Task> send;
     private readonly bool windows;
     private readonly StringBuilder raw = new();
@@ -43,7 +44,7 @@ internal sealed class PseudoTerminal : IAsyncDisposable
                     int count = await output.ReadAsync(bytes);
                     if (count == 0) break;
                     int length = decoder.GetChars(bytes, 0, count, chars, 0);
-                    lock (raw) raw.Append(chars, 0, length);
+                    lock (raw) { if (raw.Length + length > 16384) raw.Remove(0, raw.Length - 8192); raw.Append(chars, 0, length); }
                     screen.Write(chars.AsSpan(0, length));
                 }
             }
@@ -122,16 +123,20 @@ internal sealed class PseudoTerminal : IAsyncDisposable
 
     internal string Diagnostic()
     {
-        lock (raw) return $"Process: {process.Id}, exited: {HasExited}, reader: {reader.Status}\nScreen:\n{Text}\nErrors:\n{string.Join('\n', errors)}\nRaw: {raw}";
+        lock (raw) return $"Process: {process.Id}, exited: {HasExited}, reader: {reader.Status}\nScreen:\n{Text}\nErrors:\n{string.Join('\n', errors)}\nRaw: {raw.ToString().Replace("\e", "<ESC>", StringComparison.Ordinal)}";
     }
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         try
         {
             if (!process.HasExited)
             {
-                if (windows) process.Kill(true);
+                if (windows)
+                {
+                    try { process.Kill(true); } catch (InvalidOperationException) when (process.HasExited) { }
+                }
                 else
                 {
                     try { await process.StandardInput.WriteLineAsync("q"); await process.StandardInput.FlushAsync(); } catch (IOException) { }
@@ -148,10 +153,9 @@ internal sealed class PseudoTerminal : IAsyncDisposable
 
     private static class Windows
     {
-        private const uint ExtendedStartup = 0x00080000, InheritHandles = 0x00000002, CreateUnicode = 0x00000400;
+        private const uint ExtendedStartup = 0x00080000, CreateUnicode = 0x00000400;
         private const int ProcThreadAttributePseudoconsole = 0x00020016;
         private const int PipeBuffer = 65536;
-        private const uint GenericRead = 0x80000000, GenericWrite = 0x40000000, OpenExisting = 3, FileShare = 3;
         [StructLayout(LayoutKind.Sequential)] private struct Size { public short X, Y; }
         [StructLayout(LayoutKind.Sequential)] private struct ProcessInfo { public IntPtr Process, Thread; public int Id, ThreadId; }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct Startup
@@ -171,15 +175,21 @@ internal sealed class PseudoTerminal : IAsyncDisposable
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returnSize);
         [DllImport("kernel32.dll")] private static extern void DeleteProcThreadAttributeList(IntPtr list);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool CreateProcessW(string? application, string command, IntPtr processSecurity, IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string? directory, ref Startup startup, out ProcessInfo process);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(IntPtr process, uint code);
 
         internal static PseudoTerminal Start(string file, string[] arguments, IReadOnlyDictionary<string, string?> environment, int width, int height)
         {
             var security = new Security { Size = Marshal.SizeOf<Security>(), Inherit = 0 };
-            if (!CreatePipe(out IntPtr inputRead, out IntPtr inputWrite, ref security, PipeBuffer) ||
-                !CreatePipe(out IntPtr outputRead, out IntPtr outputWrite, ref security, PipeBuffer))
+            if (!CreatePipe(out IntPtr inputRead, out IntPtr inputWrite, ref security, PipeBuffer))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (!CreatePipe(out IntPtr outputRead, out IntPtr outputWrite, ref security, PipeBuffer))
+            {
+                int failure = Marshal.GetLastWin32Error();
+                CloseHandle(inputRead); CloseHandle(inputWrite);
+                throw new Win32Exception(failure);
+            }
             IntPtr console = IntPtr.Zero, attributes = IntPtr.Zero, environmentBlock = IntPtr.Zero;
+            ProcessInfo child = default;
             try
             {
                 int error = CreatePseudoConsole(new() { X = (short)width, Y = (short)height }, inputRead, outputWrite, 0, out console);
@@ -203,7 +213,7 @@ internal sealed class PseudoTerminal : IAsyncDisposable
                 string block = string.Concat(env.Where(pair => pair.Value is not null).OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase).Select(pair => pair.Key + "=" + pair.Value + '\0')) + '\0';
                 environmentBlock = Marshal.StringToHGlobalUni(block);
                 string command = Quote(file) + string.Concat(arguments.Select(value => " " + Quote(value)));
-                if (!CreateProcessW(null, command, IntPtr.Zero, IntPtr.Zero, false, ExtendedStartup | CreateUnicode, environmentBlock, null, ref startup, out ProcessInfo child))
+                if (!CreateProcessW(null, command, IntPtr.Zero, IntPtr.Zero, false, ExtendedStartup | CreateUnicode, environmentBlock, null, ref startup, out child))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
                 CloseHandle(child.Thread);
                 var process = Process.GetProcessById(child.Id);
@@ -221,6 +231,7 @@ internal sealed class PseudoTerminal : IAsyncDisposable
             }
             catch
             {
+                if (child.Process != IntPtr.Zero) { _ = TerminateProcess(child.Process, 1); CloseHandle(child.Process); }
                 if (console != IntPtr.Zero) ClosePseudoConsole(console);
                 if (attributes != IntPtr.Zero) { DeleteProcThreadAttributeList(attributes); Marshal.FreeHGlobal(attributes); }
                 if (inputWrite != IntPtr.Zero) CloseHandle(inputWrite);
