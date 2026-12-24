@@ -72,7 +72,7 @@ internal static class FleetPane
     private static PaneLine Gauge(string label, double? value, int width, HostMetricsSnapshot? memory = null, DiskMetrics? disk = null)
     {
         Color color = Display.ResourceColor(value);
-        int size = width < 52 ? 6 : 10;
+        int size = width < 52 ? 4 : 10;
         int filled = value.HasValue ? (int)Math.Clamp(Math.Round(value.Value * size / 100), 0, size) : 0;
         string description = Display.ResourcePercent(value);
         if (memory?.MemoryUsedBytes is long used && memory.MemoryTotalBytes is long total && width >= 52)
@@ -82,7 +82,11 @@ internal static class FleetPane
             string free = disk.TotalBytes > 0 ? Display.Bytes(disk.FreeBytes) : "--";
             description = value.HasValue ? $"{description} used" : "--";
             description += $" · {free} free";
-            if (disk.IsLow) description += " ! LOW";
+            if (disk.IsLow)
+            {
+                if (width < 45 && value.HasValue) description = $"{Display.ResourcePercent(value)} · {free} free";
+                description += " ! LOW";
+            }
         }
         if (label == "Disk" && disk is null) description = "--";
         return new(new Fragment($" {label} ", Color.Grey), new Fragment(value.HasValue ? new string('█', filled) + new string('░', size - filled) : new string('░', size), color),
