@@ -10,6 +10,9 @@ public interface IHookManager
     /// </summary>
     Task<HookStatus> InstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default);
 
+    /// <summary>Refreshes only scripts and .env entries still owned by BuildPane.</summary>
+    Task<HookStatus> RefreshAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => GetStatusAsync(profile, cancellationToken);
+
     /// <summary>Puts back the previous hook settings and removes the scripts. Idempotent.</summary>
     Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default);
 
