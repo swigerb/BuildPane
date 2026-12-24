@@ -15,9 +15,17 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
     internal TextReader Input => input ?? System.Console.In;
     internal bool InputRedirected => inputRedirected ?? System.Console.IsInputRedirected;
 
-    internal void Line(string text) => console.WriteLine(PaneContent.Clean(text));
+    internal void Line(string text)
+    {
+        try { console.WriteLine(PaneContent.Clean(text)); }
+        catch (IOException) { }
+    }
 
-    internal void ErrorLine(string text) => Error.WriteLine(PaneContent.Clean(text));
+    internal void ErrorLine(string text)
+    {
+        try { Error.WriteLine(PaneContent.Clean(text)); }
+        catch (IOException) { }
+    }
 
     internal void Json<T>(T value) => Writer.WriteLine(JsonSerializer.Serialize(value, typeof(T), CliJsonContext.Default));
 

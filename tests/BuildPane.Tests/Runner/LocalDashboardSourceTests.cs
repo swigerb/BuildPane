@@ -89,12 +89,49 @@ public sealed class LocalDashboardSourceTests
             await using var source = new LocalDashboardSource(fleet, new Metrics(), new SqliteRunHistoryStore(new AppPaths(root)),
                 new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
             Task<DashboardCommandResult> request = source.SendAsync(new(DashboardCommandKind.Shutdown), TestContext.Current.CancellationToken);
-            _ = source.Completion.ContinueWith(_ => Assert.True(request.IsCompleted), CancellationToken.None,
+            Task assertion = source.Completion.ContinueWith(_ => Assert.True(request.IsCompleted), CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             Assert.True((await request.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Accepted);
             await source.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await assertion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Repeating_background_errors_are_logged_once_until_recovery_or_change()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var metrics = new Metrics();
+        var history = new FailingHistory();
+        var log = new CapturingLog();
+        await using var source = new LocalDashboardSource(new Fleet(), metrics, history, log,
+            new() { Settings = new() { MetricsIntervalSeconds = 1, HistoryRetentionDays = 0 } }, "1", time);
+        metrics.Fail = true;
+        await source.StartAsync(TestContext.Current.CancellationToken);
+        await log.WaitAsync("Host metrics unavailable: sample failed");
+        history.Fail = true;
+        time.Advance(TimeSpan.FromSeconds(1));
+        await log.WaitAsync("History summary unavailable: same");
+        int cycle = history.Cycles;
+        time.Advance(TimeSpan.FromSeconds(1));
+        await history.WaitForCycleAsync(cycle + 1);
+        Assert.Equal(1, log.Count("History unavailable: same"));
+        Assert.Equal(1, log.Count("History summary unavailable: same"));
+        Assert.Equal(1, log.Count("Host metrics unavailable: sample failed"));
+        history.Message = "changed";
+        time.Advance(TimeSpan.FromSeconds(1));
+        await log.WaitAsync("History summary unavailable: changed");
+        history.Fail = false;
+        cycle = history.Cycles;
+        time.Advance(TimeSpan.FromSeconds(1));
+        await history.WaitForCycleAsync(cycle + 1);
+        history.Fail = true;
+        history.Message = "same";
+        time.Advance(TimeSpan.FromSeconds(1));
+        await log.WaitAsync("History unavailable: same", 2);
+        Assert.Equal(1, log.Count("History unavailable: changed"));
+        Assert.Equal(2, log.Count("History unavailable: same"));
     }
 
     private static T Fake<T>() where T : class => DispatchProxy.Create<T, EmptyProxy>();
@@ -117,7 +154,7 @@ public sealed class LocalDashboardSourceTests
 
     private sealed class Metrics : IHostMetricsProvider
     {
-        internal bool Fail;
+        internal volatile bool Fail;
         public ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes, CancellationToken cancellationToken = default)
         {
             if (Fail) throw new IOException("sample failed");
@@ -135,5 +172,51 @@ public sealed class LocalDashboardSourceTests
             await Release.Task.WaitAsync(cancellationToken);
             return new() { SampledAt = DateTimeOffset.UtcNow };
         }
+    }
+
+    private sealed class FailingHistory : IRunHistoryStore
+    {
+        internal volatile bool Fail;
+        internal volatile string Message = "same";
+        private int cycles;
+        internal int Cycles => Volatile.Read(ref cycles);
+        internal async Task WaitForCycleAsync(int cycle)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, TestContext.Current.CancellationToken);
+            while (Cycles < cycle) await Task.Delay(10, linked.Token);
+        }
+        public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
+            => Fail ? Task.FromException<IReadOnlyList<JobExecution>>(new IOException(Message)) : Task.FromResult<IReadOnlyList<JobExecution>>([]);
+        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref cycles);
+            return Fail ? Task.FromException<RunHistorySummary>(new IOException(Message)) : Task.FromResult(RunHistorySummary.Empty);
+        }
+        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
+    }
+
+    private sealed class CapturingLog : ILogHub
+    {
+        private readonly object gate = new();
+        private readonly List<string> messages = [];
+        public void Publish(string? runnerId, LogSource source, LogSeverity severity, string text, DateTimeOffset? timestamp = null)
+        {
+            lock (gate) messages.Add(text);
+        }
+        internal int Count(string message) { lock (gate) return messages.Count(value => value == message); }
+        internal async Task WaitAsync(string message, int count = 1)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, TestContext.Current.CancellationToken);
+            while (true)
+            {
+                if (Count(message) >= count) return;
+                await Task.Delay(10, linked.Token);
+            }
+        }
+        public IAsyncEnumerable<LogEntry> SubscribeAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public void Configure(int lines) => throw new NotSupportedException();
     }
 }

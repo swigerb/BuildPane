@@ -16,7 +16,11 @@ public sealed class ShutdownSignals : IDisposable
 
     internal void Force()
     {
-        try { force.Cancel(); actions.Cancel(); }
+        try
+        {
+            try { force.Cancel(); }
+            finally { actions.Cancel(); }
+        }
         catch (ObjectDisposedException) when (Volatile.Read(ref disposed) != 0) { }
     }
 
@@ -39,7 +43,8 @@ public sealed class ShutdownSignals : IDisposable
     internal static bool HandleWindowsConsole(uint control, Action terminate, Task completed)
     {
         if (control is not (2 or 5 or 6)) return false;
-        terminate();
+        try { terminate(); }
+        catch (IOException) { }
         completed.Wait(TimeSpan.FromSeconds(control == 2 ? 4 : 15));
         return true;
     }

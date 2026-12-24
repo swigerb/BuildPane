@@ -58,13 +58,15 @@ public sealed class PlainTextStreamer(TextWriter output, IDashboardSource source
         if (json)
         {
             LogEntry safe = entry with { Text = PaneContent.Clean(entry.Text) };
-            await output.WriteLineAsync(JsonSerializer.Serialize(safe, WireJsonContext.Default.LogEntry).AsMemory(), cancellationToken);
+            try { await output.WriteLineAsync(JsonSerializer.Serialize(safe, WireJsonContext.Default.LogEntry).AsMemory(), cancellationToken); }
+            catch (IOException) { }
         }
         else
         {
             string text = PaneContent.Clean(entry.Text);
             string runner = entry.RunnerId is null ? "" : $" [{PaneContent.Clean(entry.RunnerId)}]";
-            await output.WriteLineAsync(FormattableString.Invariant($"{entry.Timestamp:O}{runner} [{entry.Severity}] {text}").AsMemory(), cancellationToken);
+            try { await output.WriteLineAsync(FormattableString.Invariant($"{entry.Timestamp:O}{runner} [{entry.Severity}] {text}").AsMemory(), cancellationToken); }
+            catch (IOException) { }
         }
     }
 }

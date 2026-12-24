@@ -11,11 +11,11 @@ var app = new CommandApp<WatchCommand>(new TypeRegistrar(services));
 app.Configure(CommandConfiguration.Configure);
 
 using var cancellation = new CancellationTokenSource();
-void Terminate(PosixSignalContext context) { context.Cancel = true; cancellation.Cancel(); signals.Force(); }
+void Terminate(PosixSignalContext context) { context.Cancel = true; try { cancellation.Cancel(); } finally { signals.Force(); } }
 using var term = OperatingSystem.IsWindows() ? null : PosixSignalRegistration.Create(PosixSignal.SIGTERM, Terminate);
 using var hup = OperatingSystem.IsWindows() ? null : PosixSignalRegistration.Create(PosixSignal.SIGHUP, Terminate);
 if (OperatingSystem.IsWindows() && (args.Length == 0 || args[0] is "daemon" or "watch" || args[0].StartsWith('-')))
-    signals.RegisterWindowsConsole(() => { signals.Force(); cancellation.Cancel(); });
+    signals.RegisterWindowsConsole(() => { try { signals.Force(); } finally { cancellation.Cancel(); } });
 Console.CancelKeyPress += (_, eventArgs) =>
 {
     eventArgs.Cancel = true;

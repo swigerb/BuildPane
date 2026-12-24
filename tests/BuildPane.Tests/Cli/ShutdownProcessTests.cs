@@ -2,11 +2,46 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using BuildPane.Cli.Composition;
+using BuildPane.Cli.Commands;
+using BuildPane.Cli.Dashboard;
+using BuildPane.Core.Abstractions;
+using BuildPane.Core.Models;
+using BuildPane.Runner.Supervision;
+using Spectre.Console.Testing;
 
 namespace BuildPane.Tests.Cli;
 
 public sealed class ShutdownProcessTests
 {
+    [Fact]
+    public async Task Watch_force_reaches_fleet_when_error_writer_is_broken()
+    {
+        using var signals = new ShutdownSignals();
+        using var cancellation = new CancellationTokenSource();
+        var fleet = new Fleet();
+        var source = new LocalDashboardSource(fleet, new Metrics(), new History(), new BuildPane.Core.Logging.LogHub(new BuildPane.Core.Redaction.SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+        var host = new SupervisionHost(new Lock(), fleet, source, signals);
+        var output = new CommandOutput(new TestConsole(), new BrokenWriter());
+        var command = new WatchCommand(output, new Bridge(), host, new ConsoleKeyReader(), TimeProvider.System, signals);
+        var running = command.ExecuteAsync(null!, new() { NoTui = true }, cancellation.Token);
+        await fleet.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await cancellation.CancelAsync();
+        await fleet.Drain.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        signals.Force();
+        await fleet.Forced.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(0, await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Broken_plain_output_does_not_stop_log_processing()
+    {
+        var source = new BuildPane.Tests.Platform.TestSource();
+        source.Publish(new LogEntry(1, DateTimeOffset.UtcNow, null, LogSource.BuildPane, LogSeverity.Info, "hello"));
+        source.Complete("done");
+        var streamer = new PlainTextStreamer(new BrokenWriter(), source, false);
+        Assert.Equal("done", await streamer.RunAsync(TestContext.Current.CancellationToken));
+    }
+
     [Theory]
     [InlineData(15)]
     [InlineData(1)]
@@ -32,6 +67,33 @@ public sealed class ShutdownProcessTests
             Assert.Equal("", await error);
         }
         finally { await home.CleanupAsync(daemon); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unix_terminal_close_stops_watch_and_saves_history(bool tui)
+    {
+        if (OperatingSystem.IsWindows()) Assert.Skip("Pseudo-terminals are only available on Unix.");
+        using var home = new Home();
+        using var python = home.Terminal(tui);
+        Task<string> output = python.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Task<string> error = python.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            int listener = await home.WaitForListenerAsync();
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            await python.StandardInput.WriteLineAsync("close".AsMemory(), TestContext.Current.CancellationToken);
+            await python.StandardInput.FlushAsync(TestContext.Current.CancellationToken);
+            await python.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            Assert.True(python.ExitCode == 0, await error);
+            Assert.Contains("exit=0", await output);
+            Assert.True(await Home.WaitForExitAsync(listener));
+            using var history = await home.HistoryAsync();
+            var job = Assert.Single(history.RootElement.EnumerateArray());
+            Assert.Equal("Canceled", job.GetProperty("result").GetString());
+        }
+        finally { await home.CleanupAsync(python); }
     }
 
     [Fact]
@@ -85,6 +147,16 @@ public sealed class ShutdownProcessTests
     }
 
     [Fact]
+    public async Task Windows_parent_pid_finds_the_owner_without_status()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Skip("Windows process snapshots are only available on Windows.");
+        using var home = new Home();
+        using var child = home.Cli("status", "--json");
+        Assert.Equal(Environment.ProcessId, ParentPid(child.Id));
+        await child.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public async Task Windows_console_close_stops_listener_and_saves_history()
     {
         if (!OperatingSystem.IsWindows()) Assert.Skip("Windows console close is only available on Windows.");
@@ -119,11 +191,94 @@ public sealed class ShutdownProcessTests
     [DllImport("user32.dll", EntryPoint = "FindWindowW", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string? className, string windowName);
     [DllImport("user32.dll", EntryPoint = "PostMessageW")] [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr first, IntPtr second);
+    [DllImport("kernel32.dll", EntryPoint = "CreateToolhelp32Snapshot", SetLastError = true)] private static extern IntPtr Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", EntryPoint = "Process32FirstW", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool First(IntPtr snapshot, ref Entry entry);
+    [DllImport("kernel32.dll", EntryPoint = "Process32NextW", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Next(IntPtr snapshot, ref Entry entry);
+    [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CloseHandle(IntPtr handle);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct Entry
+    {
+        public uint Size, Usage, Id;
+        public nuint Heap;
+        public uint Module, Threads, Parent, Priority, Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+    }
+
+    private static int? ParentPid(int pid)
+    {
+        IntPtr snapshot = Snapshot(2, 0);
+        if (snapshot == new IntPtr(-1)) return null;
+        try
+        {
+            var entry = new Entry { Size = (uint)Marshal.SizeOf<Entry>() };
+            if (First(snapshot, ref entry))
+            {
+                do { if (entry.Id == pid) return (int)entry.Parent; } while (Next(snapshot, ref entry));
+            }
+            return null;
+        }
+        finally { CloseHandle(snapshot); }
+    }
+
+    private sealed class BrokenWriter : StringWriter
+    {
+        public override void WriteLine(string? value) => throw new IOException("closed terminal");
+        public override Task WriteLineAsync(ReadOnlyMemory<char> buffer, CancellationToken cancellationToken = default) => throw new IOException("closed terminal");
+    }
+
+    private sealed class Fleet : IRunnerFleet
+    {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Drain { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Forced { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IReadOnlyList<RunnerState> States => [];
+        public Task StartAsync(CancellationToken cancellationToken = default) { Started.TrySetResult(); return Task.CompletedTask; }
+        public Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)
+        {
+            if (mode == StopMode.CancelJobs) Forced.TrySetResult();
+            else Drain.TrySetResult();
+            return Task.CompletedTask;
+        }
+        public Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class Lock : ISupervisorLock
+    {
+        public IDisposable? TryAcquire() => new Lease();
+        public IDisposable? TryAcquireRunner(RunnerProfile profile) => new Lease();
+        public bool IsHeld() => false;
+        private sealed class Lease : IDisposable { public void Dispose() { } }
+    }
+
+    private sealed class Bridge : IRunnerBridge
+    {
+        public Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(new BridgeConnection(BridgeConnectStatus.NotRunning));
+        public Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class Metrics : IHostMetricsProvider
+    {
+        public ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(new HostMetricsSnapshot { SampledAt = DateTimeOffset.UtcNow });
+    }
+
+    private sealed class History : IRunHistoryStore
+    {
+        public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<JobExecution>>([]);
+        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult(RunHistorySummary.Empty);
+        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
+    }
 
     private sealed class Home : IDisposable
     {
         private readonly string root = Path.Combine(Path.GetTempPath(), "bp-shutdown-" + Guid.NewGuid().ToString("N")[..10]);
         private readonly string fixture = AppContext.BaseDirectory;
+        private readonly List<Process> owned = [];
 
         internal Home()
         {
@@ -149,7 +304,55 @@ public sealed class ShutdownProcessTests
             info.Environment["BUILDPANE_HOME"] = root;
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
             info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
-            return Process.Start(info)!;
+            var process = Process.Start(info)!;
+            owned.Add(process);
+            return process;
+        }
+
+        internal Process Terminal(bool tui)
+        {
+            string script = Path.Combine(root, "terminal.py");
+            File.WriteAllText(script, """
+                import fcntl, os, pty, sys, termios, threading
+                exe, mode = sys.argv[1:3]
+                pid, master = pty.fork()
+                if pid == 0:
+                    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+                    os.execv(exe, [exe, 'watch'] + (['--no-tui'] if mode == 'plain' else []))
+                def drain():
+                    try:
+                        while os.read(master, 4096): pass
+                    except OSError: pass
+                threading.Thread(target=drain, daemon=True).start()
+                sys.stdin.readline()
+                os.close(master)
+                _, status = os.waitpid(pid, 0)
+                print('exit=' + str(os.waitstatus_to_exitcode(status)), flush=True)
+                """);
+            var info = new ProcessStartInfo("python3") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+            foreach (string arg in new[] { script, Path.Combine(fixture, "buildpane"), tui ? "tui" : "plain" }) info.ArgumentList.Add(arg);
+            info.Environment["TERM"] = "xterm";
+            info.Environment["BUILDPANE_HOME"] = root;
+            info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
+            info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
+            var process = Process.Start(info)!;
+            owned.Add(process);
+            return process;
+        }
+
+        internal async Task<int> WaitForListenerAsync()
+        {
+            string marker = Path.Combine(root, "listener-state", "started");
+            for (int i = 0; i < 150; i++)
+            {
+                if (File.Exists(marker))
+                {
+                    try { return int.Parse(await File.ReadAllTextAsync(marker, TestContext.Current.CancellationToken), System.Globalization.CultureInfo.InvariantCulture); }
+                    catch (IOException) { }
+                }
+                await Task.Delay(100, TestContext.Current.CancellationToken);
+            }
+            throw new TimeoutException("The fake listener never started.");
         }
 
         internal Process ConsoleDaemon(string title)
@@ -160,38 +363,60 @@ public sealed class ShutdownProcessTests
             info.Environment["BUILDPANE_HOME"] = root;
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
             info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
-            return Process.Start(info)!;
+            var process = Process.Start(info)!;
+            owned.Add(process);
+            return process;
         }
 
         internal async Task<int> WaitForBusyAsync()
         {
             string marker = Path.Combine(root, "listener-state", "started");
-            for (int i = 0; i < 100; i++)
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, TestContext.Current.CancellationToken);
+            while (!linked.IsCancellationRequested)
             {
                 if (File.Exists(marker))
                 {
-                    using var status = await StatusAsync();
-                    var runners = status.RootElement.GetProperty("snapshot").GetProperty("runners");
-                    if (runners.GetArrayLength() > 0 && runners[0].GetProperty("status").GetString() == "Busy")
-                        return int.Parse(await File.ReadAllTextAsync(marker, TestContext.Current.CancellationToken), System.Globalization.CultureInfo.InvariantCulture);
+                    try
+                    {
+                        using var status = await StatusAsync(linked.Token);
+                        var runners = status.RootElement.GetProperty("snapshot").GetProperty("runners");
+                        if (runners.GetArrayLength() > 0 && runners[0].GetProperty("status").GetString() == "Busy" &&
+                            int.TryParse(await File.ReadAllTextAsync(marker, linked.Token), out int listener))
+                            return listener;
+                    }
+                    catch (Exception e) when (e is TimeoutException or InvalidOperationException or IOException or JsonException or KeyNotFoundException) { }
                 }
-                await Task.Delay(100, TestContext.Current.CancellationToken);
+                try { await Task.Delay(100, linked.Token); }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested && !TestContext.Current.CancellationToken.IsCancellationRequested) { break; }
             }
             throw new TimeoutException("The fake listener never became busy.");
         }
 
         internal async Task<int> DaemonPidAsync()
         {
-            using var status = await StatusAsync();
-            return status.RootElement.GetProperty("snapshot").GetProperty("processId").GetInt32();
+            if (await TryDaemonPidAsync() is int pid) return pid;
+            throw new TimeoutException("Could not determine the daemon PID.");
         }
 
-        private async Task<JsonDocument> StatusAsync()
+        private async Task<int?> TryDaemonPidAsync()
         {
-            using var process = Cli("status", "--json");
-            Task<string> output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-            Task<string> error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-            await process.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            try
+            {
+                using var status = await StatusAsync(TestContext.Current.CancellationToken);
+                return status.RootElement.GetProperty("daemonRunning").GetBoolean() ?
+                    status.RootElement.GetProperty("snapshot").GetProperty("processId").GetInt32() : null;
+            }
+            catch (Exception e) when (e is TimeoutException or InvalidOperationException or IOException or JsonException or KeyNotFoundException) { return null; }
+        }
+
+        private async Task<JsonDocument> StatusAsync(CancellationToken cancellationToken)
+        {
+            var process = Cli("status", "--json");
+            Task<string> output = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            Task<string> error = process.StandardError.ReadToEndAsync(cancellationToken);
+            try { await process.WaitForExitAsync(cancellationToken).WaitAsync(TimeSpan.FromSeconds(2), cancellationToken); }
+            finally { if (!process.HasExited) process.Kill(true); }
             string text = await output;
             if (process.ExitCode != 0) throw new InvalidOperationException(await error);
             return JsonDocument.Parse(text);
@@ -212,6 +437,7 @@ public sealed class ShutdownProcessTests
         {
             try { using var process = Process.GetProcessById(pid); return !process.HasExited; }
             catch (ArgumentException) { return false; }
+            catch (InvalidOperationException) { return false; }
         }
 
         internal static async Task<bool> WaitForExitAsync(int pid)
@@ -229,29 +455,55 @@ public sealed class ShutdownProcessTests
             int? daemonPid = null;
             try
             {
-                using var status = await StatusAsync();
-                if (status.RootElement.GetProperty("daemonRunning").GetBoolean())
+                daemonPid = await TryDaemonPidAsync();
+                if (daemonPid is not null)
                 {
-                    daemonPid = status.RootElement.GetProperty("snapshot").GetProperty("processId").GetInt32();
                     using var stop = Cli("stop", "--force");
                     await stop.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
                 }
             }
             catch (Exception exception) when (exception is TimeoutException or InvalidOperationException or IOException) { }
             if (daemon is not null && !daemon.HasExited) daemon.Kill(true);
+            string marker = Path.Combine(root, "listener-state", "started");
+            int? listenerPid = File.Exists(marker) && int.TryParse(File.ReadAllText(marker), out int value) ? value : null;
+            if (listenerPid is int listener) daemonPid ??= OperatingSystem.IsWindows() ? ParentPid(listener) : await UnixParentAsync(listener);
             if (daemonPid is int pid && Alive(pid))
             {
                 using var process = Process.GetProcessById(pid);
+                if (process.ProcessName.Contains("buildpane", StringComparison.OrdinalIgnoreCase)) process.Kill(true);
+            }
+            if (listenerPid is int child && Alive(child))
+            {
+                using var process = Process.GetProcessById(child);
                 process.Kill(true);
             }
-            string marker = Path.Combine(root, "listener-state", "started");
-            if (File.Exists(marker) && int.TryParse(File.ReadAllText(marker), out int listener) && Alive(listener))
+            foreach (var process in owned)
             {
-                using var process = Process.GetProcessById(listener);
-                process.Kill(true);
+                try { if (Alive(process.Id)) process.Kill(true); }
+                catch (InvalidOperationException) { }
             }
         }
 
-        public void Dispose() { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        private static async Task<int?> UnixParentAsync(int pid)
+        {
+            if (OperatingSystem.IsLinux())
+            {
+                string file = "/proc/" + pid + "/status";
+                if (!File.Exists(file)) return null;
+                string? line = (await File.ReadAllLinesAsync(file)).FirstOrDefault(value => value.StartsWith("PPid:", StringComparison.Ordinal));
+                return line is not null && int.TryParse(line[5..].Trim(), out int parent) ? parent : null;
+            }
+            using var ps = Process.Start(new ProcessStartInfo("ps") { UseShellExecute = false, RedirectStandardOutput = true, ArgumentList = { "-o", "ppid=", "-p", pid.ToString(System.Globalization.CultureInfo.InvariantCulture) } });
+            if (ps is null) return null;
+            string text = await ps.StandardOutput.ReadToEndAsync();
+            await ps.WaitForExitAsync();
+            return int.TryParse(text.Trim(), out int result) ? result : null;
+        }
+
+        public void Dispose()
+        {
+            foreach (var process in owned) process.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
     }
 }

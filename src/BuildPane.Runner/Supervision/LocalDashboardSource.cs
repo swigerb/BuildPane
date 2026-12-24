@@ -23,6 +23,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly object shutdownGate = new();
     private TaskCompletionSource<DashboardCommandResult>? drain;
     private TaskCompletionSource<DashboardCommandResult>? force;
+    private readonly Dictionary<string, string> backgroundErrors = new(StringComparer.Ordinal);
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time)
         : this(fleet, metrics, history, log, config, null, version, time) { }
@@ -127,23 +128,39 @@ public sealed class LocalDashboardSource : IDashboardSource
         try
         {
             if (config.Settings.HistoryRetentionDays > 0)
-                try { await history.PruneAsync(time.GetUtcNow().AddDays(-config.Settings.HistoryRetentionDays), token); }
-                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "History pruning unavailable: " + e.Message); }
+            {
+                try { await history.PruneAsync(time.GetUtcNow().AddDays(-config.Settings.HistoryRetentionDays), token); BackgroundRecovered("prune"); }
+                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("prune", "History pruning unavailable", e); }
+            }
             while (true)
             {
                 HostMetricsSnapshot? host = Current.Host;
                 IReadOnlyList<JobExecution> runs = Current.RecentRuns;
                 RunHistorySummary totals = Current.Totals;
-                try { host = await metrics.SampleAsync(config.Runners.Select(runner => Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray(), config.Settings.LowDiskThresholdGigabytes * 1024L * 1024L * 1024L, token); }
-                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "Host metrics unavailable: " + e.Message); }
-                try { runs = await history.QueryAsync(new() { Limit = 8 }, token); }
-                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "History unavailable: " + e.Message); }
-                try { totals = await history.SummarizeAsync(new(), token); }
-                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "History summary unavailable: " + e.Message); }
+                try
+                {
+                    host = await metrics.SampleAsync(config.Runners.Select(runner => Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray(), config.Settings.LowDiskThresholdGigabytes * 1024L * 1024L * 1024L, token);
+                    BackgroundRecovered("metrics");
+                }
+                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("metrics", "Host metrics unavailable", e); }
+                try { runs = await history.QueryAsync(new() { Limit = 8 }, token); BackgroundRecovered("history"); }
+                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("history", "History unavailable", e); }
+                try { totals = await history.SummarizeAsync(new(), token); BackgroundRecovered("summary"); }
+                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("summary", "History summary unavailable", e); }
                 Volatile.Write(ref current, Current with { CapturedAt = time.GetUtcNow(), Runners = fleet.States, Host = host, RecentRuns = runs, Totals = totals });
                 if (!await timer.WaitForNextTickAsync(token)) break;
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
+
+    private void BackgroundError(string key, string label, Exception error)
+    {
+        string message = label + ": " + error.Message;
+        if (backgroundErrors.TryGetValue(key, out string? previous) && previous == message) return;
+        backgroundErrors[key] = message;
+        log.Publish(null, LogSource.BuildPane, LogSeverity.Error, message);
+    }
+
+    private void BackgroundRecovered(string key) => backgroundErrors.Remove(key);
 }
