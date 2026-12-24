@@ -324,6 +324,10 @@ public sealed class SupervisedJobTests
     private sealed class TempHome : IDisposable
     {
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
-        public void Dispose() { if (Directory.Exists(Root)) Directory.Delete(Root, true); }
+        public void Dispose()
+        {
+            TestRunnerLocks.Delete(Root, Path.Combine(Root, "runners", "integration"));
+            if (Directory.Exists(Root)) Directory.Delete(Root, true);
+        }
     }
 }
