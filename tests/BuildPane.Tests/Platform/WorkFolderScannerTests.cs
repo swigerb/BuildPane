@@ -35,7 +35,7 @@ public sealed class WorkFolderScannerTests
             Directory.CreateDirectory(Path.Combine(root, "empty-created"));
             Assert.Equal(0, await WorkFolderScanner.MeasureAsync([Path.Combine(root, "empty-created")], TestContext.Current.CancellationToken));
             if (Directory.Exists(Path.Combine(first, "link")))
-                Assert.Null(await WorkFolderScanner.MeasureAsync([Path.Combine(first, "link")], TestContext.Current.CancellationToken));
+                Assert.Equal(500, await WorkFolderScanner.MeasureAsync([Path.Combine(first, "link")], TestContext.Current.CancellationToken));
             if (!OperatingSystem.IsWindows())
             {
                 string unreadable = Path.Combine(second, "unreadable");
@@ -45,6 +45,30 @@ public sealed class WorkFolderScannerTests
                 try { Assert.Equal(60, await WorkFolderScanner.MeasureAsync([first, nested, second], TestContext.Current.CancellationToken)); }
                 finally { File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
             }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Dedicated_thread_survives_many_entries_and_configured_links_are_followed()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-work-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string work = Path.Combine(root, "work");
+            string nested = Path.Combine(work, "nested");
+            Directory.CreateDirectory(nested);
+            for (int i = 0; i < 1000; i++) File.WriteAllBytes(Path.Combine(work, i.ToString()), new byte[2]);
+            File.WriteAllBytes(Path.Combine(nested, "value"), new byte[10]);
+            string link = Path.Combine(root, "link");
+            if (!CreateLink(link, work)) Assert.Skip("Directory links are unavailable.");
+            Assert.Equal(2010, await WorkFolderScanner.MeasureAsync([work], TestContext.Current.CancellationToken));
+            Assert.Equal(2010, await WorkFolderScanner.MeasureAsync([link], TestContext.Current.CancellationToken));
+            Assert.Equal(10, await WorkFolderScanner.MeasureAsync([Path.Combine(link, "nested")], TestContext.Current.CancellationToken));
+            string inside = Path.Combine(work, "inside-link");
+            if (CreateLink(inside, nested))
+                Assert.Equal(2010, await WorkFolderScanner.MeasureAsync([work], TestContext.Current.CancellationToken));
         }
         finally { Directory.Delete(root, true); }
     }
@@ -127,5 +151,21 @@ public sealed class WorkFolderScannerTests
     {
         for (int i = 0; i < 100 && !condition(); i++) await Task.Delay(10, TestContext.Current.CancellationToken);
         Assert.True(condition());
+    }
+
+    private static bool CreateLink(string link, string target)
+    {
+        try { Directory.CreateSymbolicLink(link, target); return true; }
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+                ArgumentList = { "/d", "/c", "mklink", "/J", link, target },
+            });
+            if (process is null) return false;
+            process.WaitForExit(5000);
+            return process.ExitCode == 0;
+        }
     }
 }
