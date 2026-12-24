@@ -71,6 +71,40 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Repeated_resume_retries_a_failed_start_but_leaves_a_running_listener_alone()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r"), Paused = true };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Listening for Jobs"], hold: true);
+            var processes = new Processes(child);
+            var services = Services(paths) with { Processes = processes };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            using (IDisposable? other = services.Lock.TryAcquireRunner(profile))
+            {
+                Assert.NotNull(other);
+                await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+                Assert.Equal(RunnerStatus.Faulted, supervisor.State.Status);
+            }
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Listening, supervisor.State.Status);
+            Assert.Equal(0, child.Interrupts);
+            Assert.Equal(1, processes.Count);
+            await supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Stopped, supervisor.State.Status);
+            Assert.Equal(1, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Pause_interrupts_backoff_releases_the_lock_and_resume_restarts()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -621,7 +655,7 @@ public sealed class RunnerSupervisorTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    private static async Task UntilAsync(Func<bool> condition)
+    internal static async Task UntilAsync(Func<bool> condition)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (!condition()) await Task.Delay(10, deadline.Token);
@@ -861,7 +895,7 @@ public sealed class RunnerSupervisorTests
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => throw new NotSupportedException();
     }
 
-    private sealed class Processes(params Child[] children) : IProcessRunner
+    internal sealed class Processes(params Child[] children) : IProcessRunner
     {
         public ProcessSpec? Spec { get; private set; }
         public Child Process => children.Length == 0 ? defaultChild.Value : children[0];
@@ -872,7 +906,7 @@ public sealed class RunnerSupervisorTests
         public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
 
-    private sealed class Child(int code, string[] lines, Action<string>? observe = null, bool hold = false, int delay = 0) : IManagedProcess
+    internal sealed class Child(int code, string[] lines, Action<string>? observe = null, bool hold = false, int delay = 0) : IManagedProcess
     {
         private readonly TaskCompletionSource<int> exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Channel<ProcessOutputLine> output = Channel.CreateUnbounded<ProcessOutputLine>();

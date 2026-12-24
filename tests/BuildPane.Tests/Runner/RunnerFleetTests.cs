@@ -1,6 +1,9 @@
+using System.Threading.Channels;
+using BuildPane.Core.Abstractions;
 using BuildPane.Core.Configuration;
 using BuildPane.Core.Models;
 using BuildPane.Runner.Supervision;
+using Microsoft.Extensions.Time.Testing;
 
 namespace BuildPane.Tests.Runner;
 
@@ -29,6 +32,63 @@ public sealed class RunnerFleetTests
             await fleet.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_command_wins_over_a_config_read_that_started_before_it(bool pause)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            CancellationToken token = TestContext.Current.CancellationToken;
+            var paths = new AppPaths(root);
+            var config = new HeldReads(new JsonConfigStore(paths));
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r"), Paused = !pause };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            await config.UpdateAsync(value => value with { Runners = [profile] }, token);
+            var time = new FakeTimeProvider();
+            var processes = new RunnerSupervisorTests.Processes(new RunnerSupervisorTests.Child(0, ["Listening for Jobs"], hold: true));
+            await using var fleet = new RunnerFleet(config, RunnerSupervisorTests.Services(paths) with { Processes = processes, Time = time });
+            await fleet.StartAsync(token);
+            await RunnerSupervisorTests.UntilAsync(() => fleet.States[0].Status == (pause ? RunnerStatus.Listening : RunnerStatus.Paused));
+
+            config.Hold = true;
+            time.Advance(TimeSpan.FromSeconds(1));
+            TaskCompletionSource stale = await config.Held.ReadAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(5), token);
+            Task<bool> command = fleet.SetPausedAsync("r", pause, token);
+            await Task.WhenAny(command, Task.Delay(500, token));
+            stale.SetResult();
+            Assert.True(await command.WaitAsync(TimeSpan.FromSeconds(5), token));
+
+            // The next read starts only after the stale one was handled, and it is held before it can correct anything.
+            time.Advance(TimeSpan.FromSeconds(1));
+            TaskCompletionSource next = await config.Held.ReadAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(5), token);
+            await RunnerSupervisorTests.UntilAsync(() => fleet.States[0].Status == (pause ? RunnerStatus.Paused : RunnerStatus.Listening));
+            Assert.Equal(1, processes.Count);
+            config.Hold = false;
+            next.SetResult();
+            await fleet.StopAsync(StopMode.CancelJobs, token);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    private sealed class HeldReads(IConfigStore inner) : IConfigStore
+    {
+        private readonly Channel<TaskCompletionSource> held = Channel.CreateUnbounded<TaskCompletionSource>();
+        internal volatile bool Hold;
+        internal ChannelReader<TaskCompletionSource> Held => held.Reader;
+        public async Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default)
+        {
+            BuildPaneConfig value = await inner.LoadAsync(cancellationToken);
+            if (!Hold) return value;
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            held.Writer.TryWrite(release);
+            await release.Task.WaitAsync(cancellationToken);
+            return value;
+        }
+        public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default) => inner.UpdateAsync(update, cancellationToken);
     }
 
     [Fact]
