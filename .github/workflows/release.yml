@@ -213,6 +213,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
+          # grep -q exits early, which pipefail reports as a failed archive read.
           for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-arm64 osx-x64; do
             extension=tar.gz
             if [[ "$rid" == win-* ]]; then extension=zip; fi
@@ -220,11 +221,11 @@ jobs:
             test -s "$archive"
             if [[ "$rid" == win-* ]]; then
               diff -u <(printf 'LICENSE\nbuildpane.exe\n') <(unzip -Z1 "$archive" | sort)
-              unzip -p "$archive" LICENSE | grep -q 'MIT License'
+              unzip -p "$archive" LICENSE | grep 'MIT License' >/dev/null
             else
               diff -u <(printf 'LICENSE\nbuildpane\n') <(tar -tzf "$archive" | sort)
-              tar -xOzf "$archive" LICENSE | grep -q 'MIT License'
-              tar -tvzf "$archive" | grep -Eq '^-rwx[^ ]* .* buildpane$'
+              tar -xOzf "$archive" LICENSE | grep 'MIT License' >/dev/null
+              tar -tvzf "$archive" | grep -E '^-rwx[^ ]* .* buildpane$' >/dev/null
             fi
           done
           test "$(find . -maxdepth 1 -type f -name 'buildpane-*' | wc -l)" -eq 6
