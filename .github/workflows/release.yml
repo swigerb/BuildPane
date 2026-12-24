@@ -4,6 +4,13 @@ on:
   push:
     tags: ['v*']
   pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!.squad/**'
+      - '!tests/**'
+      - '!*.md'
+      - 'README.md'
   workflow_dispatch:
 
 permissions:
@@ -28,7 +35,9 @@ jobs:
           persist-credentials: false
       - name: Test version validation
         shell: pwsh
-        run: ./.github/scripts/release-version-tests.ps1
+        run: |
+          ./.github/scripts/release-version-tests.ps1
+          ./.github/scripts/release-assets-tests.ps1
       - name: Validate the SemVer tag or generate a rehearsal version
         id: version
         shell: pwsh
@@ -214,9 +223,34 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  assets-verify:
+    needs: [validate, assets]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64, os: windows-latest }
+          - { rid: linux-x64, os: ubuntu-latest }
+          - { rid: osx-arm64, os: macos-latest }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: dist
+      - name: Verify and smoke test the rehearsal assets
+        shell: pwsh
+        env:
+          RID: ${{ matrix.rid }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: ./.github/scripts/release-assets.ps1 -Directory dist -Version $env:VERSION -Rid $env:RID
+
   github:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, assets]
+    needs: [validate, assets, assets-verify]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -235,7 +269,7 @@ jobs:
 
   nuget:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.validate.outputs.nuget == 'true'
-    needs: [validate, assets]
+    needs: [validate, assets, github-verify]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -277,7 +311,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Download and verify the actual GitHub Release assets
+      - name: Download the actual GitHub Release assets
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -286,25 +320,12 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "$TAG" --repo "$GH_REPO" --pattern '*' --dir dist
-          cd dist
-          test -s SHA256SUMS
-          sha256sum --check SHA256SUMS
-      - name: Smoke test one released binary per OS
+      - name: Verify and smoke test the published assets
         shell: pwsh
         env:
           RID: ${{ matrix.rid }}
           VERSION: ${{ needs.validate.outputs.version }}
-        run: |
-          $directory = Join-Path $env:RUNNER_TEMP 'released-tool'
-          $extension = if ($IsWindows) { 'zip' } else { 'tar.gz' }
-          $archive = Join-Path 'dist' "buildpane-$env:VERSION-$env:RID.$extension"
-          if ($IsWindows) { Expand-Archive $archive $directory } else {
-            New-Item -ItemType Directory -Path $directory -Force | Out-Null
-            tar -xzf $archive -C $directory
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $binary = Join-Path $directory $(if ($IsWindows) { 'buildpane.exe' } else { 'buildpane' })
-          ./.github/scripts/release-smoke.ps1 -Binary $binary -Version $env:VERSION -Rid $env:RID
+        run: ./.github/scripts/release-assets.ps1 -Directory dist -Version $env:VERSION -Rid $env:RID
 
   nuget-verify:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.nuget.result == 'success'
