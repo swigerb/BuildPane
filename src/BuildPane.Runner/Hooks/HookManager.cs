@@ -53,11 +53,11 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes) : IHo
         }
         lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Started, startScript);
         lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Completed, endScript);
-        RunnerEnvFile.Write(profile.InstallDirectory, lines);
+        await RunnerEnvFile.WriteAsync(profile.InstallDirectory, lines, cancellationToken);
         return new(HookInstallState.Installed, started is not null || completed is not null, started is not null || completed is not null ? "Existing hooks are chained; their failures no longer block jobs." : null);
     }
 
-    public Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
+    public async Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
     {
         string saved = State(profile);
         if (File.Exists(saved))
@@ -68,12 +68,11 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes) : IHo
             string endScript = Path.Combine(paths.HooksDirectory, profile.Id, "job-completed" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
             if (RunnerEnvFile.Get(lines, RunnerEnvFile.Started) == startScript) lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Started, started);
             if (RunnerEnvFile.Get(lines, RunnerEnvFile.Completed) == endScript) lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Completed, completed);
-            RunnerEnvFile.Write(profile.InstallDirectory, lines);
+            await RunnerEnvFile.WriteAsync(profile.InstallDirectory, lines, cancellationToken);
             File.Delete(saved);
         }
         string directory = Path.Combine(paths.HooksDirectory, profile.Id);
         if (Directory.Exists(directory)) Directory.Delete(directory, true);
-        return Task.CompletedTask;
     }
 
     public Task<HookStatus> GetStatusAsync(RunnerProfile profile, CancellationToken cancellationToken = default)

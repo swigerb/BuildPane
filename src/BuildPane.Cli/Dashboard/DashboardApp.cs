@@ -24,83 +24,83 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         try
         {
             await console.Live(Render()).AutoClear(false).Overflow(VerticalOverflow.Ellipsis).StartAsync(async context =>
-        {
-            while (!linked.IsCancellationRequested)
             {
-                view.StampNotice(time.GetUtcNow());
-                view.ExpireNotice(time.GetUtcNow());
-                foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
+                while (!linked.IsCancellationRequested)
                 {
-                    commands.Add(Send(command, linked.Token));
-                }
-                while (logs.Reader.TryRead(out LogEntry? entry))
-                {
-                    view.Logs.Add(entry);
-                }
-                if (source.Mode == DashboardMode.Local && !quitSent && source.Current.Runners.Any(runner => runner.Status == RunnerStatus.Draining))
-                {
-                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C cancels it");
-                }
-                if (hotkeys.QuitRequested && !quitSent)
-                {
-                    if (source.Mode == DashboardMode.Attached)
+                    view.StampNotice(time.GetUtcNow());
+                    view.ExpireNotice(time.GetUtcNow());
+                    foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
+                    {
+                        commands.Add(Send(command, linked.Token));
+                    }
+                    while (logs.Reader.TryRead(out LogEntry? entry))
+                    {
+                        view.Logs.Add(entry);
+                    }
+                    if (source.Mode == DashboardMode.Local && !quitSent && source.Current.Runners.Any(runner => runner.Status == RunnerStatus.Draining))
+                    {
+                        view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C cancels it");
+                    }
+                    if (hotkeys.QuitRequested && !quitSent)
+                    {
+                        if (source.Mode == DashboardMode.Attached)
+                        {
+                            break;
+                        }
+                        view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C cancels it");
+                        commands.Add(Send(new DashboardCommand(DashboardCommandKind.Shutdown), linked.Token));
+                        quitSent = true;
+                        context.UpdateTarget(Render());
+                    }
+                    if (completion.IsCompleted)
                     {
                         break;
                     }
-                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C cancels it");
-                    commands.Add(Send(new DashboardCommand(DashboardCommandKind.Shutdown), linked.Token));
-                    quitSent = true;
-                    context.UpdateTarget(Render());
-                }
-                if (completion.IsCompleted)
-                {
-                    break;
-                }
-                for (int index = commands.Count - 1; index >= 0; index--)
-                {
-                    if (commands[index].Task.IsCompleted)
+                    for (int index = commands.Count - 1; index >= 0; index--)
                     {
-                        (DashboardCommand request, Task<DashboardCommandResult> command) = commands[index];
-                        try
+                        if (commands[index].Task.IsCompleted)
                         {
-                            DashboardCommandResult result = await command;
-                            if (!result.Accepted)
+                            (DashboardCommand request, Task<DashboardCommandResult> command) = commands[index];
+                            try
                             {
-                                view.SetNotice(result.Message ?? "Command was not accepted.");
+                                DashboardCommandResult result = await command;
+                                if (!result.Accepted)
+                                {
+                                    view.SetNotice(result.Message ?? "Command was not accepted.");
+                                    if (request.Kind == DashboardCommandKind.Shutdown)
+                                    {
+                                        quitSent = false; hotkeys.ResetQuit(); view.SetPersistentNotice(null);
+                                    }
+                                }
+                            }
+                            catch (Exception exception) when (exception is not OperationCanceledException || !linked.IsCancellationRequested)
+                            {
+                                view.SetNotice(exception.Message);
                                 if (request.Kind == DashboardCommandKind.Shutdown)
                                 {
                                     quitSent = false; hotkeys.ResetQuit(); view.SetPersistentNotice(null);
                                 }
                             }
+                            commands.RemoveAt(index);
                         }
-                        catch (Exception exception) when (exception is not OperationCanceledException || !linked.IsCancellationRequested)
-                        {
-                            view.SetNotice(exception.Message);
-                            if (request.Kind == DashboardCommandKind.Shutdown)
-                            {
-                                quitSent = false; hotkeys.ResetQuit(); view.SetPersistentNotice(null);
-                            }
-                        }
-                        commands.RemoveAt(index);
+                    }
+                    if (!reportedLogs && reader.IsCompleted)
+                    {
+                        reportedLogs = true;
+                        if (reader.IsFaulted) view.SetNotice(reader.Exception?.GetBaseException().Message ?? "Log stream failed.");
+                    }
+                    context.UpdateTarget(Render());
+                    Task<bool> tick = frameTimer.WaitForNextTickAsync(linked.Token).AsTask();
+                    if (await Task.WhenAny(tick, completion) == completion)
+                    {
+                        break;
+                    }
+                    if (!await tick)
+                    {
+                        break;
                     }
                 }
-                if (!reportedLogs && reader.IsCompleted)
-                {
-                    reportedLogs = true;
-                    if (reader.IsFaulted) view.SetNotice(reader.Exception?.GetBaseException().Message ?? "Log stream failed.");
-                }
-                context.UpdateTarget(Render());
-                Task<bool> tick = frameTimer.WaitForNextTickAsync(linked.Token).AsTask();
-                if (await Task.WhenAny(tick, completion) == completion)
-                {
-                    break;
-                }
-                if (!await tick)
-                {
-                    break;
-                }
-            }
-        });
+            });
         }
         finally
         {
