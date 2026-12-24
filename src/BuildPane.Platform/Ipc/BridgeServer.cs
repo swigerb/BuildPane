@@ -120,6 +120,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
         private int commands;
         private DateTimeOffset window = time.GetUtcNow();
         private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource? activeCommand;
 
         internal async Task RunAsync(Action finished, CancellationToken cancellationToken)
         {
@@ -147,8 +148,18 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                         string.IsNullOrWhiteSpace(command.Command.RunnerId))) throw new InvalidDataException("Invalid command.");
                     if (time.GetUtcNow() - window >= TimeSpan.FromSeconds(1)) { window = time.GetUtcNow(); commands = 0; }
                     if (++commands > 10) throw new InvalidDataException("Command rate exceeded.");
-                    var result = await source.SendAsync(command.Command, linked.Token);
-                    output.Writer.TryWrite(new CommandResultMessage(command.Id, result));
+                    var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    lock (gate) activeCommand = pending;
+                    try
+                    {
+                        var result = await source.SendAsync(command.Command, linked.Token);
+                        output.Writer.TryWrite(new CommandResultMessage(command.Id, result));
+                    }
+                    finally
+                    {
+                        lock (gate) activeCommand = null;
+                        pending.TrySetResult();
+                    }
                 }
             }
             catch (Exception e) when (e is IOException or JsonException or InvalidDataException or FormatException or
@@ -158,10 +169,16 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
             {
                 linked.Cancel();
                 output.Writer.TryComplete();
-                await stream.DisposeAsync();
-                await Task.WhenAll(background);
-                finished();
-                closed.TrySetResult();
+                try
+                {
+                    await stream.DisposeAsync();
+                    await Task.WhenAll(background);
+                }
+                finally
+                {
+                    finished();
+                    closed.TrySetResult();
+                }
             }
         }
 
@@ -194,7 +211,8 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
         internal async Task CloseAsync(string reason)
         {
             bool connected;
-            lock (gate) connected = ready;
+            Task? command;
+            lock (gate) { connected = ready; command = activeCommand?.Task; }
             if (!connected)
             {
                 await stream.DisposeAsync();
@@ -202,9 +220,14 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
             }
             try
             {
+                if (command is not null)
+                {
+                    try { await command.WaitAsync(TimeSpan.FromSeconds(1), time); }
+                    catch (TimeoutException) { }
+                }
                 if (stream.CanWrite)
                 {
-                    await WriteAsync(new GoodbyeMessage(reason), CancellationToken.None);
+                    output.Writer.TryWrite(new GoodbyeMessage(reason));
                     await closed.Task.WaitAsync(TimeSpan.FromSeconds(1), time);
                 }
             }

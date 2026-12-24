@@ -6,44 +6,60 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Core.Logging;
 
-public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capacity = 2000) : ILogHub
+public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capacity = 2000, string? logPath = null, long maxLogBytes = 1024 * 1024) : ILogHub
 {
     private readonly object gate = new();
     private readonly Queue<LogEntry> history = new();
     private readonly List<Channel<LogEntry>> subscribers = [];
     private long sequence;
+    private int capacity = capacity;
+    private bool writeWarning;
     private static readonly Regex Escapes = new(
         @"(?:\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|\x9d[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|\x1b[P^_X][^\x1b\x9c]*(?:\x1b\\|\x9c)|[\x90\x98\x9e\x9f][^\x1b\x9c]*(?:\x1b\\|\x9c)|\x1b[ -/]*[0-~])",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    private readonly long maxLogBytes = maxLogBytes > Environment.NewLine.Length ? maxLogBytes : throw new ArgumentOutOfRangeException(nameof(maxLogBytes));
+
     public void Publish(string? runnerId, LogSource source, LogSeverity severity, string text, DateTimeOffset? timestamp = null)
     {
         ArgumentNullException.ThrowIfNull(text);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         lock (gate)
         {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
             string clean = Strip(text);
             redactor.Redact(clean);
             foreach (string line in clean.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
                 var entry = new LogEntry(++sequence, timestamp ?? time.GetUtcNow(), runnerId is null ? null : redactor.Redact(Strip(runnerId)), source, severity, redactor.Redact(line));
                 history.Enqueue(entry);
-                if (history.Count > capacity) history.Dequeue();
+                while (history.Count > capacity) history.Dequeue();
                 foreach (Channel<LogEntry> subscriber in subscribers)
                     subscriber.Writer.TryWrite(entry);
+                if (logPath is not null) Write(entry);
             }
+        }
+    }
+
+    public void Configure(int lines)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(lines);
+        lock (gate)
+        {
+            capacity = lines;
+            while (history.Count > capacity) history.Dequeue();
         }
     }
 
     public async IAsyncEnumerable<LogEntry> SubscribeAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
-        Channel<LogEntry> channel = Channel.CreateBounded<LogEntry>(new BoundedChannelOptions(capacity)
-        {
-            FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, AllowSynchronousContinuations = false,
-        });
+        Channel<LogEntry> channel;
         lock (gate)
         {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
+            channel = Channel.CreateBounded<LogEntry>(new BoundedChannelOptions(capacity)
+            {
+                FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, AllowSynchronousContinuations = false,
+            });
             foreach (LogEntry entry in history) channel.Writer.TryWrite(entry);
             subscribers.Add(channel);
         }
@@ -55,6 +71,50 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
         {
             lock (gate) subscribers.Remove(channel);
             channel.Writer.TryComplete();
+        }
+    }
+
+    private void Write(LogEntry entry)
+    {
+        if (logPath is null) return;
+        try
+        {
+            string parent = Path.GetDirectoryName(logPath)!;
+            if (!Directory.Exists(parent))
+            {
+                if (OperatingSystem.IsWindows()) Directory.CreateDirectory(parent);
+                else Directory.CreateDirectory(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            string runner = entry.RunnerId is null ? "" : $" [{entry.RunnerId}]";
+            string line = FormattableString.Invariant($"{entry.Timestamp:O}{runner} [{entry.Severity}] {entry.Text}") + Environment.NewLine;
+            byte[] bytes = Encoding.UTF8.GetBytes(line);
+            if (bytes.Length > maxLogBytes)
+            {
+                string ending = Environment.NewLine;
+                int available = checked((int)maxLogBytes) - Encoding.UTF8.GetByteCount(ending);
+                int length = 0;
+                int count = 0;
+                while (length < line.Length - ending.Length && count + Encoding.UTF8.GetByteCount(line.AsSpan(length, 1)) <= available)
+                    count += Encoding.UTF8.GetByteCount(line.AsSpan(length++, 1));
+                bytes = Encoding.UTF8.GetBytes(line[..length] + ending);
+            }
+            if (File.Exists(logPath) && new FileInfo(logPath).Length + bytes.Length > maxLogBytes)
+            {
+                string previous = logPath + ".1";
+                File.Move(logPath, previous, true);
+            }
+            using var file = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(logPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            file.Write(bytes);
+            writeWarning = false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (!writeWarning)
+            {
+                writeWarning = true;
+                Console.Error.WriteLine("Could not write the daemon log: " + error.Message);
+            }
         }
     }
 

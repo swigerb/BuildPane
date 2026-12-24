@@ -54,4 +54,35 @@ public sealed class LogHubTests
         Assert.True(await entries.MoveNextAsync());
         Assert.Equal("third", entries.Current.Text);
     }
+
+    [Fact]
+    public void Disk_log_includes_runner_id_and_reports_a_write_failure_only_once()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string path = Path.Combine(root, "daemon.log");
+            var hub = new LogHub(new SecretRedactor(), TimeProvider.System, logPath: path);
+            hub.Publish("first", LogSource.Stdout, LogSeverity.Info, "one");
+            hub.Publish("second", LogSource.Stdout, LogSeverity.Info, "two");
+            string[] lines = File.ReadAllLines(path);
+            Assert.Contains("[first] [Info] one", lines[0]);
+            Assert.Contains("[second] [Info] two", lines[1]);
+            File.Delete(path);
+            Directory.CreateDirectory(path);
+            var output = new StringWriter();
+            TextWriter original = Console.Error;
+            try
+            {
+                Console.SetError(output);
+                hub.Publish("first", LogSource.Stdout, LogSeverity.Info, "failed");
+                hub.Publish("first", LogSource.Stdout, LogSeverity.Info, "failed again");
+            }
+            finally { Console.SetError(original); }
+            Assert.Single(output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+            Assert.Contains("Could not write the daemon log", output.ToString());
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

@@ -37,9 +37,22 @@ public sealed class ProcessRunner : IProcessRunner
         ProcessStartInfo info = Info(spec);
         info.UseShellExecute = false;
         info.CreateNoWindow = true;
+        if (OperatingSystem.IsWindows())
+        {
+            info.InheritedHandles = [];
+            info.RedirectStandardInput = true;
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+        }
         if (!OperatingSystem.IsWindows()) info.StartDetached = true;
         using var process = new Process { StartInfo = info };
         process.Start();
+        if (OperatingSystem.IsWindows())
+        {
+            process.StandardInput.Close();
+            process.StandardOutput.Close();
+            process.StandardError.Close();
+        }
         return process.Id;
     }
 

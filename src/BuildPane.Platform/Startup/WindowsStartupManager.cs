@@ -148,7 +148,9 @@ public sealed class WindowsStartupManager : IStartupManager
         foreach (string message in messages)
         {
             if (message.Contains("0x80070005", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("0x80070522", StringComparison.OrdinalIgnoreCase)) return true;
+                message.Contains("0x80070522", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("access is denied", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("access denied", StringComparison.OrdinalIgnoreCase)) return true;
             if (!string.IsNullOrWhiteSpace(localizedAccessDenied) &&
                 message.Contains(localizedAccessDenied.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)) return true;
             if (!string.IsNullOrWhiteSpace(localizedPrivilegeNotHeld) &&

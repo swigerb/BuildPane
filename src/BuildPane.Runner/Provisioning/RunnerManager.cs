@@ -11,7 +11,8 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         BuildPaneConfig current = await config.LoadAsync(cancellationToken);
         string id = Regex.Replace(request.Name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
         if (id.Length == 0 || current.Runners.Any(runner => runner.Id == id)) throw new BuildPaneException("Runner names must produce a unique lowercase id.");
-        string directory = request.InstallDirectory ?? Path.Combine(current.Settings.RunnersDirectory ?? paths.RunnersDirectory, id);
+        string directory = request.InstallDirectory is null ? Path.Combine(current.Settings.RunnersDirectory ?? paths.RunnersDirectory, id) : Path.GetFullPath(request.InstallDirectory);
+        if (directory.Any(char.IsWhiteSpace)) throw new BuildPaneException("Runner installation paths cannot contain whitespace: " + directory);
         RunnerProfile profile = new() { Id = id, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = directory, WorkDirectory = request.WorkDirectory ?? "_work", GitHubUrl = request.GitHubUrl, Labels = request.Labels, RunnerGroup = request.RunnerGroup, Ephemeral = request.Ephemeral };
         if (Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any()) throw new BuildPaneException("Runner installation directory is not empty.");
         bool extracted = false, registered = false, registrationAttempted = false;
@@ -21,6 +22,7 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             RunnerRelease release = await downloader.GetLatestReleaseAsync(cancellationToken);
             progress?.Report(new(ProvisioningStage.Downloading));
             string archive = await downloader.DownloadAsync(release, progress is null ? null : new Progress<DownloadProgress>(value => progress.Report(new(ProvisioningStage.Downloading, value))), cancellationToken);
+            progress?.Report(new(ProvisioningStage.Verifying));
             progress?.Report(new(ProvisioningStage.Extracting));
             extracted = true;
             await downloader.ExtractAsync(archive, directory, cancellationToken);
@@ -92,16 +94,20 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         BuildPaneConfig current = await config.LoadAsync(cancellationToken);
         RunnerProfile profile = current.Runners.FirstOrDefault(runner => runner.Id == runnerId) ?? throw new BuildPaneException("Unknown runner.");
         using IDisposable lease = supervisorLock.TryAcquireRunner(profile) ?? throw new BuildPaneException("The runner is running.");
+        progress?.Report(new(ProvisioningStage.ResolvingRelease));
         RunnerRelease release = await downloader.GetLatestReleaseAsync(cancellationToken);
+        progress?.Report(new(ProvisioningStage.Downloading));
         string archive = await downloader.DownloadAsync(release, progress is null ? null : new Progress<DownloadProgress>(value => progress.Report(new(ProvisioningStage.Downloading, value))), cancellationToken);
         string temporary = profile.InstallDirectory + "." + Guid.NewGuid().ToString("N");
         string backup = profile.InstallDirectory + ".backup-" + Guid.NewGuid().ToString("N");
+        progress?.Report(new(ProvisioningStage.Verifying));
+        progress?.Report(new(ProvisioningStage.Extracting));
         await downloader.ExtractAsync(archive, temporary, cancellationToken);
         bool installed = false, workMoved = false;
         string? workSource = null, workDestination = null;
         try
         {
-            Directory.Move(profile.InstallDirectory, backup);
+            await MoveAsync(profile.InstallDirectory, backup, cancellationToken);
             foreach (string name in new[] { ".runner", ".credentials", ".credentials_rsaparams", ".env", ".path" })
             {
                 string source = Path.Combine(backup, name);
@@ -116,11 +122,11 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
                 if (Directory.Exists(workSource))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(workDestination)!);
-                    Directory.Move(workSource, workDestination);
+                    await MoveAsync(workSource, workDestination, cancellationToken);
                     workMoved = true;
                 }
             }
-            Directory.Move(temporary, profile.InstallDirectory);
+            await MoveAsync(temporary, profile.InstallDirectory, cancellationToken);
             installed = true;
             return release.Version;
         }
@@ -129,11 +135,35 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             if (workMoved && workSource is not null && workDestination is not null && Directory.Exists(workDestination))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(workSource)!);
-                Directory.Move(workDestination, workSource);
+                await MoveAsync(workDestination, workSource, CancellationToken.None);
             }
-            if (Directory.Exists(backup) && !Directory.Exists(profile.InstallDirectory)) Directory.Move(backup, profile.InstallDirectory);
+            if (Directory.Exists(backup) && !Directory.Exists(profile.InstallDirectory)) await MoveAsync(backup, profile.InstallDirectory, CancellationToken.None);
             throw;
         }
-        finally { if (Directory.Exists(temporary)) Directory.Delete(temporary, true); if (installed && Directory.Exists(backup)) Directory.Delete(backup, true); }
+        finally
+        {
+            if (Directory.Exists(temporary)) await DeleteAsync(temporary);
+            if (installed && Directory.Exists(backup)) await DeleteAsync(backup);
+        }
+    }
+
+    private static Task MoveAsync(string source, string destination, CancellationToken cancellationToken) =>
+        RetryAsync(() => Directory.Move(source, destination), cancellationToken);
+
+    private static Task DeleteAsync(string directory) => RetryAsync(() => Directory.Delete(directory, true), CancellationToken.None);
+
+    private static async Task RetryAsync(Action action, CancellationToken cancellationToken)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try { action(); return; }
+            catch (Exception error) when (OperatingSystem.IsWindows() && attempt < 4 &&
+                (error is IOException or UnauthorizedAccessException) &&
+                (error.HResult & 0xffff) is 5 or 32 or 33)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50 * (1 << attempt)), cancellationToken);
+            }
+        }
     }
 }

@@ -32,3 +32,14 @@ jobs:
         run: dotnet build BuildPane.slnx --configuration Release --warnaserror
       - name: Test all projects
         run: dotnet test --solution BuildPane.slnx --configuration Release --no-build
+      - name: Publish and run the single-file application
+        shell: pwsh
+        run: |
+          dotnet publish src/BuildPane.Cli --configuration Release --use-current-runtime --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true --output publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:BUILDPANE_HOME = Join-Path $env:RUNNER_TEMP "buildpane-home"
+          $app = if ($IsWindows) { "./publish/buildpane.exe" } else { "./publish/buildpane" }
+          foreach ($command in "--version", "history", "start", "status", "stop") {
+            & $app $command
+            if ($LASTEXITCODE -ne 0) { throw "$command exited with $LASTEXITCODE" }
+          }
