@@ -25,7 +25,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           NUGET_USER: ${{ vars.NUGET_USER }}
         run: |
-          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
           if [[ ! "$TAG" =~ $pattern ]]; then
             echo "::error::Tag must be v<SemVer>, for example v1.2.3 or v1.2.3-rc.1"
             exit 1
@@ -39,6 +39,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Test release version comparison
+        shell: pwsh
+        run: ./.github/scripts/test-release-version.tests.ps1
       - name: Require a tag on main
         shell: bash
         run: git merge-base --is-ancestor HEAD origin/main
@@ -99,8 +102,12 @@ jobs:
       - name: Smoke test native binaries
         if: matrix.rid == 'win-x64' || matrix.rid == 'linux-x64' || matrix.rid == 'osx-arm64'
         shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          if ($IsWindows) { ./publish/buildpane.exe --version } else { ./publish/buildpane --version }
+          $binary = if ($IsWindows) { "./publish/buildpane.exe" } else { "./publish/buildpane" }
+          & ./.github/scripts/test-release-version.ps1 -Binary $binary -Version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive the application
         shell: bash
         env:
