@@ -156,6 +156,7 @@ public sealed class CommandRevisionTests
 
     private sealed class Startup : IStartupManager
     {
+        public IReadOnlyList<StartupMode> SupportedModes => [StartupMode.Background, StartupMode.Interactive];
         public Task EnableAsync(StartupMode mode, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task DisableAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<StartupStatus> GetStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(new StartupStatus(false, null, true));

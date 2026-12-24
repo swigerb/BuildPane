@@ -25,6 +25,7 @@ public sealed class LinuxStartupManagerTests
                     spec.Arguments.Contains("is-active") ? new(0, "active\n", "") : new(0, "", ""),
             };
             var manager = new LinuxStartupManager(fake, paths, launch, paths.Root);
+            Assert.Equal([StartupMode.Background], manager.SupportedModes);
             await Assert.ThrowsAsync<BuildPaneException>(() => manager.EnableAsync(StartupMode.Interactive, TestContext.Current.CancellationToken));
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
             string file = Path.Combine(paths.Root, ".config", "systemd", "user", "buildpane.service");

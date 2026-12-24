@@ -7,6 +7,7 @@ namespace BuildPane.Platform.Startup;
 public sealed class LinuxStartupManager(IProcessRunner processes, IAppPaths paths, LaunchCommand launch, string? userHome = null) : IStartupManager
 {
     internal const string Unit = "buildpane.service";
+    public IReadOnlyList<StartupMode> SupportedModes => [StartupMode.Background];
     private string DirectoryPath => userHome is null && Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg
         ? Path.Combine(xdg, "systemd", "user") : Path.Combine(StartupHelpers.Home(userHome), ".config", "systemd", "user");
     private string UnitPath => Path.Combine(DirectoryPath, Unit);

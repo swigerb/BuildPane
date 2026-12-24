@@ -15,6 +15,8 @@ public sealed class WindowsStartupManager : IStartupManager
     private readonly LaunchCommand launch;
     private readonly string taskName;
 
+    public IReadOnlyList<StartupMode> SupportedModes => [StartupMode.Background, StartupMode.Interactive];
+
     public WindowsStartupManager(IProcessRunner processes, IAppPaths paths, LaunchCommand launch) : this(processes, paths, launch, TaskName) { }
 
     internal WindowsStartupManager(IProcessRunner processes, IAppPaths paths, LaunchCommand launch, string taskName)

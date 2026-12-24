@@ -36,6 +36,7 @@ public sealed class WindowsStartupManagerTests
         {
             var fake = new FakeProcesses();
             var manager = new WindowsStartupManager(fake, paths, launch);
+            Assert.Equal([StartupMode.Background, StartupMode.Interactive], manager.SupportedModes);
             fake.Result = spec => spec.FileName == "reg.exe" ? new(1, "", "") :
                 spec.Arguments.Contains("/Query") ? new(0, xml, "") : new(0, "", "");
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
