@@ -22,11 +22,12 @@ internal static class HeaderPane
         int offline = snapshot.Runners.Count(runner => runner.Status is RunnerStatus.Stopped or RunnerStatus.BackingOff
             or RunnerStatus.NeedsRegistration or RunnerStatus.Faulted);
         int paused = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Paused);
+        int draining = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Draining);
         int transitional = snapshot.Runners.Count(runner => runner.Status is RunnerStatus.Starting or RunnerStatus.Stopping
             or RunnerStatus.Updating or RunnerStatus.Reconnecting);
         string? transition = snapshot.Runners.FirstOrDefault(runner => runner.Status is RunnerStatus.Starting or RunnerStatus.Stopping
             or RunnerStatus.Updating or RunnerStatus.Reconnecting)?.Status.ToString();
-        string state = building > 0 ? "⚙ Building" : recycling > 0 ? "↻ Recycling"
+        string state = draining > 0 && building == draining ? "· Draining" : building > 0 ? "⚙ Building" : recycling > 0 ? "↻ Recycling"
             : listening > 0 ? "● Listening" : offline > 0 ? "✖ Offline" : transition is not null ? $"· {transition}" : paused > 0 ? "‖ Paused" : snapshot.Runners.Count == 0 ? "No runners" : "Runners active";
         Color color = building > 0 ? Color.Yellow : recycling > 0 ? Color.Cyan1
             : listening > 0 ? Color.Green : offline > 0 ? Color.Red : Color.Grey;
@@ -50,25 +51,29 @@ internal static class HeaderPane
             if (brandingWidth + stats.Length + 1 <= width) branding.Add(new Fragment(stats, Color.White, Right: true));
         }
         string summary = $" Runners: {snapshot.Runners.Count}  |  ";
-        string counts = Counts(listening, building, recycling, offline, paused, transitional, transition, false, width >= 100);
+        string counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, false, width >= 100);
         if (summary.Length + counts.Length + (width >= 100 && update ? " [runner update]".Length : 0) + 1 > width)
-            counts = Counts(listening, building, recycling, offline, paused, transitional, transition, true, width >= 100);
+            counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, true, width >= 100);
         summary += counts;
         if (width < 100 && snapshot.Host is { } host)
         {
-            summary = $" CPU {Display.Percent(host.CpuPercent)} RAM {Display.MemoryCompact(host)} Disk {Display.Disk(host)} free";
+            summary = $" CPU {Display.ResourcePercent(host.CpuPercent)} RAM {Display.ResourcePercent(Display.MemoryPercent(host))} Disk {Display.Disk(host)} used";
             if (host.Disks.Any(disk => disk.IsLow))
             {
                 summary += " !";
             }
+            string fleetCounts = "";
             if (snapshot.Runners.Count > 1)
             {
                 string prefix = $" | {snapshot.Runners.Count}: ";
-                counts = Counts(listening, building, recycling, offline, paused, transitional, transition, false, false);
+                counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, false, false);
                 if (width < 75 || summary.Length + prefix.Length + counts.Length > width)
-                    counts = Counts(listening, building, recycling, offline, paused, transitional, transition, true, false);
-                summary += prefix + counts;
+                    counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, true, false);
+                fleetCounts = prefix + counts;
             }
+            string work = host.Disks.Count > 0 ? $"  _work: {Display.WorkSize(host.Disks[0].WorkBytes)}" : "";
+            if (summary.Length + work.Length + fleetCounts.Length <= width) summary += work;
+            summary += fleetCounts;
         }
         var fleet = new List<Fragment> { new(summary, Color.Grey) };
         if (width >= 100 && update) fleet.Add(new Fragment("[runner update]", Color.Grey, Right: true));
@@ -84,7 +89,7 @@ internal static class HeaderPane
         return new PaneContent("", lines, height, false);
     }
 
-    private static string Counts(int listening, int building, int recycling, int offline, int paused, int transitional, string? transition, bool compact, bool empty)
+    private static string Counts(int listening, int building, int draining, int recycling, int offline, int paused, int transitional, string? transition, bool compact, bool empty)
     {
         var counts = new List<string>();
         void Add(int count, string label, string shortLabel)
@@ -93,6 +98,7 @@ internal static class HeaderPane
         }
         Add(listening, "listening", "l");
         Add(building, "building", "b");
+        Add(draining, "draining", "d");
         Add(recycling, "recycling", "r");
         Add(offline, "offline", "o");
         Add(paused, "paused", "p");

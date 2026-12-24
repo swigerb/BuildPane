@@ -25,8 +25,10 @@ public sealed class DiagnosticsTailer(IDiagnosticsParser parser, TimeProvider ti
         IWorkerLogParser workerParser = parser.CreateWorkerLogParser();
         Dictionary<string, long> pages = new(StringComparer.Ordinal);
         using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(250), time);
-        while (!cancellationToken.IsCancellationRequested)
+        bool drained = false;
+        while (!drained)
         {
+            if (cancellationToken.IsCancellationRequested) drained = true;
             if (Directory.Exists(diag))
             {
                 if (worker is null)
@@ -63,7 +65,9 @@ public sealed class DiagnosticsTailer(IDiagnosticsParser parser, TimeProvider ti
                         }
                     }
             }
-            if (!await timer.WaitForNextTickAsync(cancellationToken)) yield break;
+            if (drained) yield break;
+            try { if (!await timer.WaitForNextTickAsync(cancellationToken)) yield break; }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         }
     }
 
