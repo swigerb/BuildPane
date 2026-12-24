@@ -68,7 +68,7 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes) : IHo
             string endScript = Path.Combine(paths.HooksDirectory, profile.Id, "job-completed" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
             if (RunnerEnvFile.Get(lines, RunnerEnvFile.Started) == startScript) lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Started, started);
             if (RunnerEnvFile.Get(lines, RunnerEnvFile.Completed) == endScript) lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Completed, completed);
-            await RunnerEnvFile.WriteAsync(profile.InstallDirectory, lines, cancellationToken);
+            if (Directory.Exists(profile.InstallDirectory)) await RunnerEnvFile.WriteAsync(profile.InstallDirectory, lines, cancellationToken);
             File.Delete(saved);
         }
         string directory = Path.Combine(paths.HooksDirectory, profile.Id);
