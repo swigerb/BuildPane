@@ -270,7 +270,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             lock (gate)
             {
                 loop = null;
-                if (restart && !stopping && !paused) { restart = false; failures = 0; lifetime = new(); var next = lifetime.Token; loop = Task.Run(() => RunAsync(next), CancellationToken.None); }
+                if (restart && !stopping && !paused) { restart = false; failures = 0; lifetime = new(); var next = lifetime.Token; bool acquire = lease is null; loop = Task.Run(() => RunAsync(next, acquire), CancellationToken.None); }
                 else
                 {
                     if (paused) Set(RunnerStatus.Paused);

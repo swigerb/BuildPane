@@ -53,7 +53,7 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
             try { lease = locks.TryAcquireRunner(profile); }
             catch (BuildPaneException e) { skipped.Add(new(profile.Id, profile.InstallDirectory, e.Message, Failed: true)); failed = true; continue; }
             using IDisposable? acquired = lease;
-            if (lease is null && state?.Status != RunnerStatus.Paused)
+            if (lease is null)
             {
                 skipped.Add(new(profile.Id, profile.InstallDirectory, "Runner is supervised or busy. Stop BuildPane supervision (buildpane stop) and retry."));
                 continue;

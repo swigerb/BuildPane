@@ -88,7 +88,7 @@ public sealed class RunnerCleanerTests
     }
 
     [Fact]
-    public async Task Paused_daemon_runner_is_cleaned_even_when_its_runner_lock_is_held()
+    public async Task Paused_daemon_runner_is_skipped_when_its_runner_lock_is_held()
     {
         using var fixture = new Fixture();
         string folder = fixture.Folder("repo");
@@ -100,8 +100,64 @@ public sealed class RunnerCleanerTests
         CleanResult result = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
 
         Assert.False(result.HasFailures);
-        Assert.Contains(result.Removed, item => item.Path == folder);
-        Assert.False(Directory.Exists(folder));
+        Assert.Contains("buildpane stop", Assert.Single(result.Skipped).Reason);
+        Assert.Empty(result.Removed);
+        Assert.True(Directory.Exists(folder));
+    }
+
+    [Fact]
+    public async Task Paused_supervisor_under_a_running_daemon_can_be_cleaned_only_when_its_runner_lock_is_free()
+    {
+        using var fixture = new Fixture();
+        fixture.Profile = fixture.Profile with { Paused = true };
+        string folder = fixture.Folder("repo");
+        string file = Path.Combine(folder, "old");
+        File.WriteAllText(file, "old");
+        Date(folder, -20);
+        var paths = new AppPaths(Path.Combine(fixture.Root, "state"));
+        var locks = new BuildPane.Runner.Supervision.SupervisorLock(paths, Path.Combine(fixture.Root, "locks"));
+        var services = RunnerSupervisorTests.Services(paths) with { Lock = locks };
+        await using var supervisor = new BuildPane.Runner.Supervision.RunnerSupervisor(fixture.Profile, new(), services);
+        await supervisor.StartAsync(TestContext.Current.CancellationToken);
+        var bridge = new BuildPane.Platform.Ipc.RunnerBridge(paths, "1", TimeProvider.System);
+        var source = new FakeSource(RunnerStatus.Paused, () => supervisor.State.Status, live: true);
+        using var stop = new CancellationTokenSource();
+        Task daemon = bridge.ServeAsync(source, stop.Token);
+        try
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                var connected = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+                if (connected.Status == BridgeConnectStatus.Connected)
+                {
+                    await connected.Source!.DisposeAsync();
+                    break;
+                }
+                if (i == 99) Assert.Fail("Daemon did not start.");
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
+            var cleaner = new RunnerCleaner(new FakeConfig(() => [fixture.Profile]), locks, TimeProvider.System, _ => false, bridge);
+            var other = new BuildPane.Runner.Supervision.SupervisorLock(paths, Path.Combine(fixture.Root, "locks"));
+            using (IDisposable? held = other.TryAcquireRunner(fixture.Profile))
+            {
+                Assert.NotNull(held);
+                CleanResult skipped = await cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+                Assert.False(skipped.HasFailures);
+                Assert.Empty(skipped.Removed);
+                Assert.Contains("buildpane stop", Assert.Single(skipped.Skipped).Reason);
+                Assert.True(File.Exists(file));
+            }
+            CleanResult cleaned = await cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+            Assert.False(cleaned.HasFailures);
+            Assert.Contains(cleaned.Removed, item => item.Path == folder);
+            Assert.False(Directory.Exists(folder));
+            Assert.Equal(RunnerStatus.Paused, supervisor.State.Status);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await daemon.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
     }
 
     [Fact]
@@ -613,12 +669,14 @@ public sealed class RunnerCleanerTests
         public Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
-    private sealed class FakeSource(RunnerStatus status) : IDashboardSource
+    private sealed class FakeSource(RunnerStatus status, Func<RunnerStatus>? statusProvider = null, bool live = false) : IDashboardSource
     {
-        public DashboardMode Mode => DashboardMode.Attached;
-        public DashboardSnapshot Current { get; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, Version = "1", ProcessId = 1,
+        private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly DashboardSnapshot initial = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, Version = "1", ProcessId = 1,
             Runners = [new() { RunnerId = "r", Name = "R", Target = "o/r", Status = status, ChangedAt = DateTimeOffset.UtcNow }] };
-        public Task<string?> Completion => Task.FromResult<string?>(null);
+        public DashboardMode Mode => DashboardMode.Attached;
+        public DashboardSnapshot Current => statusProvider is null ? initial : initial with { Runners = [initial.Runners[0] with { Status = statusProvider() }] };
+        public Task<string?> Completion => live ? completion.Task : Task.FromResult<string?>(null);
         public async IAsyncEnumerable<LogEntry> ReadLogsAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         { await Task.CompletedTask; yield break; }
         public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default) => Task.FromResult(new DashboardCommandResult(false));
