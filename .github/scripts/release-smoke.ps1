@@ -6,7 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $executable = (Resolve-Path $Binary).Path
-$smokeHome = Join-Path ([IO.Path]::GetTempPath()) ('buildpane-smoke-' + [guid]::NewGuid().ToString('N'))
+$temporary = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } elseif ($IsMacOS) { '/tmp' } else { [IO.Path]::GetTempPath() }
+$smokeHome = Join-Path $temporary ('bp-smoke-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
 $previousHome = $env:BUILDPANE_HOME
 $env:BUILDPANE_HOME = $smokeHome
 $started = $false
