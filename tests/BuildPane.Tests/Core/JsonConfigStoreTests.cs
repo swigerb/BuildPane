@@ -6,6 +6,24 @@ namespace BuildPane.Tests.Core;
 public sealed class JsonConfigStoreTests
 {
     [Fact]
+    public async Task Old_config_defaults_to_enforcing_chained_hooks_and_override_round_trips()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        paths.EnsureCreated();
+        try
+        {
+            File.WriteAllText(paths.ConfigFile, """{"schemaVersion":1,"runners":[],"settings":{}}""");
+            var store = new JsonConfigStore(paths);
+            Assert.False((await store.LoadAsync(TestContext.Current.CancellationToken)).Hooks.IgnoreChainedHookExitCode);
+            await store.UpdateAsync(value => value with { Hooks = new() { IgnoreChainedHookExitCode = true } }, TestContext.Current.CancellationToken);
+            Assert.True((await store.LoadAsync(TestContext.Current.CancellationToken)).Hooks.IgnoreChainedHookExitCode);
+            Assert.Contains("\"ignoreChainedHookExitCode\": true", File.ReadAllText(paths.ConfigFile));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Readers_and_writers_never_observe_partial_files()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
