@@ -7,7 +7,7 @@ internal static class RunnerActivity
 {
     internal static bool IsRunning(RunnerProfile profile)
     {
-        string install = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile.InstallDirectory));
+        string install = RunnerPaths.Resolve(profile.InstallDirectory);
         foreach (string name in new[] { "Runner.Listener", "Runner.Worker" })
         {
             foreach (Process process in Process.GetProcessesByName(name))
@@ -23,11 +23,13 @@ internal static class RunnerActivity
                         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                     }
                     if (executable is null) return true;
-                    string path = Path.GetFullPath(executable);
-                    if (path.StartsWith(install + Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true;
+                    if (Matches(executable, install)) return true;
                 }
             }
         }
         return false;
     }
+
+    internal static bool Matches(string executable, string installation) =>
+        RunnerPaths.Contains(RunnerPaths.Resolve(installation), RunnerPaths.Resolve(executable));
 }

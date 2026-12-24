@@ -33,7 +33,7 @@ public sealed class StatusCommand(CommandOutput outputService, IConfigStore conf
                     MemoryTotalBytes = snapshot.Host.MemoryTotalBytes ?? host.MemoryTotalBytes,
                     Disks = snapshot.Host.Disks.Count == 0 ? host.Disks : snapshot.Host.Disks } };
         }
-        long? workBytes = await CommandHelpers.WorkSizeAsync(configuration, cancellationToken);
+        long? workBytes = CommandHelpers.MeasuredWorkSize(configuration, snapshot) ?? await CommandHelpers.WorkSizeAsync(configuration, cancellationToken);
         if (settings.Json) Output.Json(new StatusOutput(source is not null, configuration.Runners, snapshot, workBytes));
         else
         {
