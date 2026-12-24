@@ -61,6 +61,30 @@ public sealed class SupervisorLockTests
     }
 
     [Fact]
+    public void Cleanup_leases_are_shared_between_homes_and_independent_from_runner_leases()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            string locks = Path.Combine(root, "locks");
+            var first = new SupervisorLock(new AppPaths(Path.Combine(root, "home-one")), locks);
+            var second = new SupervisorLock(new AppPaths(Path.Combine(root, "home-two")), locks);
+            using IDisposable? runner = first.TryAcquireRunner(profile);
+            using (IDisposable? cleaning = second.TryAcquireCleaning(profile))
+            {
+                Assert.NotNull(runner);
+                Assert.NotNull(cleaning);
+                Assert.Null(first.TryAcquireCleaning(profile));
+            }
+            using IDisposable? next = first.TryAcquireCleaning(profile);
+            Assert.NotNull(next);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void Default_runner_lock_path_is_fully_qualified_and_rejects_unavailable_or_relative_paths()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));

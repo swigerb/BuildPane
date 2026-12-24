@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Runner.Provisioning;
 
 namespace BuildPane.Runner.Supervision;
 
@@ -32,6 +33,16 @@ public sealed class SupervisorLock(IAppPaths paths, string? runnerLockDirectory 
         if (OperatingSystem.IsWindows()) directory = directory.ToUpperInvariant();
         string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(directory)));
         return Acquire(Path.Combine(runnerLocks, key + ".lock"));
+    }
+    public IDisposable? TryAcquireCleaning(RunnerProfile profile)
+    {
+        string directory;
+        try { directory = RunnerPaths.Resolve(profile.InstallDirectory); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { throw new BuildPaneException("Cannot resolve the runner cleanup lock: " + error.Message, error); }
+        if (OperatingSystem.IsWindows()) directory = directory.ToUpperInvariant();
+        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(directory)));
+        return Acquire(Path.Combine(runnerLocks, key + ".clean.lock"));
     }
     public bool IsHeld()
     {
