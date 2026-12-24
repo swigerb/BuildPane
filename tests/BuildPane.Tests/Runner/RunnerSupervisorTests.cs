@@ -105,6 +105,31 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Resume_arriving_while_faulted_runner_finishes_shutdown_restarts_it()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var tailer = new HeldTailer();
+            var processes = new Processes(new Child(7, ["Running job: build"]), new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(paths) with { Processes = processes, Tailer = tailer });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await tailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Faulted);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            Assert.Equal(1, processes.Count);
+            tailer.Release.SetResult();
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, processes.Count);
+            await supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Pause_interrupts_backoff_releases_the_lock_and_resume_restarts()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -972,6 +997,19 @@ public sealed class RunnerSupervisorTests
         {
             yield return new WorkerJobResultSignal(null, JobResult.Failed);
             await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+    }
+
+    private sealed class HeldTailer : IDiagnosticsTailer
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async IAsyncEnumerable<RunnerSignal> TailAsync(string runnerDirectory, DateTimeOffset jobStartedAt,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            yield return new WorkerJobResultSignal(null, JobResult.Failed);
+            await Release.Task;
         }
     }
 

@@ -38,8 +38,18 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         {
             if (paused) { Set(RunnerStatus.Paused); return Task.CompletedTask; }
             if (loop is not null && !loop.IsCompleted) return Task.CompletedTask;
-            lease = services.Lock.TryAcquireRunner(profile);
-            if (lease is null) { Set(RunnerStatus.Faulted, "Another process is supervising this runner."); return Task.CompletedTask; }
+            bool acquireAfterCleaning;
+            try
+            {
+                using IDisposable? cleaning = services.Lock.TryAcquireCleaning(profile);
+                acquireAfterCleaning = cleaning is null;
+                if (!acquireAfterCleaning)
+                {
+                    lease = services.Lock.TryAcquireRunner(profile);
+                    if (lease is null) { Set(RunnerStatus.Faulted, "Another process is supervising this runner."); return Task.CompletedTask; }
+                }
+            }
+            catch (BuildPaneException error) { Set(RunnerStatus.Faulted, services.Redactor.Redact(error.Message)); return Task.CompletedTask; }
             stopping = false;
             restart = false;
             jobFinished = false;
@@ -47,7 +57,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             failures = 0;
             lifetime = new();
             var token = lifetime.Token;
-            loop = Task.Run(() => RunAsync(token), CancellationToken.None);
+            if (acquireAfterCleaning) Set(RunnerStatus.Starting);
+            loop = Task.Run(() => RunAsync(token, acquireAfterCleaning), CancellationToken.None);
         }
         return Task.CompletedTask;
     }
@@ -148,13 +159,24 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         lifetime?.Dispose();
     }
 
-    private async Task RunAsync(CancellationToken cancellationToken)
+    private async Task RunAsync(CancellationToken cancellationToken, bool acquireAfterCleaning = false)
     {
         try
         {
+            if (acquireAfterCleaning)
+            {
+                await WaitForCleaningAsync(cancellationToken);
+                lock (gate)
+                {
+                    if (stopping || paused) return;
+                    lease = services.Lock.TryAcquireRunner(profile);
+                    if (lease is null) { Set(RunnerStatus.Faulted, "Another process is supervising this runner."); return; }
+                }
+            }
             while (true)
             {
                 lock (gate) if (stopping || paused) break;
+                await WaitForCleaningAsync(cancellationToken);
                 if (profile.Ephemeral && (jobFinished || !services.Registrar.IsRegistered(profile)))
                 {
                     Set(RunnerStatus.Recycling);
@@ -175,13 +197,25 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 bool windows = OperatingSystem.IsWindows();
                 string executable = Path.Combine(profile.InstallDirectory, "bin", windows ? "Runner.Listener.exe" : "Runner.Listener");
                 IManagedProcess? child;
+                IDisposable? cleaning;
                 lock (gate)
                 {
                     if (stopping || paused) break;
                     cancellationToken.ThrowIfCancellationRequested();
-                    child = services.Processes.Start(new(executable, ["run"]) { WorkingDirectory = profile.InstallDirectory, Environment = environment });
-                    process = child; registrationLost = false; state = state with { ProcessId = child.Id, StartedAt = services.Time.GetUtcNow() };
+                    cleaning = services.Lock.TryAcquireCleaning(profile);
+                    if (cleaning is null) { child = null; }
+                    else
+                    {
+                        try
+                        {
+                            child = services.Processes.Start(new(executable, ["run"]) { WorkingDirectory = profile.InstallDirectory, Environment = environment });
+                            process = child; registrationLost = false; state = state with { ProcessId = child.Id, StartedAt = services.Time.GetUtcNow() };
+                        }
+                        finally { cleaning.Dispose(); }
+                    }
                 }
+                if (cleaning is null) { await WaitForCleaningAsync(cancellationToken); continue; }
+                if (child is null) continue;
                 DateTimeOffset start = services.Time.GetUtcNow();
                 using var outputCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 Task output = ConsumeAsync(child, outputCancellation.Token);
@@ -461,6 +495,16 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             _ = KillAfterTimeoutAsync(child);
         }
         catch (InvalidOperationException) { _ = KillAfterTimeoutAsync(child); }
+    }
+
+    private async Task WaitForCleaningAsync(CancellationToken token)
+    {
+        while (true)
+        {
+            using IDisposable? cleaning = services.Lock.TryAcquireCleaning(profile);
+            if (cleaning is not null) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(100), services.Time, token);
+        }
     }
 
     private async Task KillAfterTimeoutAsync(IManagedProcess child)
