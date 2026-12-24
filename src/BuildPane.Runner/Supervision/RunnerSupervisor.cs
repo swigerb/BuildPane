@@ -52,11 +52,15 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         {
             stopping = true;
             restart = false;
+            if (state.Status == RunnerStatus.Stopped) return;
             if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null && mode == StopMode.Drain) { Set(RunnerStatus.Draining); }
             else if (state.Status == RunnerStatus.Draining && mode == StopMode.CancelJobs) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
-            else if (state.Status is RunnerStatus.Starting or RunnerStatus.Recycling or RunnerStatus.BackingOff or RunnerStatus.Updating) lifetime?.Cancel();
-            if (state.Status == RunnerStatus.Stopped || state.Status == RunnerStatus.Faulted || state.Status == RunnerStatus.NeedsRegistration) return;
+            else lifetime?.Cancel();
+            if (state.Status is RunnerStatus.Faulted or RunnerStatus.NeedsRegistration)
+            {
+                Set(RunnerStatus.Stopped);
+            }
         }
         Task? running;
         lock (gate) running = loop;
@@ -122,6 +126,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 lock (gate)
                 {
                     if (stopping) break;
+                    cancellationToken.ThrowIfCancellationRequested();
                     child = services.Processes.Start(new(executable, ["run"]) { WorkingDirectory = profile.InstallDirectory, Environment = environment });
                     process = child; registrationLost = false; state = state with { ProcessId = child.Id, StartedAt = services.Time.GetUtcNow() };
                 }

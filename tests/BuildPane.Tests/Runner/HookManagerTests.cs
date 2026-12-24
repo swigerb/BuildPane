@@ -59,6 +59,36 @@ public sealed class HookManagerTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task Env_retries_a_really_held_windows_file_and_cleans_temporary_files_on_permanent_failure()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string env = Path.Combine(root, ".env");
+            File.WriteAllText(env, "original");
+            using (var held = new FileStream(env, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Task writing = RunnerEnvFile.WriteAsync(root, ["updated"], TestContext.Current.CancellationToken);
+                await Task.Delay(150, TestContext.Current.CancellationToken);
+                Assert.False(writing.IsCompleted);
+                held.Dispose();
+                await writing.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            }
+            Assert.Equal(["updated"], File.ReadAllLines(env));
+            Assert.Empty(Directory.GetFiles(root, "*.tmp"));
+            using (var held = new FileStream(env, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                await Assert.ThrowsAnyAsync<Exception>(() => RunnerEnvFile.WriteAsync(root, ["denied"], TestContext.Current.CancellationToken));
+            }
+            Assert.Equal(["updated"], File.ReadAllLines(env));
+            Assert.Empty(Directory.GetFiles(root, "*.tmp"));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private sealed class Policies : IProcessRunner
     {
         public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(new ProcessResult(0, "RemoteSigned", ""));

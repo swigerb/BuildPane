@@ -1,3 +1,5 @@
+using BuildPane.Runner.Provisioning;
+
 namespace BuildPane.Runner.Hooks;
 
 internal static class RunnerEnvFile
@@ -13,11 +15,19 @@ internal static class RunnerEnvFile
 
     internal static string? Get(string[] lines, string key) => lines.FirstOrDefault(line => line.StartsWith(key + "=", StringComparison.Ordinal))?.Split('=', 2)[1];
 
-    internal static void Write(string directory, string[] lines)
+    internal static async Task WriteAsync(string directory, string[] lines, CancellationToken cancellationToken = default)
     {
         string path = Path.Combine(directory, ".env"), temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try { File.WriteAllLines(temporary, lines); File.Move(temporary, path, true); }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        try
+        {
+            await File.WriteAllLinesAsync(temporary, lines, cancellationToken);
+            await WindowsFileRetry.RunAsync(() => File.Move(temporary, path, true), cancellationToken);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+                await WindowsFileRetry.RunAsync(() => File.Delete(temporary), CancellationToken.None);
+        }
     }
 
     internal static string[] Replace(string[] lines, string key, string? value)

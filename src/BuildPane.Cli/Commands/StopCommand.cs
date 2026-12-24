@@ -4,11 +4,11 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class StopCommand(CommandOutput outputService, IRunnerBridge bridge) : BuildPaneCommand<StopSettings>(outputService)
+public sealed class StopCommand(CommandOutput outputService, IRunnerBridge bridge, TimeProvider? time = null) : BuildPaneCommand<StopSettings>(outputService)
 {
     protected override async Task<int> RunAsync(StopSettings settings, CancellationToken cancellationToken)
     {
-        var connection = await bridge.ConnectAsync(TimeSpan.FromSeconds(2), cancellationToken);
+        var connection = await DaemonConnection.ConnectAsync(bridge, time ?? TimeProvider.System, TimeSpan.FromSeconds(2), cancellationToken);
         if (connection.Status == BridgeConnectStatus.NotRunning)
         {
             Output.Line("No daemon is running.");
