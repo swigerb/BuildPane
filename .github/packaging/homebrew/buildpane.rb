@@ -2,7 +2,6 @@ class Buildpane < Formula
   desc "Manage local GitHub Actions runners with a live terminal dashboard"
   homepage "https://github.com/swigerb/BuildPane"
   url "@OSX_ARM64_URL@"
-  version "@VERSION@"
   sha256 "@OSX_ARM64_SHA256_LOWER@"
   license "MIT"
 

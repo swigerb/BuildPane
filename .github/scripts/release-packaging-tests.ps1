@@ -73,7 +73,7 @@ try {
     $rehearsal = '0.0.0-rehearsal.123'
     Set-Content -LiteralPath $manifest -Value @($fixture | ForEach-Object { $_ -replace '0.1.0-rc.1', $rehearsal })
     & $script -Version $rehearsal -Checksums $manifest -OutputDirectory (Join-Path $root 'output')
-    Assert-Content (Read-Output 'output/homebrew/buildpane.rb') "version `"$rehearsal`""
+    Assert-Content (Read-Output 'output/homebrew/buildpane.rb') "/releases/download/v$rehearsal/buildpane-$rehearsal-osx-arm64.tar.gz"
     $failed = $false
     try { & $script -Version '1.2.3+metadata' -Checksums $manifest -OutputDirectory (Join-Path $root 'output') }
     catch { $failed = $true; if ($_.Exception.Message -notlike '*Invalid release version*') { throw } }

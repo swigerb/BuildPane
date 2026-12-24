@@ -24,7 +24,21 @@ Before submission, validate the files with `winget validate --manifest <director
 
 ## Homebrew
 
-The release also attaches `buildpane.rb`. This is a formula, not a cask: it selects macOS or Linux, x64 or ARM64, and installs the unsigned executable and license without .NET. The owner can create a tap, for example `swigerb/homebrew-tap`, place the formula at `Formula/buildpane.rb`, and commit it there. Validate it with `brew style --formula <path-to-buildpane.rb>` and `brew audit --strict --formula <path-to-buildpane.rb>`; on a platform matching the release, also run `brew install --build-from-source <path-to-buildpane.rb>` and `brew test buildpane`. The repository does not create or publish a tap. The command `brew install swigerb/tap/buildpane` will work only after the owner publishes that tap; do not rely on it yet.
+The release also attaches `buildpane.rb`. This is a formula, not a cask: it selects macOS or Linux, x64 or ARM64, and installs the unsigned executable and license without .NET. The owner can create a tap, for example `swigerb/homebrew-tap`, place the formula at `Formula/buildpane.rb`, and commit it there. The repository does not create or publish a tap. The command `brew install swigerb/tap/buildpane` will work only after the owner publishes that tap; do not rely on it yet. Homebrew may ask users to run `brew trust swigerb/tap/buildpane` first.
+
+Homebrew accepts formulae only from a tap, not from a file path. To check a downloaded formula before publishing it, copy it into a local tap:
+
+```sh
+brew tap-new --no-git buildpane/check
+cp buildpane.rb "$(brew --repository buildpane/check)/Formula/buildpane.rb"
+brew trust buildpane/check/buildpane
+brew style buildpane/check/buildpane
+brew audit --strict --formula buildpane/check/buildpane
+brew install buildpane/check/buildpane
+brew test buildpane/check/buildpane
+```
+
+Afterwards, run `brew uninstall buildpane` and `brew untap buildpane/check`.
 
 ## Regenerate templates
 
