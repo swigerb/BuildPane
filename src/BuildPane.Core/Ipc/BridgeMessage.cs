@@ -8,6 +8,15 @@ public static class BridgeProtocol
     /// <summary>Raised for breaking changes only. Unknown properties are ignored, so adding some is not breaking.</summary>
     public const int Version = 1;
 
+    /// <summary>
+    /// Raised for additions a peer must know about before they are used, above all new enum values, which an older peer
+    /// cannot read. Both sides announce theirs; peers from before revisions existed count as 0.
+    /// </summary>
+    public const int Revision = 1;
+
+    /// <summary>First revision with <see cref="RunnerStatus.Paused"/> and the pause and resume commands.</summary>
+    public const int PauseRevision = 1;
+
     /// <summary>Limits apply to the JSON payload and are checked before it is read.</summary>
     public const int MaxClientFrameBytes = 64 * 1024;
     public const int MaxServerFrameBytes = 4 * 1024 * 1024;
@@ -27,10 +36,10 @@ public static class BridgeProtocol
 public abstract record BridgeMessage;
 
 /// <summary>Client to server, first message.</summary>
-public sealed record HelloMessage(int ProtocolVersion, string AppVersion) : BridgeMessage;
+public sealed record HelloMessage(int ProtocolVersion, string AppVersion, int Revision = 0) : BridgeMessage;
 
 /// <summary>Answers a compatible <see cref="HelloMessage"/>.</summary>
-public sealed record WelcomeMessage(int ProtocolVersion, string AppVersion) : BridgeMessage;
+public sealed record WelcomeMessage(int ProtocolVersion, string AppVersion, int Revision = 0) : BridgeMessage;
 
 /// <summary>Sent before the server closes a connection it does not accept.</summary>
 public sealed record RejectedMessage(int ProtocolVersion, string AppVersion, string Reason) : BridgeMessage;

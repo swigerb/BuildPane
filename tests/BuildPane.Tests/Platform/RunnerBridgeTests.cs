@@ -157,6 +157,75 @@ public sealed class RunnerBridgeTests
         finally { paths.Delete(); }
     }
 
+    [Theory]
+    [InlineData(0, RunnerStatus.Stopped)]
+    [InlineData(BridgeProtocol.PauseRevision, RunnerStatus.Paused)]
+    public async Task Clients_only_receive_statuses_of_their_revision(int revision, RunnerStatus expected)
+    {
+        var paths = new TestPaths();
+        try
+        {
+            var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+            using var stop = new CancellationTokenSource();
+            var source = new TestSource
+            {
+                Current = new()
+                {
+                    CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, Version = "1.0", ProcessId = 42,
+                    Runners = [new() { RunnerId = "r", Name = "R", Target = "o/r", Status = RunnerStatus.Paused, ChangedAt = DateTimeOffset.UtcNow }],
+                },
+            };
+            Task server = bridge.ServeAsync(source, stop.Token);
+            await using (var ready = (await WaitForConnection(bridge)).Source!) { }
+            await using (var raw = await ConnectRaw(paths))
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+                deadline.CancelAfter(TimeSpan.FromSeconds(15));
+                await FrameCodec.WriteAsync(raw, new HelloMessage(BridgeProtocol.Version, "1.0", revision), BridgeProtocol.MaxClientFrameBytes, deadline.Token);
+                Assert.IsType<WelcomeMessage>(await FrameCodec.ReadAsync(raw, BridgeProtocol.MaxServerFrameBytes, deadline.Token));
+
+                // The first snapshot and the periodic ones take different paths.
+                for (int count = 0; count < 2; count++)
+                {
+                    var snapshot = Assert.IsType<SnapshotMessage>(await FrameCodec.ReadAsync(raw, BridgeProtocol.MaxServerFrameBytes, deadline.Token));
+                    Assert.Equal(expected, Assert.Single(snapshot.Snapshot.Runners).Status);
+                }
+            }
+            stop.Cancel();
+            await server;
+        }
+        finally { paths.Delete(); }
+    }
+
+    [Theory]
+    [InlineData(DashboardCommandKind.PauseRunner)]
+    [InlineData(DashboardCommandKind.ResumeRunner)]
+    public async Task Pause_commands_are_not_sent_to_a_daemon_that_cannot_read_them(DashboardCommandKind kind)
+    {
+        string name = "bp-" + Guid.NewGuid().ToString("N")[..10];
+        await using var daemon = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        await Task.WhenAll(daemon.WaitForConnectionAsync(deadline.Token), pipe.ConnectAsync(deadline.Token));
+        var connecting = BridgeClientSource.ConnectAsync(pipe, "2.0", TimeProvider.System, deadline.Token);
+        await FrameCodec.ReadAsync(daemon, BridgeProtocol.MaxClientFrameBytes, deadline.Token);
+        await FrameCodec.WriteAsync(daemon, new WelcomeMessage(BridgeProtocol.Version, "1.0"), BridgeProtocol.MaxServerFrameBytes, deadline.Token);
+        await FrameCodec.WriteAsync(daemon, new SnapshotMessage(new TestSource().Current), BridgeProtocol.MaxServerFrameBytes, deadline.Token);
+        await using IDashboardSource client = (await connecting).Source!;
+
+        DashboardCommandResult refused = await client.SendAsync(new(kind, "r"), deadline.Token);
+        Assert.False(refused.Accepted);
+        Assert.Contains("Restart the daemon", refused.Message);
+
+        // The next frame is the shutdown, so nothing was sent before it and an old daemon can still be stopped.
+        Task<DashboardCommandResult> stopping = client.SendAsync(new(DashboardCommandKind.Shutdown), deadline.Token);
+        var sent = Assert.IsType<CommandMessage>(await FrameCodec.ReadAsync(daemon, BridgeProtocol.MaxClientFrameBytes, deadline.Token));
+        Assert.Equal(DashboardCommandKind.Shutdown, sent.Command.Kind);
+        await FrameCodec.WriteAsync(daemon, new CommandResultMessage(sent.Id, new(true)), BridgeProtocol.MaxServerFrameBytes, deadline.Token);
+        Assert.True((await stopping).Accepted);
+    }
+
     [Fact]
     public async Task Immediate_disconnects_do_not_fault_the_accept_loop()
     {
@@ -511,7 +580,7 @@ internal sealed class TestSource : IDashboardSource
     internal TaskCompletionSource Subscribed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal TaskCompletionSource Consumed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public DashboardMode Mode => DashboardMode.Local;
-    public DashboardSnapshot Current { get; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
+    public DashboardSnapshot Current { get; init; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
         Version = "1.0", ProcessId = 42 };
     public Task<string?> Completion => completion.Task;
     public DashboardCommand? LastCommand { get; private set; }
