@@ -244,8 +244,14 @@ internal sealed class PseudoTerminal : IAsyncDisposable
                 int Exit() => GetExitCodeProcess(child.Process, out int code) ? code : throw new Win32Exception(Marshal.GetLastWin32Error());
                 async Task Wait(CancellationToken token)
                 {
-                    uint result = await Task.Run(() => WaitForSingleObject(child.Process, 0xffffffff), token);
-                    if (result != 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+                    while (true)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        uint result = WaitForSingleObject(child.Process, 0);
+                        if (result == 0) return;
+                        if (result != 258) throw new Win32Exception(Marshal.GetLastWin32Error());
+                        await Task.Delay(25, token);
+                    }
                 }
                 void Kill()
                 {

@@ -64,6 +64,21 @@ public sealed class TerminalScreenTests
     }
 
     [Fact]
+    public async Task Pseudo_terminal_exit_wait_obeys_cancellation_for_a_running_child()
+    {
+        string file = OperatingSystem.IsWindows() ? "BuildPane.FakeListener.exe" : "BuildPane.FakeListener";
+        await using var terminal = PseudoTerminal.Start(Path.Combine(AppContext.BaseDirectory, file), ["--terminal"], new Dictionary<string, string?>(), 100, 25);
+        await terminal.WaitAsync(text => text.Contains("TERMINAL READY", StringComparison.Ordinal), "terminal fixture readiness", TestContext.Current.CancellationToken);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => terminal.WaitForExitAsync(cancellation.Token).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.IsAssignableFrom<OperationCanceledException>(exception.InnerException);
+        Assert.Contains("TERMINAL READY", exception.Message);
+        Assert.False(terminal.HasExited);
+        await terminal.SendAsync("q");
+        Assert.Equal(0, await terminal.WaitForExitAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Pseudo_terminal_resolves_an_executable_from_path()
     {
         await using var terminal = PseudoTerminal.Start("dotnet", ["--version"], new Dictionary<string, string?>(), 80, 24);

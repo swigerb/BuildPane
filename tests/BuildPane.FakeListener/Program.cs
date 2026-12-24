@@ -1,5 +1,5 @@
+using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 
 string? scenario = Environment.GetEnvironmentVariable("FAKE_LISTENER_SCENARIO");
 string? stateDirectory = Environment.GetEnvironmentVariable("FAKE_LISTENER_STATE");
@@ -23,9 +23,16 @@ if (args is ["--terminal"])
         int width = Console.WindowWidth, height = Console.WindowHeight;
         if (!OperatingSystem.IsWindows())
         {
-            var size = new WindowSize();
-            if (Ioctl(0, OperatingSystem.IsMacOS() ? 0x40087468UL : 0x5413UL, ref size) == 0)
-                (width, height) = (size.Columns, size.Rows);
+            var start = new ProcessStartInfo("stty") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add("size");
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start stty.");
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new InvalidOperationException($"stty size exited {process.ExitCode}: {await error}");
+            string[] dimensions = (await output).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (dimensions.Length != 2 || !int.TryParse(dimensions[0], CultureInfo.InvariantCulture, out height) ||
+                !int.TryParse(dimensions[1], CultureInfo.InvariantCulture, out width)) throw new InvalidOperationException("Invalid stty size output.");
         }
         Console.WriteLine($"KEY:{key.KeyChar}:{width}x{height}");
         Console.Out.Flush();
@@ -236,9 +243,3 @@ catch (OperationCanceledException) when (stopping.IsCancellationRequested)
     Mark("interrupted");
     return exitOverride ?? 0;
 }
-
-[DllImport("libc", EntryPoint = "ioctl", SetLastError = true)]
-static extern int Ioctl(int descriptor, ulong request, ref WindowSize size);
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct WindowSize { public ushort Rows, Columns, XPixels, YPixels; }

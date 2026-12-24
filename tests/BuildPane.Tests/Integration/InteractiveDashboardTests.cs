@@ -74,7 +74,9 @@ public sealed class InteractiveDashboardTests
 
             await terminal.ResizeAsync(80, 24);
             await terminal.WaitAsync(text => text.Contains("Checkout", StringComparison.Ordinal) && text.Contains(attached ? "[Q]Detach" : "[Q]Quit", StringComparison.Ordinal) &&
-                text.Split('\n').Where(line => line.Contains("Runner first", StringComparison.Ordinal)).All(line => line.IndexOf('|', 1) is < 0 or < 90), "narrow dashboard", TestContext.Current.CancellationToken);
+                text.Split('\n').Any(line => line.Contains("Checkout", StringComparison.Ordinal) &&
+                    (line.LastIndexOf('|') >= 70 || line.LastIndexOf('│') >= 70)) &&
+                !text.Contains("Fleet / Host / Recent Runs", StringComparison.Ordinal), "narrow dashboard", TestContext.Current.CancellationToken);
             await terminal.ResizeAsync(160, 45);
             await terminal.WaitAsync(text => text.Contains("Checkout", StringComparison.Ordinal) && text.Contains("Fleet / Host / Recent Runs", StringComparison.Ordinal)
                 && text.Split('\n').Where(line => line.Contains("Runner first", StringComparison.Ordinal)).All(line =>
@@ -126,9 +128,13 @@ public sealed class InteractiveDashboardTests
                         }
                         finally
                         {
-                            if (!daemon.HasExited) daemon.Kill(true);
-                            await daemon.WaitForExitAsync(cleanup.Token);
-                            daemon.Dispose();
+                            try
+                            {
+                                if (!daemon.HasExited) daemon.Kill(true);
+                                using var killCleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                                await daemon.WaitForExitAsync(killCleanup.Token);
+                            }
+                            finally { daemon.Dispose(); }
                         }
                     }
                 }
