@@ -140,7 +140,9 @@ public sealed class HookManagerTests
             Directory.CreateDirectory(Path.GetDirectoryName(bundled)!);
             string systemNode = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
                 .Select(path => Path.Combine(path, OperatingSystem.IsWindows() ? "node.exe" : "node")).First(File.Exists);
-            File.Copy(systemNode, bundled);
+            // A copied Homebrew node can't find the libraries next to the original.
+            if (OperatingSystem.IsWindows()) File.Copy(systemNode, bundled);
+            else File.WriteAllText(bundled, $"#!/bin/sh\nexec '{systemNode}' \"$@\"\n");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(bundled, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             string original = Path.Combine(root, "policy's", "old.js");
             File.WriteAllText(original, "process.exit(9)");
