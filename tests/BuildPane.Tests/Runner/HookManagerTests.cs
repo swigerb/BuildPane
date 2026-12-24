@@ -17,7 +17,7 @@ public sealed class HookManagerTests
             var paths = new AppPaths(root);
             var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
             Directory.CreateDirectory(profile.InstallDirectory);
-            string old = Path.Combine(root, OperatingSystem.IsWindows() ? "old.ps1" : "old.sh");
+            string old = Path.Combine(root, OperatingSystem.IsWindows() ? "old's.ps1" : "old's.sh");
             File.WriteAllText(old, OperatingSystem.IsWindows() ? "exit 7\n" : "#!/bin/sh\nexit 7\n");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(old, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             File.WriteAllText(Path.Combine(profile.InstallDirectory, ".env"), "ACTIONS_RUNNER_HOOK_JOB_STARTED=" + old + "\n");
@@ -27,7 +27,7 @@ public sealed class HookManagerTests
             string content = File.ReadAllText(script);
             if (!OperatingSystem.IsWindows()) Assert.DoesNotContain("\r", content);
             ProcessResult result = await Execute(script);
-            Assert.Equal(7, result.ExitCode);
+            Assert.Equal(OperatingSystem.IsWindows() ? 1 : 7, result.ExitCode);
             Assert.Contains("BuildPane chained hook failed", result.StandardError + result.StandardOutput);
             Assert.NotEmpty(Directory.GetFiles(Path.Combine(paths.EventsDirectory, profile.Id), "*.json"));
         }
@@ -64,9 +64,92 @@ public sealed class HookManagerTests
             }
             File.WriteAllText(script, HookScripts.Script(profile, queue, HookEventKind.JobStarted, scenario == "no-hook" ? null : original, ignore));
             ProcessResult result = await Execute(script);
-            Assert.True(expected == result.ExitCode, $"Expected {expected}; got {result.ExitCode}: {result.StandardOutput}\n{result.StandardError}");
+            int actual = OperatingSystem.IsWindows() && scenario == "fail" && !ignore ? 1 : expected;
+            Assert.True(actual == result.ExitCode, $"Expected {actual}; got {result.ExitCode}: {result.StandardOutput}\n{result.StandardError}");
             if (scenario == "pass") Assert.Contains("PASS", result.StandardOutput);
             if (scenario == "missing") Assert.Contains("BuildPane chained hook is missing", result.StandardOutput + result.StandardError);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("false\nprintf 'allowed\\n'", 1)]
+    [InlineData("[[ 1 == 1 ]]\nprintf 'bash\\n'", 0)]
+    public async Task Shell_hooks_match_runner_bash_semantics_even_without_executable_bit(string contents, int expected)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(Path.Combine(root, "policy's"));
+        try
+        {
+            var profile = Profile(root);
+            string original = Path.Combine(root, "policy's", "old.sh");
+            File.WriteAllText(original, contents);
+            File.SetUnixFileMode(original, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            string wrapper = Path.Combine(root, "wrapper.sh");
+            File.WriteAllText(wrapper, HookScripts.Script(profile, Path.Combine(root, "queue"), HookEventKind.JobStarted, original));
+            ProcessResult direct = await Execute(original);
+            ProcessResult chained = await Execute(wrapper);
+            Assert.Equal(expected, direct.ExitCode);
+            Assert.Equal(direct.ExitCode, chained.ExitCode);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("cmd /c exit 1\nWrite-Host ok", 0)]
+    [InlineData("cmd /c exit 3", 0)]
+    [InlineData("Get-Item (Join-Path $env:TEMP 'buildpane-missing-hook-test-item')\nWrite-Host ok", 0)]
+    [InlineData("Write-Error bad", 0)]
+    [InlineData("exit 7", 1)]
+    [InlineData("throw 'bad'", 1)]
+    [InlineData("exit -1", 1)]
+    [InlineData("cmd /c exit 1\nexit 0", 0)]
+    public async Task PowerShell_hooks_match_direct_runner_command_and_quote_apostrophes(string contents, int expected)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(Path.Combine(root, "policy's"));
+        try
+        {
+            var profile = Profile(root);
+            string original = Path.Combine(root, "policy's", "old.ps1");
+            File.WriteAllText(original, contents);
+            string wrapper = Path.Combine(root, "wrapper.ps1");
+            File.WriteAllText(wrapper, HookScripts.Script(profile, Path.Combine(root, "queue"), HookEventKind.JobStarted, original));
+            foreach (string shell in new[] { "pwsh", "powershell.exe" })
+            {
+                ProcessResult direct = await Execute(original, shell);
+                ProcessResult chained = await Execute(wrapper, shell);
+                Assert.Equal(expected, direct.ExitCode);
+                Assert.Equal(direct.ExitCode, chained.ExitCode);
+            }
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task JavaScript_hook_uses_the_bundled_node_and_preserves_its_exit()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(Path.Combine(root, "policy's"));
+        try
+        {
+            var profile = Profile(root);
+            string bundled = Path.Combine(root, "externals", "node24", "bin", OperatingSystem.IsWindows() ? "node.exe" : "node");
+            Directory.CreateDirectory(Path.GetDirectoryName(bundled)!);
+            string systemNode = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+                .Select(path => Path.Combine(path, OperatingSystem.IsWindows() ? "node.exe" : "node")).First(File.Exists);
+            File.Copy(systemNode, bundled);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(bundled, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            string original = Path.Combine(root, "policy's", "old.js");
+            File.WriteAllText(original, "process.exit(9)");
+            string wrapper = Path.Combine(root, OperatingSystem.IsWindows() ? "wrapper.ps1" : "wrapper.sh");
+            File.WriteAllText(wrapper, HookScripts.Script(profile, Path.Combine(root, "queue"), HookEventKind.JobStarted, original));
+            ProcessResult direct = await new ProcessRunner().RunAsync(new(bundled, [original]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+            ProcessResult chained = await Execute(wrapper);
+            Assert.Equal(9, direct.ExitCode);
+            Assert.Equal(direct.ExitCode, chained.ExitCode);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
@@ -95,6 +178,9 @@ public sealed class HookManagerTests
             Assert.Equal(HookInstallState.Outdated, (await manager.GetStatusAsync(profile, TestContext.Current.CancellationToken)).State);
             Assert.Equal(HookInstallState.Installed, (await manager.RefreshAsync(profile, TestContext.Current.CancellationToken)).State);
             Assert.NotEqual(legacy, File.ReadAllText(start));
+            File.WriteAllText(start, HookScripts.Script(profile, queue, HookEventKind.JobStarted, original, previous: true));
+            Assert.Equal(HookInstallState.Outdated, (await manager.GetStatusAsync(profile, TestContext.Current.CancellationToken)).State);
+            Assert.Equal(HookInstallState.Installed, (await manager.RefreshAsync(profile, TestContext.Current.CancellationToken)).State);
             Assert.Equal(start, RunnerEnvFile.Get(RunnerEnvFile.Read(profile.InstallDirectory), RunnerEnvFile.Started));
             await config.UpdateAsync(value => value with { Hooks = new() { IgnoreChainedHookExitCode = true } }, TestContext.Current.CancellationToken);
             Assert.Equal(HookInstallState.Outdated, (await manager.GetStatusAsync(profile, TestContext.Current.CancellationToken)).State);
@@ -140,18 +226,48 @@ public sealed class HookManagerTests
     }
 
     [Fact]
-    public async Task Fleet_refreshes_hooks_before_starting_supervision()
+    public async Task Fleet_reports_refresh_failure_and_starts_every_runner()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
         try
         {
             var paths = new AppPaths(root);
             var config = new JsonConfigStore(paths);
-            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            var first = new RunnerProfile { Id = "first", Name = "First", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "first") };
+            var second = first with { Id = "second", Name = "Second", InstallDirectory = Path.Combine(root, "second") };
+            await config.UpdateAsync(value => value with { Runners = [first, second] }, TestContext.Current.CancellationToken);
+            var processes = new RecordingProcesses();
+            var services = RunnerSupervisorTests.Services(paths) with { Processes = processes };
+            var hooks = new FailingRefresh();
+            await using var fleet = new BuildPane.Runner.Supervision.RunnerFleet(config, services, hooks);
+            await fleet.StartAsync(TestContext.Current.CancellationToken);
+            await processes.Both.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.Equal(["first", "second"], hooks.Attempts);
+            Assert.Equal(new[] { first.InstallDirectory, second.InstallDirectory }.Order(), processes.Started.Order());
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            await foreach (LogEntry entry in services.Log.SubscribeAsync(timeout.Token))
+                if (entry.RunnerId == "first" && entry.Text.Contains("Could not refresh job hooks", StringComparison.Ordinal))
+                { Assert.Contains("refreshed before listener", entry.Text); break; }
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Fleet_propagates_refresh_cancellation()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            var profile = Profile(Path.Combine(root, "runner"));
             await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
-            await using var fleet = new BuildPane.Runner.Supervision.RunnerFleet(config, RunnerSupervisorTests.Services(paths), new FailingRefresh());
-            InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(() => fleet.StartAsync(TestContext.Current.CancellationToken));
-            Assert.Equal("refreshed before listener", error.Message);
+            var processes = new RecordingProcesses();
+            var services = RunnerSupervisorTests.Services(paths) with { Processes = processes };
+            await using var fleet = new BuildPane.Runner.Supervision.RunnerFleet(config, services, new CanceledRefresh());
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fleet.StartAsync(TestContext.Current.CancellationToken));
+            Assert.Empty(processes.Started);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
@@ -195,21 +311,45 @@ public sealed class HookManagerTests
 
     private sealed class FailingRefresh : IHookManager
     {
+        internal List<string> Attempts { get; } = [];
         public Task<HookStatus> InstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<HookStatus> RefreshAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new InvalidOperationException("refreshed before listener");
+        public Task<HookStatus> RefreshAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
+        { Attempts.Add(profile.Id); return profile.Id == "first" ? throw new InvalidOperationException("refreshed before listener") : Task.FromResult(new HookStatus(HookInstallState.Installed)); }
         public Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<HookStatus> GetStatusAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private static async Task<ProcessResult> Execute(string script)
+    private sealed class RecordingProcesses : IProcessRunner
+    {
+        internal List<string> Started { get; } = [];
+        internal TaskCompletionSource Both { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IManagedProcess Start(ProcessSpec spec)
+        { lock (Started) { Started.Add(spec.WorkingDirectory!); if (Started.Count == 2) Both.TrySetResult(); } throw new InvalidOperationException("listener launched"); }
+        public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
+    }
+
+    private sealed class CanceledRefresh : IHookManager
+    {
+        public Task<HookStatus> InstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<HookStatus> RefreshAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new OperationCanceledException(cancellationToken);
+        public Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<HookStatus> GetStatusAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private static RunnerProfile Profile(string root) => new() { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = root };
+
+    private static async Task<ProcessResult> Execute(string script, string? shell = null)
     {
         var processes = new ProcessRunner();
         if (OperatingSystem.IsWindows())
         {
-            try { return await processes.RunAsync(new("pwsh", ["-NoProfile", "-File", script]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken); }
-            catch (System.ComponentModel.Win32Exception) { return await processes.RunAsync(new("powershell.exe", ["-NoProfile", "-File", script]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken); }
+            string command = ". '" + script.Replace("'", "''", StringComparison.Ordinal) + "'";
+            if (shell is not null) return await processes.RunAsync(new(shell, ["-NoProfile", "-command", command]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+            try { return await processes.RunAsync(new("pwsh", ["-NoProfile", "-command", command]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken); }
+            catch (System.ComponentModel.Win32Exception) { return await processes.RunAsync(new("powershell.exe", ["-NoProfile", "-command", command]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken); }
         }
-        try { return await processes.RunAsync(new("bash", [script]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken); }
-        catch (System.ComponentModel.Win32Exception) { return await processes.RunAsync(new("sh", [script]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken); }
+        try { return await processes.RunAsync(new("bash", ["-e", script]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken); }
+        catch (System.ComponentModel.Win32Exception) { return await processes.RunAsync(new("sh", ["-e", script]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken); }
     }
 }

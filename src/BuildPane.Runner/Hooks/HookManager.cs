@@ -139,6 +139,8 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConf
 
     private static bool IsOwned(string contents, RunnerProfile profile, string queue, HookEventKind kind, string? original) =>
         contents == HookScripts.Script(profile, queue, kind, original, legacy: true) ||
+        contents == HookScripts.Script(profile, queue, kind, original, previous: true) ||
+        contents == HookScripts.Script(profile, queue, kind, original, true, previous: true) ||
         contents == HookScripts.Script(profile, queue, kind, original) ||
         contents == HookScripts.Script(profile, queue, kind, original, true);
 
