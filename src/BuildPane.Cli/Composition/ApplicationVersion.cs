@@ -13,6 +13,6 @@ internal static class ApplicationVersion
         string executable = Environment.ProcessPath ?? "dotnet";
         string name = Path.GetFileNameWithoutExtension(executable);
         return name.Equals("dotnet", StringComparison.OrdinalIgnoreCase)
-            ? new(executable, [typeof(ApplicationVersion).Assembly.Location]) : new(executable, []);
+            ? new(executable, [Path.Combine(AppContext.BaseDirectory, typeof(ApplicationVersion).Assembly.GetName().Name + ".dll")]) : new(executable, []);
     }
 }
