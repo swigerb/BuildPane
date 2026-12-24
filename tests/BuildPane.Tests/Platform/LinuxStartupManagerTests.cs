@@ -15,6 +15,9 @@ public sealed class LinuxStartupManagerTests
         Assert.Contains("TimeoutStopSec=45", unit);
         Assert.Contains("Restart=on-failure", unit);
         Assert.Contains("RestartSec=2", unit);
+        Assert.Contains("RestartPreventExitStatus=78", unit);
+        Assert.Contains("StartLimitIntervalSec=60", unit);
+        Assert.Contains("StartLimitBurst=5", unit);
         Assert.Contains("Environment=\"BUILDPANE_SERVICE=1\"", unit);
         Assert.Contains("WantedBy=default.target", unit);
         Assert.Equal(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOTNET_ROOT")), unit.Contains("Environment=\"DOTNET_ROOT=", StringComparison.Ordinal));

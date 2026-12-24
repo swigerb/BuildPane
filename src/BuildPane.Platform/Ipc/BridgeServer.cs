@@ -68,7 +68,8 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                 lock (gate) current = [.. clients];
                 try
                 {
-                    await Task.WhenAll(current.Select(x => x.CloseAsync(BridgeProtocol.ShutdownReason)));
+                    string reason = source.Completion.IsCompletedSuccessfully ? source.Completion.Result ?? BridgeProtocol.ShutdownReason : BridgeProtocol.FailureReason;
+                    await Task.WhenAll(current.Select(x => x.CloseAsync(reason)));
                 }
                 finally
                 {

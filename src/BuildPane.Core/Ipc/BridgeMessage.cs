@@ -12,6 +12,7 @@ public static class BridgeProtocol
     public const int MaxClientFrameBytes = 64 * 1024;
     public const int MaxServerFrameBytes = 4 * 1024 * 1024;
     public const string ShutdownReason = "The daemon is shutting down.";
+    public const string FailureReason = "The daemon stopped unexpectedly.";
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]

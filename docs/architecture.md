@@ -163,6 +163,8 @@ Whoever supervises, a daemon or a local `watch`, holds an operating system lock 
 
 With `start --watch`, closing the terminal never stops a build.
 
+On Linux and macOS a managed `daemon` waits beside an existing daemon and discards its logs. Only a requested shutdown exits successfully; a disconnect or daemon error exits nonzero so the service can take over. Invalid configuration is logged and does not restart repeatedly: Linux excludes exit 78 from restarts, and macOS exits successfully to stop relaunching. Fix the configuration and start the service again. Linux also limits rapid restart attempts; macOS throttles relaunches.
+
 ## Job information
 
 | Source | Provides |

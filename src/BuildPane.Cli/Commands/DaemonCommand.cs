@@ -9,13 +9,15 @@ namespace BuildPane.Cli.Commands;
 
 public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log, bool? service = null) : BuildPaneCommand<WatchSettings>(outputService)
 {
+    internal const int ConfigurationExitCode = 78;
+
     protected override async Task<int> RunAsync(WatchSettings settings, CancellationToken cancellationToken)
     {
+        bool managed = service ?? Environment.GetEnvironmentVariable("BUILDPANE_SERVICE") == "1";
         var current = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), cancellationToken);
         if (current.Status == BridgeConnectStatus.Connected)
         {
             await using IDashboardSource existing = current.Source!;
-            bool managed = service ?? Environment.GetEnvironmentVariable("BUILDPANE_SERVICE") == "1";
             if (!managed)
                 throw new BuildPaneException("A daemon is already running.");
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -23,7 +25,7 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
             try
             {
                 string? reason = await existing.Completion.WaitAsync(cancellationToken);
-                if (reason is not null && reason != BridgeProtocol.ShutdownReason) throw new BuildPaneException(reason);
+                if (reason != BridgeProtocol.ShutdownReason) throw new BuildPaneException(string.IsNullOrWhiteSpace(reason) ? BridgeProtocol.FailureReason : reason);
             }
             finally
             {
@@ -56,6 +58,14 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
                 catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
             }
         }, cancellationToken);
+        }
+        catch (ConfigException error)
+        {
+            log.Publish(null, LogSource.BuildPane, LogSeverity.Error, error.Message);
+            Output.ErrorLine(error.Message);
+            if (!managed) return 1;
+            // launchd has no exit-status exclusions; zero is the only non-restarting exit.
+            return OperatingSystem.IsMacOS() ? 0 : ConfigurationExitCode;
         }
         catch (Exception error) when (error is BuildPaneException or IOException or UnauthorizedAccessException)
         {
