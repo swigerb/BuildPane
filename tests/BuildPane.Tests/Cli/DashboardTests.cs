@@ -555,6 +555,83 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void History_selection_and_highlight_follow_identity_when_new_runs_are_prepended()
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution selected = snapshot.RecentRuns[0] with { JobName = "run-42", RunId = 42 };
+        JobExecution next = snapshot.RecentRuns[1] with { JobName = "run-43", RunId = 43 };
+        snapshot = snapshot with { RecentRuns = [selected, next] };
+        var view = new DashboardViewState();
+        view.ToggleHistory();
+        view.SyncHistory(snapshot);
+        Assert.Same(selected, view.SelectHistory(snapshot));
+        view.EscapeHistory();
+        JobExecution newest = selected with { Id = Guid.NewGuid(), JobName = "run-99", RunId = 99 };
+        snapshot = snapshot with { RecentRuns = [newest, selected, next] };
+        view.SyncHistory(snapshot);
+        Assert.Equal(1, view.HistoryIndex);
+        string frame = Frame(snapshot, view, 80, 24);
+        Assert.Contains(">✓ octo/api  run-42", frame);
+        Assert.DoesNotContain(">✓ octo/api  run-99", frame);
+        Assert.Same(selected, view.SelectHistory(snapshot));
+        Assert.Equal(selected.Id, view.HistorySelection);
+        Assert.Same(selected, view.SelectedHistoryJob(snapshot));
+        Assert.Equal(42, view.SelectedHistoryJob(snapshot)?.RunId);
+        snapshot = snapshot with { RecentRuns = [newest, next] };
+        Assert.Same(selected, view.SelectedHistoryJob(snapshot));
+        view.EscapeHistory();
+        Assert.Same(selected, view.SelectedHistoryJob(snapshot, selected.Id));
+    }
+
+    [Fact]
+    public async Task Refreshed_selection_reruns_its_identity_and_overlapping_requests_report_only_on_their_own_runs()
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution first = snapshot.RecentRuns[1] with { JobName = "first-run", RunId = 42 };
+        JobExecution second = snapshot.RecentRuns[0] with { JobName = "second-run", RunId = 43 };
+        snapshot = snapshot with { RecentRuns = [first, second] };
+        var source = new FakeSource(DashboardMode.Attached) { Value = snapshot };
+        var history = new History { Jobs = [first, second] };
+        var processes = new RerunProcesses { Failure = "first failure" };
+        var rerun = new RerunService(history, new Config(new()), new RerunGitHub(), processes, new SecretRedactor());
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys();
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time, history: history, rerun: rerun).RunAsync(TestContext.Current.CancellationToken);
+        keys.Add('h');
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Failing step: unknown", StringComparison.Ordinal); });
+        keys.Add('x');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Rerun failed jobs?", StringComparison.Ordinal); });
+        JobExecution newest = first with { Id = Guid.NewGuid(), JobName = "newest-run", RunId = 99 };
+        source.Value = snapshot with { RecentRuns = [newest, first, second] };
+        keys.Add('y');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return processes.Calls == 1; });
+        Assert.Equal(["run", "rerun", "42", "--failed", "--repo", "octo/api"], processes.Spec!.Arguments);
+        keys.Add(ConsoleKey.Escape);
+        keys.Add(ConsoleKey.DownArrow);
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("second-run", StringComparison.Ordinal); });
+        keys.Add('x');
+        keys.Add('y');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Another rerun is already in progress", StringComparison.Ordinal); });
+        Assert.Equal(1, processes.Calls);
+        int start = console.Output.Length;
+        processes.Release.TrySetResult();
+        await processes.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Length > start; });
+        Assert.DoesNotContain("first failure", console.Output[start..]);
+        keys.Add(ConsoleKey.Escape);
+        keys.Add(ConsoleKey.UpArrow);
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("first failure", StringComparison.Ordinal); });
+        Assert.Equal(1, processes.Calls);
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public void Log_buffer_freezes_filters_and_drops_oldest_without_mutating_frames()
     {
         var buffer = new LogBuffer(3);
@@ -1194,12 +1271,15 @@ public sealed class DashboardTests
     {
         internal int Calls { get; private set; }
         internal ProcessSpec? Spec { get; private set; }
+        internal string? Failure { get; set; }
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default)
         {
             Calls++; Spec = spec;
             await Release.Task.WaitAsync(cancellationToken);
-            return new(0, "", "");
+            Completed.TrySetResult();
+            return new(Failure is null ? 0 : 1, "", Failure ?? "");
         }
         public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
         public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();

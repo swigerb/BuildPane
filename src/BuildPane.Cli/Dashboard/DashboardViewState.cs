@@ -16,12 +16,15 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public string? HistoryError { get; private set; }
     public bool HistoryConfirm { get; private set; }
     public int HistoryOffset { get; private set; }
-    public string? HistoryAction { get; private set; }
+    public string? HistoryAction => HistorySelection is { } id && historyActions.TryGetValue(id, out string? action) ? action : null;
     public bool HelpOpen { get; private set; }
     public string? Notice { get; private set; }
     public string? PersistentNotice { get; private set; }
     private DateTimeOffset? noticeUntil;
     private DateTimeOffset? noticeStarted;
+    private Guid? historyAnchor;
+    private readonly Dictionary<Guid, JobExecution> historyJobs = [];
+    private readonly Dictionary<Guid, string> historyActions = [];
     public void ExpireNotice(DateTimeOffset now) { if (noticeUntil is not null && now >= noticeUntil) { Notice = null; noticeUntil = null; } }
     public LogBuffer Logs { get; } = new(logBufferLines);
 
@@ -66,8 +69,25 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public void ToggleHistory()
     {
         HistoryOpen = !HistoryOpen;
-        if (HistoryOpen) HistoryIndex = 0;
-        else ClearHistory();
+        if (HistoryOpen) { HistoryIndex = 0; historyAnchor = null; }
+        else { ClearHistory(); historyAnchor = null; HistoryIndex = 0; }
+    }
+
+    public int HistoryIndexFor(DashboardSnapshot snapshot)
+    {
+        if (historyAnchor is { } id)
+        {
+            for (int index = 0; index < snapshot.RecentRuns.Count; index++)
+                if (snapshot.RecentRuns[index].Id == id) return index;
+        }
+        return Math.Clamp(HistoryIndex, 0, Math.Max(0, snapshot.RecentRuns.Count - 1));
+    }
+
+    public void SyncHistory(DashboardSnapshot snapshot)
+    {
+        if (!HistoryOpen) return;
+        HistoryIndex = HistoryIndexFor(snapshot);
+        if (HistorySelection is null && snapshot.RecentRuns.Count > 0) historyAnchor = snapshot.RecentRuns[HistoryIndex].Id;
     }
 
     public void MoveHistory(DashboardSnapshot snapshot, int delta)
@@ -79,16 +99,19 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
             return;
         }
         if (snapshot.RecentRuns.Count == 0) return;
-        HistoryIndex = Math.Clamp(HistoryIndex + delta, 0, snapshot.RecentRuns.Count - 1);
+        HistoryIndex = Math.Clamp(HistoryIndexFor(snapshot) + delta, 0, snapshot.RecentRuns.Count - 1);
         ClearHistory();
+        historyAnchor = snapshot.RecentRuns[HistoryIndex].Id;
     }
 
     public JobExecution? SelectHistory(DashboardSnapshot snapshot)
     {
         if (snapshot.RecentRuns.Count == 0) return null;
-        HistoryIndex = Math.Clamp(HistoryIndex, 0, snapshot.RecentRuns.Count - 1);
+        HistoryIndex = HistoryIndexFor(snapshot);
         JobExecution selected = snapshot.RecentRuns[HistoryIndex];
         HistorySelection = selected.Id;
+        historyAnchor = selected.Id;
+        historyJobs[selected.Id] = selected;
         HistoryDetail = null;
         HistoryError = null;
         HistoryLoading = true;
@@ -97,16 +120,27 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         return selected;
     }
 
+    public JobExecution? SelectedHistoryJob(DashboardSnapshot snapshot, Guid? id = null)
+    {
+        Guid? selection = id ?? HistorySelection;
+        if (selection is null) return null;
+        if (HistoryDetail?.Id == selection) return HistoryDetail;
+        JobExecution? job = snapshot.RecentRuns.FirstOrDefault(job => job.Id == selection);
+        return job ?? (historyJobs.TryGetValue(selection.Value, out job) ? job : null);
+    }
+
     public void SetHistoryDetail(Guid id, JobExecution? job, string? error = null)
     {
         if (HistorySelection != id) return;
+        if (job is not null && job.Id != id) { job = null; error = "History did not match this run."; }
         HistoryDetail = job;
+        if (job is not null) historyJobs[id] = job;
         HistoryError = error;
         HistoryLoading = false;
     }
 
     public void SetHistoryConfirmation(bool value) => HistoryConfirm = value;
-    public void SetHistoryAction(string? value) => HistoryAction = value;
+    public void SetHistoryAction(Guid id, string value) => historyActions[id] = value;
 
     public bool EscapeHistory()
     {
@@ -124,7 +158,6 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         HistoryError = null;
         HistoryConfirm = false;
         HistoryOffset = 0;
-        HistoryAction = null;
     }
     public void ToggleHelp() => HelpOpen = !HelpOpen;
 
