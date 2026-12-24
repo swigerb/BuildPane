@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using BuildPane.Cli.Commands;
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using BuildPane.Core.Redaction;
@@ -216,6 +217,52 @@ public sealed class DashboardTests
         Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
     }
 
+    [Theory]
+    [InlineData(69.9, "Green")]
+    [InlineData(70, "Yellow")]
+    [InlineData(89.9, "Yellow")]
+    [InlineData(90, "Red")]
+    public void Resource_thresholds_are_consistent_at_the_edges(double percent, string color)
+    {
+        Assert.Equal(color.ToLowerInvariant(), Display.ResourceColor(percent).ToString());
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(100, 30)]
+    [InlineData(160, 45)]
+    public void Disk_used_percentage_and_low_warning_are_visible_at_terminal_sizes(int width, int height)
+    {
+        var snapshot = Snapshot("idle") with { Host = new() { SampledAt = Now, CpuPercent = 69.9, MemoryUsedBytes = 70, MemoryTotalBytes = 100,
+            Disks = [new("work", 48, 100, true) { WorkBytes = 4_500_000_000 }] } };
+        string output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.All(output.Split('\n', StringSplitOptions.RemoveEmptyEntries), line => Assert.True(new Segment(line.TrimEnd('\r')).CellCount() <= width));
+        if (width >= 100)
+        {
+            Assert.Contains("69.9%", output);
+            Assert.Contains("70%", output);
+            Assert.Contains(width == 160 ? "52% used" : "52%", output);
+            Assert.Contains("48 B free", output);
+            Assert.Contains("! LOW", output);
+            Assert.Contains("4.2 GiB", output);
+        }
+        else
+        {
+            Assert.Contains("Disk 52% used", output);
+            Assert.Contains("!", output);
+            Assert.Contains("_work: 4.2 GiB", output);
+        }
+        snapshot = snapshot with { Host = snapshot.Host with { Disks = [new("work", 48, 100, false)] } };
+        output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.Contains("unavailable", output);
+        Assert.DoesNotContain("0 B", output);
+        snapshot = snapshot with { Host = snapshot.Host with { Disks = [] } };
+        output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.DoesNotContain("0% used", output);
+        Assert.Contains("Disk", output);
+        Assert.Contains("--", output);
+    }
+
     [Fact]
     public void Active_step_stays_visible_when_the_window_is_small()
     {
@@ -258,6 +305,82 @@ public sealed class DashboardTests
         snapshot = snapshot with { Runners = [runners[0]] };
         output = Frame(snapshot, new(), 160, 45);
         Assert.Contains(" > runner-01", output);
+    }
+
+    [Theory]
+    [InlineData(100, 30)]
+    [InlineData(120, 30)]
+    [InlineData(160, 45)]
+    public void Fleet_keeps_focus_id_icon_and_job_when_repository_and_job_are_long(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState runner = snapshot.Runners[0] with { RunnerId = "desktop-payments" };
+        runner = runner with { CurrentJob = runner.CurrentJob! with { Repository = "contoso-engineering/payments-service",
+            JobName = "build-and-test (windows-latest)" } };
+        snapshot = snapshot with { Runners = [runner, snapshot.Runners[1], snapshot.Runners[2]] };
+        var view = new DashboardViewState();
+        view.CycleRunner(snapshot);
+        string[] lines = Frame(snapshot, view, width, height).Split('\n');
+        string line = Assert.Single(lines, line => line.Contains("desktop-payments", StringComparison.Ordinal));
+        Assert.Contains(" > desktop-payments ⚙ ", line);
+        Assert.Contains("build-and-test", line);
+        Assert.DoesNotContain("contoso-engineering/payments-service/build-and-test", line);
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(100, 30)]
+    [InlineData(120, 30)]
+    [InlineData(160, 45)]
+    public void Job_keeps_complete_run_number_after_long_elapsed_and_wide_names(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob! with { JobName = "長いジョブ名を使う検証と配信のための作業を繰り返して品質を確かめる詳細な確認と実行と公開の確認😀",
+            StartedAt = Now.AddHours(-1).AddMinutes(-10), AverageDuration = TimeSpan.FromMinutes(95), RunNumber = 1234, RunId = 5678 };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job }], RecentRuns = [] };
+        string[] lines = Frame(snapshot, new(), width, height).Split('\n');
+        string line = Assert.Single(lines, line => line.Contains("Job:", StringComparison.Ordinal));
+        Assert.Contains("1:10:00", line);
+        Assert.Contains("#1234", line);
+        Assert.Contains("長い", line);
+        Assert.DoesNotContain("�", line);
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+        var ansi = new TestConsole().Width(width).Height(height).SupportsAnsi(true).SupportsUnicode(true).EmitAnsiSequences();
+        ansi.Profile.Capabilities.Links = true;
+        ansi.Write(DashboardView.Render(snapshot, new(), width, height, Now));
+        Assert.Contains("#1234", ansi.Output);
+        Assert.Contains("https://github.com/octo/api/actions/runs/5678", ansi.Output);
+        job = job with { JobName = "a-very-long-ascii-job-name-that-must-not-hide-the-run-number" };
+        lines = Frame(snapshot with { Runners = [runner with { CurrentJob = job }] }, new(), width, height).Split('\n');
+        line = Assert.Single(lines, line => line.Contains("Job:", StringComparison.Ordinal));
+        Assert.Contains("#1234", line);
+        Assert.Contains("1:10:00", line);
+    }
+
+    [Fact]
+    public void Job_name_shortening_preserves_whole_terminal_graphemes()
+    {
+        Assert.Equal("A😀…", BuildPane.Cli.Dashboard.Panes.PaneContent.Shorten("A😀BC", 4));
+        Assert.Equal("A…", BuildPane.Cli.Dashboard.Panes.PaneContent.Shorten("A😀BC", 3));
+        Assert.Equal("A…", BuildPane.Cli.Dashboard.Panes.PaneContent.Shorten("A😀B", 2));
+        Assert.Equal("e\u0301…", BuildPane.Cli.Dashboard.Panes.PaneContent.Shorten("e\u0301BCD", 2));
+    }
+
+    [Fact]
+    public void Job_drops_average_before_a_large_run_number_in_a_narrow_pane()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob! with { JobName = "long-job-name-for-narrow-pane", StartedAt = Now.AddHours(-1).AddMinutes(-10),
+            AverageDuration = TimeSpan.FromHours(10000), RunNumber = long.MaxValue };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job }] };
+        string line = Assert.Single(Frame(snapshot, new(), 60, 24).Split('\n'), line => line.Contains("Job:", StringComparison.Ordinal));
+        Assert.Contains("1:10:00", line);
+        Assert.Contains("#9223372036854775807", line);
+        Assert.Contains("long-job", line);
+        Assert.DoesNotContain("avg", line);
     }
 
     [Fact]
@@ -456,6 +579,8 @@ public sealed class DashboardTests
         Assert.Contains("Select a runner", view.Notice);
         view.CycleRunner(snapshot);
         view.CycleRunner(snapshot);
+        DashboardSnapshot replaced = snapshot with { Runners = [snapshot.Runners[0], snapshot.Runners[1] with { RunnerId = "third" }] };
+        Assert.Empty(new HotkeyController(new FakeKeys('d')).Poll(replaced, view));
         DashboardCommand pause = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
         Assert.Equal(DashboardCommandKind.PauseRunner, pause.Kind);
         Assert.Equal("second", pause.RunnerId);

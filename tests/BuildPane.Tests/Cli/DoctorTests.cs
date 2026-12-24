@@ -80,10 +80,14 @@ public sealed class DoctorTests
         Assert.Equal(DoctorSeverity.Warning, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
         hooks.Status = new HookStatus(HookInstallState.Damaged);
         Assert.Equal(DoctorSeverity.Failed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
-        hooks.Status = new HookStatus(HookInstallState.Installed, true);
+        hooks.Status = new HookStatus(HookInstallState.Installed, true, "Existing hooks are chained; their failures block jobs (hooks.ignoreChainedHookExitCode=false).");
         DoctorResult chained = await check.CheckAsync(TestContext.Current.CancellationToken);
         Assert.Equal(DoctorSeverity.Warning, chained.Severity);
-        Assert.Contains("no longer block jobs", chained.Message);
+        Assert.Contains("failures block jobs", chained.Message);
+        hooks.Status = new HookStatus(HookInstallState.Outdated, false, "BuildPane-owned hook scripts are outdated");
+        DoctorResult outdated = await check.CheckAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(DoctorSeverity.Warning, outdated.Severity);
+        Assert.Contains("outdated", outdated.Message);
     }
 
     [Fact]
@@ -150,6 +154,24 @@ public sealed class DoctorTests
         config.DefaultDirectory = Path.Combine(root, "custom-runners");
         Assert.Equal(DoctorSeverity.Passed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
         Assert.Equal([config.DefaultDirectory], metrics.Paths);
+    }
+
+    [Fact]
+    public async Task Work_size_reports_total_and_unavailable_without_failing()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            var config = new FakeConfig(root);
+            var check = new WorkFolderChecks(config);
+            Assert.Equal(DoctorSeverity.Warning, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+            Directory.CreateDirectory(Path.Combine(root, "_work"));
+            File.WriteAllText(Path.Combine(root, "_work", "file"), "12345");
+            var result = await check.CheckAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(DoctorSeverity.Passed, result.Severity);
+            Assert.Contains("5 B", result.Message);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
     private sealed class FakeCheck(string name, Func<DoctorResult> action) : IDoctorCheck

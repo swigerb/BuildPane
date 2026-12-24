@@ -3,7 +3,7 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Runner.Supervision;
 
-public sealed class RunnerFleet(IConfigStore config, SupervisorServices services) : IRunnerFleet
+public sealed class RunnerFleet(IConfigStore config, SupervisorServices services, IHookManager? hooks = null) : IRunnerFleet
 {
     private readonly List<IRunnerSupervisor> runners = [];
     private readonly object gate = new();
@@ -31,7 +31,17 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         }
         IRunnerSupervisor[] current;
         lock (gate) current = runners.ToArray();
-        foreach (IRunnerSupervisor runner in current) await runner.StartAsync(cancellationToken);
+        foreach (IRunnerSupervisor runner in current)
+        {
+            if (hooks is not null)
+            {
+                try { await hooks.RefreshAsync(runner.Profile, cancellationToken); }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                { services.Log.Publish(runner.Profile.Id, LogSource.BuildPane, LogSeverity.Warning, "Could not refresh job hooks; starting with existing scripts: " + services.Redactor.Redact(error.Message)); }
+            }
+            await runner.StartAsync(cancellationToken);
+        }
     }
 
     public async Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)
