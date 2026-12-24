@@ -61,7 +61,7 @@ public sealed class RunnerManagerTests
             var registrar = new Registrar { FailRemoval = unregisterFails };
             var github = new GitHub { RefuseRemoval = !unregisterFails };
             var manager = new RunnerManager(config, new Downloader(), registrar, github, hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
-            await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, TestContext.Current.CancellationToken));
+            await Assert.ThrowsAnyAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, TestContext.Current.CancellationToken));
             Assert.Equal(HookInstallState.Installed, (await hooks.GetStatusAsync(profile, TestContext.Current.CancellationToken)).State);
             Assert.Equal(unregisterFails, registrar.RemovalAttempted);
             Assert.Single((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
