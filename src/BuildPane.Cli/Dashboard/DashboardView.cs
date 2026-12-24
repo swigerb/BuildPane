@@ -14,6 +14,7 @@ public static class DashboardView
         snapshot = snapshot with { CapturedAt = now };
         view.StampNotice(now);
         view.ExpireNotice(now);
+        view.SyncHistory(snapshot);
         int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
         int footerHeight = height > headerHeight ? 1 : 0;
         int remaining = height - headerHeight - footerHeight;
@@ -33,7 +34,7 @@ public static class DashboardView
             }
             else if (view.HistoryOpen)
             {
-                main.Update(HistoryPane.Render(snapshot, mainHeight, width, view.MinuteMultipliers));
+                main.Update(HistoryPane.Render(snapshot, view, mainHeight, width));
             }
             else if (width >= 100)
             {

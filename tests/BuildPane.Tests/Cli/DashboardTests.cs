@@ -7,6 +7,7 @@ using BuildPane.Cli.Dashboard;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Core.Redaction;
 using Microsoft.Extensions.Time.Testing;
 using Spectre.Console;
 using Spectre.Console.Rendering;
@@ -678,6 +679,158 @@ public sealed class DashboardTests
         }
     }
 
+    [Theory]
+    [InlineData(60, 20)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void History_selects_failed_runs_renders_details_and_keeps_log_keys_when_closed(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution failed = snapshot.RecentRuns[1] with { FailingStep = "tests", LogExcerpt = "error line one\nerror line two" };
+        snapshot = snapshot with { RecentRuns = [snapshot.RecentRuns[0], failed] };
+        var view = new DashboardViewState();
+        var controller = new HotkeyController(new FakeKeys());
+        controller.Handle(new('h', ConsoleKey.H, false, false, false), snapshot, view);
+        controller.Handle(Key(ConsoleKey.DownArrow), snapshot, view);
+        Assert.Equal(1, view.HistoryIndex);
+        controller.Handle(Key(ConsoleKey.Enter), snapshot, view);
+        Assert.Equal(failed.Id, view.HistorySelection);
+        view.SetHistoryDetail(failed.Id, failed);
+        string frame = Frame(snapshot, view, width, height);
+        Assert.Contains("Failing step: tests", frame);
+        Assert.Contains("error line one", frame);
+        Assert.All(frame.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+        controller.Handle(new('x', ConsoleKey.X, false, false, false), snapshot, view);
+        Assert.True(view.HistoryConfirm);
+        Assert.Contains("Rerun failed jobs?", Frame(snapshot, view, width, height));
+        controller.Handle(Key(ConsoleKey.Escape), snapshot, view);
+        Assert.False(view.HistoryConfirm);
+        controller.Handle(Key(ConsoleKey.Escape), snapshot, view);
+        Assert.Null(view.HistorySelection);
+        controller.Handle(Key(ConsoleKey.Escape), snapshot, view);
+        Assert.False(view.HistoryOpen);
+        view.Logs.Add(new(1, Now, null, LogSource.Stdout, LogSeverity.Info, "one"));
+        view.Logs.Add(new(2, Now, null, LogSource.Stdout, LogSeverity.Info, "two"));
+        view.TogglePause();
+        view.Logs.SetPageSize(1);
+        controller.Handle(Key(ConsoleKey.UpArrow), snapshot, view);
+        Assert.Equal(1, view.Logs.Offset);
+    }
+
+    [Fact]
+    public async Task Attached_history_loads_excerpts_on_demand_and_rerun_is_confirmed_without_blocking_rendering()
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution selected = snapshot.RecentRuns[1] with { RunId = 42, FailingStep = "tests", LogExcerpt = "safe ***" };
+        snapshot = snapshot with { RecentRuns = [selected with { LogExcerpt = null }] };
+        var source = new FakeSource(DashboardMode.Attached) { Snapshot = snapshot };
+        var history = new History { Jobs = [selected], Hold = true };
+        var processes = new RerunProcesses();
+        var rerun = new RerunService(history, new Config(new()), new RerunGitHub(), processes, new SecretRedactor());
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys();
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time, history: history, rerun: rerun).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Null(history.Last);
+        keys.Add('h');
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return history.Last?.Id == selected.Id; });
+        Assert.True(history.Last!.IncludeExcerpt);
+        Assert.False(running.IsCompleted);
+        history.Release.TrySetResult();
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("safe ***", StringComparison.Ordinal); });
+        Assert.Contains("Failing step: tests", console.Output);
+        keys.Add('x');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Rerun failed jobs?", StringComparison.Ordinal); });
+        Assert.Equal(0, processes.Calls);
+        keys.Add('y');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return processes.Calls == 1; });
+        Assert.Equal(["run", "rerun", "42", "--failed", "--repo", "octo/api"], processes.Spec!.Arguments);
+        Assert.False(running.IsCompleted);
+        processes.Release.TrySetResult();
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Requested rerun of failed jobs.", StringComparison.Ordinal); });
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public void History_selection_and_highlight_follow_identity_when_new_runs_are_prepended()
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution selected = snapshot.RecentRuns[0] with { JobName = "run-42", RunId = 42 };
+        JobExecution next = snapshot.RecentRuns[1] with { JobName = "run-43", RunId = 43 };
+        snapshot = snapshot with { RecentRuns = [selected, next] };
+        var view = new DashboardViewState();
+        view.ToggleHistory();
+        view.SyncHistory(snapshot);
+        Assert.Same(selected, view.SelectHistory(snapshot));
+        view.EscapeHistory();
+        JobExecution newest = selected with { Id = Guid.NewGuid(), JobName = "run-99", RunId = 99 };
+        snapshot = snapshot with { RecentRuns = [newest, selected, next] };
+        view.SyncHistory(snapshot);
+        Assert.Equal(1, view.HistoryIndex);
+        string frame = Frame(snapshot, view, 80, 24);
+        Assert.Contains(">✓ octo/api  run-42", frame);
+        Assert.DoesNotContain(">✓ octo/api  run-99", frame);
+        Assert.Same(selected, view.SelectHistory(snapshot));
+        Assert.Equal(selected.Id, view.HistorySelection);
+        Assert.Same(selected, view.SelectedHistoryJob(snapshot));
+        Assert.Equal(42, view.SelectedHistoryJob(snapshot)?.RunId);
+        snapshot = snapshot with { RecentRuns = [newest, next] };
+        Assert.Same(selected, view.SelectedHistoryJob(snapshot));
+        view.EscapeHistory();
+        Assert.Same(selected, view.SelectedHistoryJob(snapshot, selected.Id));
+    }
+
+    [Fact]
+    public async Task Refreshed_selection_reruns_its_identity_and_overlapping_requests_report_only_on_their_own_runs()
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        JobExecution first = snapshot.RecentRuns[1] with { JobName = "first-run", RunId = 42 };
+        JobExecution second = snapshot.RecentRuns[0] with { JobName = "second-run", RunId = 43 };
+        snapshot = snapshot with { RecentRuns = [first, second] };
+        var source = new FakeSource(DashboardMode.Attached) { Snapshot = snapshot };
+        var history = new History { Jobs = [first, second] };
+        var processes = new RerunProcesses { Failure = "first failure" };
+        var rerun = new RerunService(history, new Config(new()), new RerunGitHub(), processes, new SecretRedactor());
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys();
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time, history: history, rerun: rerun).RunAsync(TestContext.Current.CancellationToken);
+        keys.Add('h');
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Failing step: unknown", StringComparison.Ordinal); });
+        keys.Add('x');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Rerun failed jobs?", StringComparison.Ordinal); });
+        JobExecution newest = first with { Id = Guid.NewGuid(), JobName = "newest-run", RunId = 99 };
+        source.Snapshot = snapshot with { RecentRuns = [newest, first, second] };
+        keys.Add('y');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return processes.Calls == 1; });
+        Assert.Equal(["run", "rerun", "42", "--failed", "--repo", "octo/api"], processes.Spec!.Arguments);
+        keys.Add(ConsoleKey.Escape);
+        keys.Add(ConsoleKey.DownArrow);
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("second-run", StringComparison.Ordinal); });
+        keys.Add('x');
+        keys.Add('y');
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Another rerun is already in progress", StringComparison.Ordinal); });
+        Assert.Equal(1, processes.Calls);
+        int start = console.Output.Length;
+        processes.Release.TrySetResult();
+        await processes.Completed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Length > start; });
+        Assert.DoesNotContain("first failure", console.Output[start..]);
+        keys.Add(ConsoleKey.Escape);
+        keys.Add(ConsoleKey.UpArrow);
+        keys.Add(ConsoleKey.Enter);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("first failure", StringComparison.Ordinal); });
+        Assert.Equal(1, processes.Calls);
+        keys.Add('q');
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
     [Fact]
     public void Log_buffer_freezes_filters_and_drops_oldest_without_mutating_frames()
     {
@@ -1346,5 +1499,48 @@ public sealed class DashboardTests
             return Task.FromResult(new DashboardCommandResult(true));
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class History : IRunHistoryStore
+    {
+        internal IReadOnlyList<JobExecution> Jobs { get; set; } = [];
+        internal RunHistoryQuery? Last { get; private set; }
+        internal bool Hold { get; set; }
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public async Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
+        {
+            Last = query;
+            if (query.Id is not null && Hold) await Release.Task.WaitAsync(cancellationToken);
+            return query.Id is { } id ? Jobs.Where(job => job.Id == id).ToArray() : query.RunId is { } run ? Jobs.Where(job => job.RunId == run).ToArray() : Jobs;
+        }
+        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult(RunHistorySummary.Empty);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
+        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
+    }
+
+    private sealed class RerunGitHub : IGitHubClient
+    {
+        public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(GitHubCliStatus.Authenticated);
+        public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private sealed class RerunProcesses : IProcessRunner
+    {
+        internal int Calls { get; private set; }
+        internal ProcessSpec? Spec { get; private set; }
+        internal string? Failure { get; set; }
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default)
+        {
+            Calls++; Spec = spec;
+            await Release.Task.WaitAsync(cancellationToken);
+            Completed.TrySetResult();
+            return new(Failure is null ? 0 : 1, "", Failure ?? "");
+        }
+        public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
 }

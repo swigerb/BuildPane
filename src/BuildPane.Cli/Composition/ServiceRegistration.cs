@@ -1,4 +1,5 @@
 using BuildPane.Cli.Dashboard;
+using BuildPane.Cli.Commands;
 using BuildPane.Cli.Doctor;
 using BuildPane.Cli.Doctor.Checks;
 using BuildPane.Core.Abstractions;
@@ -39,6 +40,7 @@ public static class ServiceRegistration
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<HttpClient>(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
         services.AddSingleton<IGitHubClient, GitHubClient>();
+        services.AddSingleton<RerunService>();
         services.AddSingleton<IRunnerDownloader, RunnerDownloader>();
         services.AddSingleton<IRunnerRegistrar, RunnerRegistrar>();
         services.AddSingleton<IHookManager, HookManager>();

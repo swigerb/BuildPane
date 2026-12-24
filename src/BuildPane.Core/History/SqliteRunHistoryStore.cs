@@ -225,6 +225,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
     {
         ArgumentNullException.ThrowIfNull(query);
         List<string> clauses = [];
+        if (query.Id is not null) { clauses.Add("id = $id"); command.Parameters.AddWithValue("$id", query.Id.Value.ToString("D")); }
         if (query.Since is not null) { clauses.Add("started >= $since"); command.Parameters.AddWithValue("$since", query.Since.Value.UtcTicks); }
         if (query.Repository is not null) { clauses.Add("repository = $repository COLLATE NOCASE"); command.Parameters.AddWithValue("$repository", query.Repository); }
         if (query.RunnerId is not null) { clauses.Add("runner = $runner"); command.Parameters.AddWithValue("$runner", query.RunnerId); }
