@@ -12,6 +12,8 @@ BuildPane manages GitHub's official `actions/runner` on Windows, macOS and Linux
 
 Download the self-contained binary for your operating system and architecture from [GitHub Releases](https://github.com/swigerb/BuildPane/releases). No .NET installation is needed. Extract it and put `buildpane` (`buildpane.exe` on Windows) on your `PATH`. To verify the download, compare its SHA-256 checksum with `SHA256SUMS` from the same release.
 
+The binaries aren't code-signed yet. After verifying the checksum, on macOS you can clear the browser's quarantine flag with `xattr -d com.apple.quarantine buildpane`; on Windows, SmartScreen may warn—choose **More info**, then **Run anyway**.
+
 ```sh
 buildpane init
 buildpane watch
