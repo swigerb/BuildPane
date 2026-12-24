@@ -3,9 +3,10 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Platform.Metrics;
 
-public sealed class HostMetricsProvider(TimeProvider time) : IHostMetricsProvider
+public sealed class HostMetricsProvider(TimeProvider time) : IHostMetricsProvider, IDisposable
 {
     private readonly object gate = new();
+    private readonly WorkFolderSizeCache work = new(time);
     private (long Idle, long Total)? previous;
 
     public ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes,
@@ -33,6 +34,7 @@ public sealed class HostMetricsProvider(TimeProvider time) : IHostMetricsProvide
                 if (ReadDisk(path, lowDiskThresholdBytes) is { } disk)
                     disks.Add(disk);
             }
+            work.Get(diskPaths);
 
             return ValueTask.FromResult(new HostMetricsSnapshot
             {
@@ -41,6 +43,8 @@ public sealed class HostMetricsProvider(TimeProvider time) : IHostMetricsProvide
             });
         }
     }
+
+    public void Dispose() => work.Dispose();
 
     private static (long Idle, long Total)? ReadCpu()
     {
