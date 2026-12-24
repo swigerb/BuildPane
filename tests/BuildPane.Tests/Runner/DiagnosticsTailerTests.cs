@@ -68,7 +68,7 @@ public sealed class DiagnosticsTailerTests
             Guid id = Guid.NewGuid();
             File.WriteAllText(Path.Combine(diag, "Worker_1.log"), $"\uFEFFJob ID: {id}\n");
             File.WriteAllText(Path.Combine(pages, $"timeline_{id:D}_1.log"),
-                "\uFEFF2026-12-24T04:00:39.1956615Z text\n2026-12-24T04:00:40.125Z ##[warning] caution\nplain text\nembedded 2026-12-24T04:00:41Z stays\n");
+                "\uFEFF2026-12-24T04:00:39.1956615Z text\n2026-12-24T04:00:40.125Z ##[warning] caution\nplain text\nembedded 2026-12-24T04:00:41Z stays\n2026-12-24T04:00:42Z     indented: yaml\n2026-12-24T04:00:43Z \tindented: tab\n2026-12-24T04:00:44Z \n");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             var tailer = new DiagnosticsTailer(new DiagnosticsParser(), TimeProvider.System);
@@ -91,6 +91,15 @@ public sealed class DiagnosticsTailerTests
             var embedded = Assert.IsType<StepOutputSignal>(entries.Current);
             Assert.Null(embedded.Timestamp);
             Assert.Equal("embedded 2026-12-24T04:00:41Z stays", embedded.Text);
+            Assert.True(await entries.MoveNextAsync());
+            var indented = Assert.IsType<StepOutputSignal>(entries.Current);
+            Assert.Equal("    indented: yaml", indented.Text);
+            Assert.True(await entries.MoveNextAsync());
+            Assert.Equal("\tindented: tab", Assert.IsType<StepOutputSignal>(entries.Current).Text);
+            Assert.True(await entries.MoveNextAsync());
+            var blank = Assert.IsType<StepOutputSignal>(entries.Current);
+            Assert.Equal("", blank.Text);
+            Assert.Equal(new DateTimeOffset(2026, 12, 24, 4, 0, 44, TimeSpan.Zero), blank.Timestamp);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

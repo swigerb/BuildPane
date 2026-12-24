@@ -8,7 +8,7 @@ namespace BuildPane.Runner.Diagnostics;
 public sealed class DiagnosticsParser : IDiagnosticsParser
 {
     private static readonly Regex PageTimestamp = new(
-        @"^(?<time>\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))(?:\s+|$)",
+        @"^(?<time>\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))(?: |$)",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public RunnerSignal? ParseOutput(string line)

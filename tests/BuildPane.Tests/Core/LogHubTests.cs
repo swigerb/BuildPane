@@ -7,6 +7,19 @@ namespace BuildPane.Tests.Core;
 public sealed class LogHubTests
 {
     [Fact]
+    public async Task Publishes_blank_job_lines()
+    {
+        var hub = new LogHub(new SecretRedactor(), TimeProvider.System);
+        hub.Publish("r", LogSource.Step, LogSeverity.Info, "");
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cancellation.CancelAfter(TimeSpan.FromSeconds(5));
+        await using var entries = hub.SubscribeAsync(cancellation.Token).GetAsyncEnumerator(cancellation.Token);
+        Assert.True(await entries.MoveNextAsync());
+        Assert.Equal("", entries.Current.Text);
+        Assert.Equal(LogSource.Step, entries.Current.Source);
+    }
+
+    [Fact]
     public async Task Removes_complete_ansi_sequences_and_controls_before_redacting()
     {
         string token = "ghp_" + "1234567890abcdef";
