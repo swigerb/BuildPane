@@ -40,7 +40,7 @@ internal static class HeaderPane
         if (transitional > 0) summary += $"  {transitional} {transition?.ToLowerInvariant()}";
         if (width < 100 && snapshot.Host is { } host)
         {
-            summary = $" CPU {Display.Percent(host.CpuPercent)}  RAM {Display.MemoryCompact(host)}  Disk {Display.Disk(host)} free";
+            summary = $" CPU {Display.ResourcePercent(host.CpuPercent)}  RAM {Display.ResourcePercent(Display.MemoryPercent(host))}  Disk {Display.Disk(host)} used";
             if (host.Disks.Any(disk => disk.IsLow))
             {
                 summary += " !";

@@ -27,6 +27,7 @@ internal static class Display
 
     public static string Number(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
     public static string Percent(double? value) => value.HasValue ? FormattableString.Invariant($"{value.Value:0}%") : "--";
+    public static string ResourcePercent(double? value) => value.HasValue ? FormattableString.Invariant($"{value.Value:0.#}%") : "--";
     public static string Sha(string? value) => value is null ? "-" : value.Length > 7 ? value[..7] : value;
     public static string Bytes(long value) => value >= 1_073_741_824 ? FormattableString.Invariant($"{value / 1_073_741_824d:0.#}GiB")
         : value >= 1_048_576 ? FormattableString.Invariant($"{value / 1_048_576d:0.#}MiB")
@@ -37,7 +38,10 @@ internal static class Display
     public static string MemoryCompact(HostMetricsSnapshot host) => host.MemoryUsedBytes is long used && host.MemoryTotalBytes is long total
         ? $"{Bytes(used)}/{Bytes(total)}" : Memory(host);
     public static string Disk(HostMetricsSnapshot host) => host.Disks.Count > 0 && host.Disks[0].TotalBytes > 0
-        ? Percent(100d * host.Disks[0].FreeBytes / host.Disks[0].TotalBytes) : "--";
+        ? ResourcePercent(DiskPercent(host.Disks[0])) : "--";
+    public static double? DiskPercent(DiskMetrics disk) => disk.TotalBytes > 0 ? 100d * (disk.TotalBytes - disk.FreeBytes) / disk.TotalBytes : null;
+    public static Color ResourceColor(double? value) => !value.HasValue ? Color.Grey : value >= 90 ? Color.Red : value >= 70 ? Color.Yellow : Color.Green;
+    public static string WorkSize(long? bytes) => bytes.HasValue ? Bytes(bytes.Value) : "unavailable";
 
     public static string Status(RunnerStatus status) => status switch
     {

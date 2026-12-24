@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using BuildPane.Cli.Commands;
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using Microsoft.Extensions.Time.Testing;
@@ -126,6 +127,45 @@ public sealed class DashboardTests
         Assert.Contains("###", output);
         Assert.DoesNotContain("╭", output);
         Assert.DoesNotContain("█", output);
+    }
+
+    [Theory]
+    [InlineData(69.9, "Green")]
+    [InlineData(70, "Yellow")]
+    [InlineData(89.9, "Yellow")]
+    [InlineData(90, "Red")]
+    public void Resource_thresholds_are_consistent_at_the_edges(double percent, string color)
+    {
+        Assert.Equal(color.ToLowerInvariant(), Display.ResourceColor(percent).ToString());
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Disk_used_percentage_and_low_warning_are_visible_at_terminal_sizes(int width, int height)
+    {
+        var snapshot = Snapshot("idle") with { Host = new() { SampledAt = Now, CpuPercent = 69.9, MemoryUsedBytes = 70, MemoryTotalBytes = 100,
+            Disks = [new("work", 48, 100, true)] } };
+        string output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.All(output.Split('\n', StringSplitOptions.RemoveEmptyEntries), line => Assert.True(new Segment(line.TrimEnd('\r')).CellCount() <= width));
+        if (width == 160)
+        {
+            Assert.Contains("69.9%", output);
+            Assert.Contains("70%", output);
+            Assert.Contains("52% used", output);
+            Assert.Contains("48B free", output);
+            Assert.Contains("! LOW", output);
+        }
+        else
+        {
+            Assert.Contains("Disk 52% used", output);
+            Assert.Contains("!", output);
+        }
+        snapshot = snapshot with { Host = snapshot.Host with { Disks = [] } };
+        output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.DoesNotContain("0% used", output);
+        Assert.Contains("Disk", output);
+        Assert.Contains("--", output);
     }
 
     [Fact]
