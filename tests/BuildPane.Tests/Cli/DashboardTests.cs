@@ -92,7 +92,7 @@ public sealed class DashboardTests
             }
             if (scenario == "failed")
             {
-                Assert.Contains("[PAUSED]", output);
+                Assert.Contains("[PAUSED 0/3]", output);
                 Assert.Contains("WARN/ERR", output);
             }
             if (scenario == "building" && width is 80 or 160)
@@ -220,7 +220,7 @@ public sealed class DashboardTests
     public void Hotkeys_cycle_focus_filter_pause_overlays_and_restart_only_when_idle()
     {
         DashboardSnapshot snapshot = Snapshot("multi");
-        var keys = new FakeKeys('n', 'p', 'f', 'h', '?', 'r');
+        var keys = new FakeKeys('n', 'n', 'p', 'f', 'h', '?', 'r');
         var controller = new HotkeyController(keys);
         var view = new DashboardViewState();
         Assert.Equal("first", view.FocusedRunner(snapshot)?.RunnerId);
@@ -235,6 +235,7 @@ public sealed class DashboardTests
 
         snapshot = Snapshot("building");
         view = new DashboardViewState();
+        view.CycleRunner(snapshot);
         Assert.Empty(new HotkeyController(new FakeKeys('r')).Poll(snapshot, view));
         Assert.Contains("idle", view.Notice);
 
@@ -264,6 +265,154 @@ public sealed class DashboardTests
         Assert.Equal(["warning", "error"], buffer.Visible().Select(entry => entry.Text));
         buffer.SetWarningsOnly(false);
         Assert.Equal(["warning", "error", "new"], buffer.Visible().Select(entry => entry.Text));
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    [InlineData(60, 20)]
+    [InlineData(20, 8)]
+    [InlineData(1, 1)]
+    public void Log_gutter_and_runner_scope_fit_terminal(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        var view = new DashboardViewState();
+        view.Logs.Add(new(1, Now, "first", LogSource.Stdout, LogSeverity.Info, "plain message"));
+        view.Logs.Add(new(2, Now, "first", LogSource.Step, LogSeverity.Info, "step message"));
+        view.Logs.Add(new(3, Now, "first", LogSource.Stderr, LogSeverity.Warning, "warning message"));
+        view.Logs.Add(new(4, Now, "first", LogSource.Stderr, LogSeverity.Error, "error message"));
+        view.Logs.Add(new(5, Now, "second", LogSource.Stdout, LogSeverity.Info, "other runner"));
+        view.Logs.Add(new(6, Now, null, LogSource.BuildPane, LogSeverity.Info, "global message"));
+        string all = Frame(snapshot, view, width, height);
+        Assert.All(all.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+        if (width >= 80)
+        {
+            Assert.Contains("[ALL RUNNERS]", all);
+            int[] columns = all.Split('\n').Where(line => line.Contains("plain message", StringComparison.Ordinal) ||
+                    line.Contains("step message", StringComparison.Ordinal) || line.Contains("warning message", StringComparison.Ordinal) ||
+                    line.Contains("error message", StringComparison.Ordinal))
+                .Select(line => line.Contains("plain message", StringComparison.Ordinal) ? line.IndexOf("plain message", StringComparison.Ordinal)
+                    : line.Contains("step message", StringComparison.Ordinal) ? line.IndexOf("step message", StringComparison.Ordinal)
+                    : line.Contains("warning message", StringComparison.Ordinal) ? line.IndexOf("warning message", StringComparison.Ordinal)
+                    : line.IndexOf("error message", StringComparison.Ordinal)).ToArray();
+            Assert.Equal(4, columns.Length);
+            Assert.Single(columns.Distinct());
+            Assert.Contains("other runner", all);
+            Assert.Contains("global message", all);
+        }
+        view.CycleRunner(snapshot);
+        string first = Frame(snapshot, view, width, height);
+        if (width >= 80)
+        {
+            Assert.Contains("[first]", first);
+            Assert.DoesNotContain("other runner", first);
+            Assert.DoesNotContain("global message", first);
+        }
+        view.CycleRunner(snapshot);
+        string second = Frame(snapshot, view, width, height);
+        if (width >= 80)
+        {
+            Assert.Contains("[second]", second);
+            Assert.Contains("other runner", second);
+            Assert.DoesNotContain("step message", second);
+        }
+        view.CycleRunner(snapshot);
+        Assert.Equal("third", view.FocusedRunnerId);
+        view.CycleRunner(snapshot);
+        Assert.Null(view.FocusedRunnerId);
+        Assert.Contains("[ALL RUNNERS]", Frame(snapshot, view, 160, 45));
+        Assert.Contains("[first]", Frame(Snapshot("idle"), new(), 160, 45));
+    }
+
+    [Fact]
+    public void Scrollback_bounds_filters_runner_changes_resize_and_live_tail()
+    {
+        var view = new DashboardViewState(30);
+        var snapshot = Snapshot("multi");
+        for (int index = 1; index <= 24; index++)
+            view.Logs.Add(new(index, Now, index % 2 == 0 ? "second" : "first", LogSource.Stdout,
+                index % 3 == 0 ? LogSeverity.Warning : LogSeverity.Info,
+                index % 3 == 0 ? $"warning: retrying operation {index}" : $"Running dashboard fixture step {index}"));
+        Frame(snapshot, view, 80, 24);
+        view.TogglePause();
+        var input = new FakeKeys();
+        var keys = new HotkeyController(input);
+        input.Add(ConsoleKey.UpArrow);
+        Assert.Empty(keys.Poll(snapshot, view));
+        Assert.Equal(1, view.Logs.Offset);
+        keys.Handle(Key(ConsoleKey.PageUp), snapshot, view);
+        Assert.Equal(10, view.Logs.Offset);
+        keys.Handle(Key(ConsoleKey.PageUp), snapshot, view);
+        Assert.Equal(15, view.Logs.Offset);
+        keys.Handle(Key(ConsoleKey.DownArrow), snapshot, view);
+        Assert.Equal(14, view.Logs.Offset);
+        view.Logs.Add(new(25, Now, "first", LogSource.Stdout, LogSeverity.Info, "new while paused"));
+        Assert.DoesNotContain(view.Logs.Visible(), entry => entry.Text == "new while paused");
+        string narrow = Frame(snapshot, view, 80, 24);
+        Assert.Contains("[PAUSED 14/24]", narrow);
+        WriteFrame(80, 24, "scrollback", narrow);
+        view.ToggleFilter();
+        Assert.Equal(0, view.Logs.Offset);
+        Assert.Contains("[PAUSED 0/8]", Frame(snapshot, view, 80, 24));
+        view.ToggleFilter();
+        keys.Handle(Key(ConsoleKey.PageUp), snapshot, view);
+        Assert.Equal(9, view.Logs.Offset);
+        view.CycleRunner(snapshot);
+        Frame(snapshot, view, 80, 24);
+        Assert.Equal(3, view.Logs.Offset);
+        Assert.Contains("[PAUSED 3/12]", Frame(snapshot, view, 80, 24));
+        Frame(snapshot, view, 160, 45);
+        Assert.Equal(0, view.Logs.Offset);
+        view.CycleRunner(snapshot);
+        view.CycleRunner(snapshot);
+        view.CycleRunner(snapshot);
+        view.Logs.Scroll(8);
+        string wide = Frame(snapshot, view, 160, 45);
+        Assert.Contains("[PAUSED 8/24]", wide);
+        WriteFrame(160, 45, "scrollback", wide);
+        keys.Handle(Key(ConsoleKey.End), snapshot, view);
+        Assert.False(view.Paused);
+        Assert.Contains(view.Logs.Visible(), entry => entry.Text == "new while paused");
+        keys.Handle(Key(ConsoleKey.UpArrow), snapshot, view);
+        Assert.Equal(0, view.Logs.Offset);
+        var empty = new LogBuffer();
+        empty.SetPaused(true);
+        empty.ScrollPage(1);
+        Assert.Empty(empty.Window(4));
+        var shortBuffer = new LogBuffer(3);
+        shortBuffer.Add(new(1, Now, null, LogSource.Stdout, LogSeverity.Info, "only"));
+        shortBuffer.SetPaused(true);
+        shortBuffer.Scroll(int.MaxValue);
+        Assert.Equal(0, shortBuffer.Offset);
+        Assert.Equal("only", Assert.Single(shortBuffer.Window(4)).Text);
+    }
+
+    [Fact]
+    public void Runner_cycle_includes_all_and_restart_never_guesses_among_multiple_runners()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        var view = new DashboardViewState();
+        var keys = new HotkeyController(new FakeKeys());
+        Assert.Empty(keys.Poll(snapshot, view));
+        Assert.Null(keys.Handle(Key(ConsoleKey.R), snapshot, view));
+        Assert.Contains("Select a runner", view.Notice);
+        view.CycleRunner(snapshot);
+        Assert.Equal("first", view.FocusedRunnerId);
+        view.CycleRunner(snapshot);
+        Assert.Equal("second", view.FocusedRunnerId);
+        view.CycleRunner(snapshot);
+        Assert.Equal("third", view.FocusedRunnerId);
+        view.CycleRunner(snapshot);
+        Assert.Null(view.FocusedRunnerId);
+        Assert.Null(view.LogRunner(snapshot));
+        Assert.Equal("first", view.LogRunner(Snapshot("idle"))?.RunnerId);
+        view.CycleRunner(Snapshot("idle"));
+        Assert.Null(view.FocusedRunnerId);
+        view.CycleRunner(snapshot);
+        DashboardSnapshot remaining = snapshot with { Runners = [snapshot.Runners[1]] };
+        Assert.Equal("second", view.LogRunner(remaining)?.RunnerId);
+        view.CycleRunner(remaining);
+        Assert.Null(view.FocusedRunnerId);
     }
 
     [Fact]
@@ -529,10 +678,10 @@ public sealed class DashboardTests
     public void Notice_expires_and_can_be_replaced()
     {
         var view = new DashboardViewState();
-        view.SetNotice("first");
+        view.SetNotice("notice-first");
         Frame(Snapshot("idle"), view, 80, 24, Now);
-        Assert.Contains("first", Frame(Snapshot("idle"), view, 80, 24, Now.AddSeconds(4)));
-        Assert.DoesNotContain("first", Frame(Snapshot("idle"), view, 80, 24, Now.AddSeconds(6)));
+        Assert.Contains("notice-first", Frame(Snapshot("idle"), view, 80, 24, Now.AddSeconds(4)));
+        Assert.DoesNotContain("notice-first", Frame(Snapshot("idle"), view, 80, 24, Now.AddSeconds(6)));
         view.SetPersistentNotice("persistent");
         Assert.Contains("persistent", Frame(Snapshot("idle"), view, 80, 24, Now.AddMinutes(1)));
     }
@@ -644,14 +793,17 @@ public sealed class DashboardTests
 
     private sealed class FakeKeys(params char[] keys) : IKeyReader
     {
-        private readonly Queue<char> queue = new(keys);
-        public void Add(char key) => queue.Enqueue(key);
+        private readonly Queue<ConsoleKeyInfo> queue = new(keys.Select(key => new ConsoleKeyInfo(key, (ConsoleKey)0, false, false, false)));
+        public void Add(char key) => queue.Enqueue(new ConsoleKeyInfo(key, (ConsoleKey)0, false, false, false));
+        public void Add(ConsoleKey key) => queue.Enqueue(Key(key));
         public bool TryReadKey(out ConsoleKeyInfo key)
         {
-            key = queue.Count == 0 ? default : new ConsoleKeyInfo(queue.Dequeue(), (ConsoleKey)0, false, false, false);
-            return key.KeyChar != '\0';
+            key = queue.Count == 0 ? default : queue.Dequeue();
+            return key.KeyChar != '\0' || key.Key != 0;
         }
     }
+
+    private static ConsoleKeyInfo Key(ConsoleKey key) => new(key == ConsoleKey.R ? 'r' : '\0', key, false, false, false);
 
     private sealed class Config(BuildPaneConfig configuration, bool invalid = false) : IConfigStore
     {
