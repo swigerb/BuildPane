@@ -10,15 +10,14 @@ BuildPane manages GitHub's official `actions/runner` on Windows, macOS and Linux
 
 ## Quickstart
 
-Install the .NET global tool when a package is available, set up a runner, then open the dashboard. You need the .NET 11 runtime; if you don't have it, install the .NET 11 SDK:
+Download the self-contained binary for your operating system and architecture from [GitHub Releases](https://github.com/swigerb/BuildPane/releases). No .NET installation is needed. Extract it and put `buildpane` (`buildpane.exe` on Windows) on your `PATH`. To verify the download, compare its SHA-256 checksum with `SHA256SUMS` from the same release.
 
 ```sh
-dotnet tool install -g BuildPane
 buildpane init
 buildpane watch
 ```
 
-The package is not published to NuGet.org yet. To build from source, install the .NET SDK pinned in [global.json](https://github.com/swigerb/BuildPane/blob/main/global.json), then run:
+The .NET global tool is not on NuGet.org yet. Once published, it will be installable with `dotnet tool install -g BuildPane` and requires the .NET 11 runtime. To build from source now, install the .NET SDK pinned in [global.json](https://github.com/swigerb/BuildPane/blob/main/global.json), then run:
 
 ```sh
 dotnet pack src/BuildPane.Cli -c Release -o artifacts

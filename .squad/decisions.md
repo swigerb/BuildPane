@@ -200,3 +200,10 @@ All below `src/BuildPane.Platform/`.
 - `BUILDPANE_SERVICE` identifies a managed daemon but is removed from listener environments so it does not leak to runner processes.
 - `runner remove` clears read-only attributes, never follows a link outside the installation folder (it removes the link itself), and tolerates already-removed paths so removal can be retried. Only directories owned by BuildPane are deleted.
 - Job log lines lose the runner's own timestamp after it is parsed; only the one separator space is removed, so message indentation remains intact. Leading byte-order marks are also removed.
+
+### 2026-12-24: Release and hosted testing
+**By:** Scribe (verified against workflows and real-job tests)
+
+- Release rehearsals (pull requests and manual dispatches) never publish. Only a `v*` tag on `main` creates a GitHub Release; a hyphen marks a prerelease. NuGet is published last, after GitHub assets are verified, and only when configured.
+- Real GitHub job tests use a separate private repository via `E2E_REPOSITORY`; never store the owner's personal `gh` token as the `E2E_TOKEN` secret. They register real runners and use a dedicated credential.
+- Hosted startup tests do not prove a macOS login or reboot, or a Windows reboot. They exercise macOS `launchd` bootstrap, Windows RDP login and Linux login/reboot; do not run these scripts on a personal PC.
