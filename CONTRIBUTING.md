@@ -21,6 +21,22 @@ The solution uses .NET 11. Tests run with xUnit v3 on Microsoft.Testing.Platform
 dotnet test --project tests/BuildPane.Tests --filter-class "BuildPane.Tests.Core.*"
 ```
 
+### Real GitHub jobs
+
+[`RealGitHubJobsTests.cs`](tests/BuildPane.Tests/EndToEnd/RealGitHubJobsTests.cs) registers and removes real runners and dispatches jobs. Set `BUILDPANE_E2E_REPOSITORY` to a separate private repository in `owner/repository` format. For local runs, use an isolated GitHub CLI login or set `BUILDPANE_E2E_TOKEN` to a dedicated credential with access to that repository; do not use the owner's personal `gh` token as a secret. The test skips if the repository variable is unset.
+
+```sh
+dotnet test --project tests/BuildPane.Tests --configuration Release --filter-class BuildPane.Tests.EndToEnd.RealGitHubJobsTests
+```
+
+[`e2e.yml`](.github/workflows/e2e.yml) runs on Ubuntu and Windows, manually or weekly. Set the `E2E_REPOSITORY` variable and `E2E_TOKEN` secret in Actions; without both, the workflow skips the real jobs.
+
+### Startup and releases
+
+[`startup.yml`](.github/workflows/startup.yml) tests real startup on GitHub-hosted runners only. Do not run its scripts on a personal PC: they create users and change Remote Desktop settings. The checks cover Linux login and reboot, Windows RDP login, and macOS `launchd`; macOS login/reboot and Windows reboot are not tested.
+
+To release, push a SemVer tag beginning with `v` (for example, `v0.1.0` or `v0.1.0-rc.1`) from `main`. [`release.yml`](.github/workflows/release.yml) validates the tag, builds and checks the assets, creates the GitHub Release, and publishes to NuGet last when configured. Versions with a hyphen are GitHub prereleases. Pull-request and manual rehearsals do not publish; they use `0.0.0-rehearsal.<run number>`.
+
 ## Repository layout
 
 | Path | Contains |
