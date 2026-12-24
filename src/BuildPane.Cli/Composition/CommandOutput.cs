@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Cli.Doctor;
 using BuildPane.Core.Models;
+using BuildPane.Runner.Provisioning;
 using Spectre.Console;
 
 namespace BuildPane.Cli.Composition;
@@ -46,7 +47,8 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 [JsonSerializable(typeof(IReadOnlyList<JobExecution>))]
 [JsonSerializable(typeof(RunHistorySummary))]
 [JsonSerializable(typeof(CommandMessage))]
+[JsonSerializable(typeof(CleanResult))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;
 
-internal sealed record StatusOutput(bool DaemonRunning, IReadOnlyList<RunnerProfile> ConfiguredRunners, DashboardSnapshot? Snapshot);
+internal sealed record StatusOutput(bool DaemonRunning, IReadOnlyList<RunnerProfile> ConfiguredRunners, DashboardSnapshot? Snapshot, long? WorkBytes);
 internal sealed record CommandMessage(string Message);
