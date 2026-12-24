@@ -16,6 +16,8 @@ BuildPane does not store GitHub credentials or registration tokens. It passes re
 
 BuildPane masks known secrets registered through `::add-mask::`, GitHub personal access token prefixes, Bearer tokens and common key/token patterns before buffering, displaying, storing or sending log text. The runner also masks known secrets. Redaction is best effort, not a guarantee: do not print secrets, and treat hook events and workflow-controlled text as untrusted.
 
+Failed-run details and log excerpts are redacted before being written to SQLite. Excerpts are bounded to 40 lines and 16 KiB and follow history retention (365 days by default; `0` keeps history forever). `buildpane logs` and the dashboard history can display them, so treat local history as sensitive. Rerunning failed jobs uses the authenticated GitHub CLI; no credential is saved by BuildPane.
+
 BuildPane's job-hook telemetry is fail-open, but pre-existing hooks chained by BuildPane retain their exit codes and can block jobs by default. A missing configured hook also fails. Only opt out of chained hook failures when that is acceptable for your machine or repository policy: set `"hooks": { "ignoreChainedHookExitCode": true }` in `config.json`. The default is `false`; changes apply when supervision starts or `buildpane runner update <runner>` runs.
 
 ## Runner downloads

@@ -20,24 +20,51 @@ public sealed class DashboardImageTests
         foreach (bool history in new[] { false, true })
         {
             var state = new DashboardViewState { Mode = DashboardMode.Local };
-            if (history) state.ToggleHistory();
+            DashboardSnapshot snapshot = Snapshot(history);
+            if (history)
+            {
+                state.ToggleHistory();
+                state.MoveHistory(snapshot, 2);
+            }
+            else state.CycleRunner(snapshot);
             for (int index = 0; index < 15; index++)
             {
                 string[] messages = ["Listening for Jobs", "Connected to GitHub", "Running job: build", "Checking out octo/api",
-                    "Restoring .NET dependencies", "Cache hit: nuget", "Build succeeded: 0 warnings", "Starting test runner",
-                    "Passed: 42 tests", "Uploading diagnostics", "Collecting test results", "Waiting for final step",
+                    "Restoring .NET dependencies", "Cache hit: nuget", "Run tests", "Starting test runner",
+                    "Passed: 42 tests", "Warning: flaky network test retried", "Collecting test results", "Waiting for final step",
                     "Runner heartbeat received", "Job still running", "Waiting for final step"];
-                state.Logs.Add(new(index, Now.AddSeconds(index - 15), "linux-01", index == 6 ? LogSource.Step : LogSource.Stdout,
-                    index == 6 ? LogSeverity.Notice : LogSeverity.Info, messages[index]));
+                if (history && index == 11) messages[index] = "Error: integration test timed out";
+                LogSeverity severity = index == 6 ? LogSeverity.Notice : index == 9 ? LogSeverity.Warning
+                    : history && index == 11 ? LogSeverity.Error : LogSeverity.Info;
+                state.Logs.Add(new(index, Now.AddSeconds(index - 15), index is 1 or 12 ? "windows-01" : "linux-01",
+                    index == 6 ? LogSource.Step : LogSource.Stdout, severity, messages[index]));
             }
             var console = new TestConsole().Width(120).Height(34).SupportsAnsi(true).SupportsUnicode(true).Colors(ColorSystem.TrueColor).EmitAnsiSequences();
-            console.Write(DashboardView.Render(Snapshot(history), state, 120, 34, Now));
+            console.Write(DashboardView.Render(snapshot, state, 120, 34, Now));
             string svg = Svg(console.Output, history ? "BuildPane history and statistics" : "BuildPane live job dashboard");
             Assert.Contains(history ? "History &amp; Stats" : "Run tests", svg);
             Assert.Contains("BuildPane", svg);
             Assert.Contains("#39c5cf", svg);
             Assert.Contains("#3fb950", svg);
             Assert.Contains("[runner update]", svg);
+            Assert.Contains("[step]", svg);
+            Assert.Contains("[WARN]", svg);
+            if (history)
+            {
+                Assert.Contains("octo/web  test", svg);
+                Assert.Contains(">✖ octo/web  test", Regex.Replace(console.Output, @"\x1b\[[0-9;]*m", ""));
+                Assert.Contains("[ERR]", svg);
+            }
+            else
+            {
+                Assert.Contains("linux-01", svg);
+                Assert.Contains("windows-01", svg);
+                Assert.Contains("macos-01", svg);
+                Assert.Contains("Steps (4/8)", svg);
+                Assert.Contains("~02:00 avg", svg);
+                Assert.Contains("246 GiB free", svg);
+                Assert.Contains("_work: 18 GiB", svg);
+            }
             Assert.DoesNotContain("~", svg.Replace("~02:00", "", StringComparison.Ordinal));
             if (!history) Assert.Contains("+1 more", svg);
             Assert.DoesNotContain("\u001b", svg);
@@ -56,7 +83,7 @@ public sealed class DashboardImageTests
             ChangedAt = Now.AddHours(-2), Labels = ["self-hosted", "linux"], RunnerVersion = "2.339.1" };
         var job = new JobExecution { Id = Guid.Parse("11111111-1111-1111-1111-111111111111"), RunnerId = runner.RunnerId,
             JobName = "build", Repository = "octo/api", Workflow = "CI", Branch = "main", CommitSha = "7e3b6a2f81", Actor = "octocat",
-            StartedAt = Now.AddMinutes(-2), Steps = [
+            RunNumber = 128, StartedAt = Now.AddMinutes(-2), Steps = [
                 new(1, "Checkout", StepStatus.Succeeded, Now.AddSeconds(-115), Now.AddSeconds(-110)),
                 new(2, "Restore dependencies", StepStatus.Succeeded, Now.AddSeconds(-108), Now.AddSeconds(-97)),
                 new(3, "Build solution", StepStatus.Succeeded, Now.AddSeconds(-95), Now.AddSeconds(-72)),
@@ -81,7 +108,7 @@ public sealed class DashboardImageTests
                 new() { RunnerId = "macos-01", Name = "macos-01", Target = "octo/tools", Status = RunnerStatus.Recycling,
                     ChangedAt = Now.AddMinutes(-1), Labels = ["self-hosted", "macos"] }],
             Host = new() { SampledAt = Now, CpuPercent = 64, MemoryUsedBytes = 10L * 1024 * 1024 * 1024, MemoryTotalBytes = 16L * 1024 * 1024 * 1024,
-                Disks = [new("_work", 246L * 1024 * 1024 * 1024, 512L * 1024 * 1024 * 1024, false)] },
+                Disks = [new("_work", 246L * 1024 * 1024 * 1024, 512L * 1024 * 1024 * 1024, false) { WorkBytes = 18L * 1024 * 1024 * 1024 }] },
             RecentRuns = recent, Totals = new() { TotalRuns = 48, Succeeded = 44, Failed = 3, Other = 1, AverageDuration = TimeSpan.FromMinutes(2),
                 TotalDuration = TimeSpan.FromMinutes(96), BillableMinutesSaved = 60, LinuxEquivalentMinutesSaved = 126.5m,
                 Repositories = [new("octo/api", 30, 28, 2, TimeSpan.FromMinutes(2), 80) { TotalDuration = TimeSpan.FromMinutes(60), BillableMinutesSaved = 35 },
