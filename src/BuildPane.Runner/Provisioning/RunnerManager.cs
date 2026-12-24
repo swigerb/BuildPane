@@ -81,9 +81,9 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         BuildPaneConfig current = await config.LoadAsync(cancellationToken);
         RunnerProfile profile = current.Runners.FirstOrDefault(runner => runner.Id == runnerId) ?? throw new BuildPaneException("Unknown runner.");
         using IDisposable lease = supervisorLock.TryAcquireRunner(profile) ?? throw new BuildPaneException("The runner is running.");
-        await hooks.UninstallAsync(profile, cancellationToken);
         if (localOnly) await registrar.UnregisterAsync(profile, null, cancellationToken);
         else await registrar.UnregisterAsync(profile, removalToken ?? await github.CreateRunnerTokenAsync(RunnerTokenKind.Removal, profile.Scope, profile.Target, profile.GitHubUrl, cancellationToken), cancellationToken);
+        await hooks.UninstallAsync(profile, cancellationToken);
         if (Directory.Exists(profile.InstallDirectory) && File.Exists(Path.Combine(paths.StateDirectory, runnerId + ".owned"))) Directory.Delete(profile.InstallDirectory, true);
         if (File.Exists(Path.Combine(paths.StateDirectory, runnerId + ".owned"))) File.Delete(Path.Combine(paths.StateDirectory, runnerId + ".owned"));
         await config.UpdateAsync(value => value with { Runners = value.Runners.Where(runner => runner.Id != runnerId).ToArray() }, cancellationToken);

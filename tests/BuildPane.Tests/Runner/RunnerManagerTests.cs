@@ -42,6 +42,58 @@ public sealed class RunnerManagerTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_remote_removal_keeps_hooks_and_configuration(bool unregisterFails)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
+            paths.EnsureCreated();
+            File.WriteAllText(Path.Combine(paths.StateDirectory, "r.owned"), profile.InstallDirectory);
+            var hooks = new Hooks();
+            var registrar = new Registrar { FailRemoval = unregisterFails };
+            var github = new GitHub { RefuseRemoval = !unregisterFails };
+            var manager = new RunnerManager(config, new Downloader(), registrar, github, hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+            await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, TestContext.Current.CancellationToken));
+            Assert.Equal(HookInstallState.Installed, (await hooks.GetStatusAsync(profile, TestContext.Current.CancellationToken)).State);
+            Assert.Equal(unregisterFails, registrar.RemovalAttempted);
+            Assert.Single((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
+            Assert.True(Directory.Exists(profile.InstallDirectory));
+            Assert.True(File.Exists(Path.Combine(paths.StateDirectory, "r.owned")));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Successful_local_removal_uninstalls_hooks_only_after_unregistering()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
+            var hooks = new Hooks();
+            var registrar = new Registrar();
+            registrar.OnRemoval = () => Assert.Equal(HookInstallState.Installed, hooks.State);
+            hooks.OnUninstall = () => Assert.True(registrar.Removed);
+            var manager = new RunnerManager(config, new Downloader(), registrar, new GitHub(), hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+            await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
+            Assert.Equal(HookInstallState.NotInstalled, hooks.State);
+            Assert.Empty((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     [Fact]
     public async Task Failed_update_keeps_credentials_and_work_and_restores_original_directory()
     {
@@ -186,11 +238,17 @@ public sealed class RunnerManagerTests
     private sealed class Registrar : IRunnerRegistrar
     {
         public bool Removed { get; private set; }
+        public bool RemovalAttempted { get; private set; }
+        public bool FailRemoval { get; init; }
+        public Action? OnRemoval { get; set; }
         public bool IsRegistered(RunnerProfile profile) => true;
         public Task RegisterAsync(RunnerProfile profile, SecretValue registrationToken, bool replace, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default)
         {
             Assert.False(cancellationToken.IsCancellationRequested);
+            RemovalAttempted = true;
+            OnRemoval?.Invoke();
+            if (FailRemoval) throw new BuildPaneException("unregister failed");
             Removed = true;
             return Task.CompletedTask;
         }
@@ -220,6 +278,8 @@ public sealed class RunnerManagerTests
     {
         public bool Cancel { get; init; }
         public bool Fail { get; init; }
+        public HookInstallState State { get; private set; } = HookInstallState.Installed;
+        public Action? OnUninstall { get; set; }
         public CancellationTokenSource Cancellation { get; } = new();
         public Task<HookStatus> InstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
         {
@@ -227,8 +287,13 @@ public sealed class RunnerManagerTests
             if (Fail) throw new BuildPaneException("hook failed");
             return Task.FromResult(new HookStatus(HookInstallState.Installed));
         }
-        public Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task<HookStatus> GetStatusAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => Task.FromResult(new HookStatus(HookInstallState.Installed));
+        public Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
+        {
+            OnUninstall?.Invoke();
+            State = HookInstallState.NotInstalled;
+            return Task.CompletedTask;
+        }
+        public Task<HookStatus> GetStatusAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => Task.FromResult(new HookStatus(State));
     }
 
     [Fact]
