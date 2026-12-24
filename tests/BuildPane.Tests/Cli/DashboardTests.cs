@@ -338,10 +338,43 @@ public sealed class DashboardTests
         Assert.Contains("--", output);
     }
 
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(100, 30)]
+    [InlineData(120, 34)]
+    [InlineData(160, 45)]
+    public void Very_large_disk_keeps_fractional_percentage_and_low_marker_without_clipping(int width, int height)
+    {
+        long free = long.MaxValue / 2;
+        var snapshot = Snapshot("idle") with { Host = new() { SampledAt = Now, Disks = [new("work", free, long.MaxValue, true)] } };
+        string output = Frame(snapshot, new(), width, height);
+        string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        string disk = Assert.Single(lines, line => line.Contains("Disk", StringComparison.Ordinal));
+        Assert.Contains("50%", disk);
+        Assert.Contains("!", disk);
+        if (width >= 100) Assert.Contains("! LOW", disk);
+        if (width >= 100) Assert.Contains("4 EiB free", disk);
+        Assert.True(!disk.Contains('~'), disk);
+        Assert.DoesNotContain("…", disk);
+        Assert.All(lines, line => Assert.True(new Segment(line.TrimEnd('\r')).CellCount() <= width));
+
+        snapshot = snapshot with { Host = snapshot.Host with { Disks = [new("work", free - long.MaxValue / 1000, long.MaxValue, true)] } };
+        disk = Assert.Single(Frame(snapshot, new(), width, height).Split('\n'), line => line.Contains("Disk", StringComparison.Ordinal));
+        Assert.Contains("50.1%", disk);
+        Assert.Contains("!", disk);
+        if (width >= 100) Assert.Contains("! LOW", disk);
+        if (width >= 100) Assert.Contains("4 EiB free", disk);
+        Assert.True(!disk.Contains('~'), disk);
+        Assert.DoesNotContain("…", disk);
+    }
+
     [Fact]
     public void Fleet_gauges_share_ten_cells_when_descriptions_fit_and_four_when_they_do_not()
     {
         const long gib = 1_073_741_824;
+        const long tib = 1024 * gib;
+        Assert.Equal("1023 GiB", Display.Capacity(tib - gib));
+        Assert.Equal("1 TiB", Display.Capacity(tib));
         var snapshot = Snapshot("idle") with { Host = new() { SampledAt = Now, CpuPercent = 50, MemoryUsedBytes = 10 * gib, MemoryTotalBytes = 16 * gib,
             Disks = [new("work", 48, 100, true) { WorkBytes = 4 * gib }] } };
         string output = Frame(snapshot, new(), 120, 34);
@@ -354,7 +387,7 @@ public sealed class DashboardTests
         Assert.DoesNotContain("~", output);
 
         snapshot = snapshot with { Host = snapshot.Host with { Disks = [new("work", 1024 * gib, 2048 * gib, true) { WorkBytes = 4 * gib }] } };
-        output = Frame(snapshot, new(), 120, 34);
+        output = Frame(snapshot, new(), 100, 30);
         gauges = output.Split('\n').Where(line => line.Contains("CPU", StringComparison.Ordinal) || line.Contains("RAM", StringComparison.Ordinal)
             || line.Contains("Disk", StringComparison.Ordinal)).ToArray();
         Assert.Equal(3, gauges.Length);
@@ -363,10 +396,9 @@ public sealed class DashboardTests
             string bar = new(line.Where(character => character is '█' or '░').ToArray());
             Assert.Equal(4, bar.Length);
         });
-        Assert.Contains("1024 GiB free ! LOW", output);
-        Assert.Contains("_work: 4 GiB", output);
+        Assert.Contains("1 TiB free ! LOW", output);
         Assert.DoesNotContain("~", output);
-        Assert.All(output.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= 120));
+        Assert.All(output.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= 100));
     }
 
     [Fact]
