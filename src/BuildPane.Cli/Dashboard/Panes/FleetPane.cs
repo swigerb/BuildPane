@@ -6,10 +6,11 @@ namespace BuildPane.Cli.Dashboard.Panes;
 
 internal static class FleetPane
 {
-    public static IRenderable Render(DashboardSnapshot snapshot, DashboardViewState view, int height)
+    public static IRenderable Render(DashboardSnapshot snapshot, DashboardViewState view, int height, int width)
     {
         var lines = new List<PaneLine>();
         int available = Math.Max(0, height - (height >= 3 ? 2 : 1));
+        int contentWidth = Math.Max(0, width - (height >= 3 && width >= 3 ? 2 : 0));
         if (snapshot.Runners.Count > 0)
         {
             if (available >= 1)
@@ -24,10 +25,13 @@ internal static class FleetPane
                 foreach (RunnerState runner in snapshot.Runners.Skip(first).Take(shown))
                 {
                     bool focused = runner.RunnerId == view.FocusedRunnerId || snapshot.Runners.Count == 1;
-                    string detail = runner.CurrentJob is { } job ? $"{job.Repository ?? runner.Target}/{job.JobName}" : "idle";
-                    string id = runner.RunnerId.Length > 18 ? runner.RunnerId[..17] + "…" : runner.RunnerId;
-                    lines.Add(new(new Fragment(focused ? " > " : "   ", Color.Cyan1),
-                        new Fragment(id), new Fragment($" {Display.StatusIcon(runner.Status)} ", Display.StatusColor(runner.Status)),
+                    string id = PaneContent.Shorten(runner.RunnerId, 18);
+                    string marker = focused ? " > " : "   ";
+                    string icon = $" {Display.StatusIcon(runner.Status)} ";
+                    int budget = Math.Max(0, contentWidth - PaneContent.Cells(marker + id + icon));
+                    string detail = runner.CurrentJob is { } job ? Detail(job.Repository ?? runner.Target, job.JobName, budget) : PaneContent.Shorten("idle", budget);
+                    lines.Add(new(new Fragment(marker, Color.Cyan1),
+                        new Fragment(id), new Fragment(icon, Display.StatusColor(runner.Status)),
                         new Fragment(detail, Color.Grey, Right: true)));
                 }
                 if (snapshot.Runners.Count > shown) lines.Add(PaneLine.Text($"  +{snapshot.Runners.Count - shown} more", Color.Grey));
@@ -75,6 +79,14 @@ internal static class FleetPane
             lines.Add(PaneLine.Text(" No recent builds.", Color.Grey));
         }
         return new PaneContent("Fleet / Host / Recent Runs", lines, height, joinLeft: true);
+    }
+
+    private static string Detail(string repository, string job, int width)
+    {
+        string full = $"{repository}/{job}";
+        if (PaneContent.Cells(full) <= width) return full;
+        if (width >= 3 && PaneContent.Cells(job) + 2 <= width) return "…/" + job;
+        return PaneContent.Shorten(job, width);
     }
 
     private static PaneLine Gauge(string label, double? value, bool free, bool low = false, HostMetricsSnapshot? memory = null)
