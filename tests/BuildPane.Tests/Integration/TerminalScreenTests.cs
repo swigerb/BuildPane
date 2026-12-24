@@ -2,6 +2,28 @@ namespace BuildPane.Tests.Integration;
 
 public sealed class TerminalScreenTests
 {
+    [Theory]
+    [InlineData("\a", false)]
+    [InlineData("\a", true)]
+    [InlineData("\u001b\\", false)]
+    [InlineData("\u001b\\", true)]
+    public void Osc_windows_title_ends_only_at_its_complete_terminator(string terminator, bool split)
+    {
+        var screen = new TerminalScreen(120, 3);
+        string title = "\u001b]0;D:\\a\\BuildPane\\BuildPane\\tests\\BuildPane.FakeListener.exe";
+        void Write(string text)
+        {
+            if (split) foreach (char c in text) screen.Write(c.ToString());
+            else screen.Write(text);
+        }
+        Write("READY" + title);
+        Assert.StartsWith("READY", screen.Text);
+        Assert.DoesNotContain("BuildPane", screen.Text);
+        Write(terminator + "KEY");
+        Assert.StartsWith("READYKEY", screen.Text);
+        Assert.DoesNotContain("BuildPane", screen.Text);
+    }
+
     [Fact]
     public void Cursor_erases_styles_and_wrapping_change_the_visible_screen()
     {

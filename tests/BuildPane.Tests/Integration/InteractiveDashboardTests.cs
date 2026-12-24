@@ -19,6 +19,7 @@ public sealed class InteractiveDashboardTests
         using var home = new Home();
         Process? daemon = null;
         PseudoTerminal? terminal = null;
+        bool stopped = false;
         try
         {
             if (attached)
@@ -33,6 +34,7 @@ public sealed class InteractiveDashboardTests
             terminal = home.Terminal();
             await terminal.WaitAsync(text => text.Contains("BuildPane", StringComparison.Ordinal) && text.Contains("Listening", StringComparison.Ordinal) &&
                 text.Contains(attached ? "Attached to Daemon" : "Local", StringComparison.Ordinal), "listening dashboard and mode", TestContext.Current.CancellationToken);
+            await WaitAsync(home.ListenersStarted, "both fake listeners to write their PID markers");
             File.WriteAllText(home.Start, "");
             await terminal.WaitAsync(text => text.Contains("Running job: build", StringComparison.Ordinal) || text.Contains("Job: build", StringComparison.Ordinal), "running job", TestContext.Current.CancellationToken);
             home.WriteHook();
@@ -45,6 +47,8 @@ public sealed class InteractiveDashboardTests
             await terminal.WaitAsync(text => text.Contains("[PAUSED]", StringComparison.Ordinal), "pause badge", TestContext.Current.CancellationToken);
             home.WritePage("paused log line");
             await WaitAsync(() => File.ReadAllText(home.Page).Contains("paused log line", StringComparison.Ordinal), "worker fixture");
+            await Task.Delay(TimeSpan.FromMilliseconds(750), TestContext.Current.CancellationToken);
+            await terminal.WaitAsync(text => text.Contains("[PAUSED]", StringComparison.Ordinal), "pause remains active after the log", TestContext.Current.CancellationToken);
             Assert.DoesNotContain("paused log line", terminal.Text);
             await terminal.SendAsync("p");
             await terminal.WaitAsync(text => text.Contains("[LIVE]", StringComparison.Ordinal) && text.Contains("paused log line", StringComparison.Ordinal), "resumed log", TestContext.Current.CancellationToken);
@@ -113,13 +117,22 @@ public sealed class InteractiveDashboardTests
                 {
                     if (daemon is not null)
                     {
-                        if (!daemon.HasExited) daemon.Kill(true);
                         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                        await daemon.WaitForExitAsync(cleanup.Token);
-                        daemon.Dispose();
+                        try
+                        {
+                            if (!daemon.HasExited) await home.StopDaemonAsync(cleanup.Token);
+                            await daemon.WaitForExitAsync(cleanup.Token);
+                            stopped = true;
+                        }
+                        finally
+                        {
+                            if (!daemon.HasExited) daemon.Kill(true);
+                            await daemon.WaitForExitAsync(cleanup.Token);
+                            daemon.Dispose();
+                        }
                     }
                 }
-                finally { home.StopListeners(); }
+                finally { await home.StopListenersAsync(stopped); }
             }
         }
     }
@@ -212,6 +225,21 @@ public sealed class InteractiveDashboardTests
             return JsonDocument.Parse(await output);
         }
 
+        internal bool ListenersStarted()
+        {
+            string directory = Path.Combine(Root, "listener");
+            return Directory.Exists(directory) && Directory.EnumerateFiles(directory, "pid-*").Count() >= 2;
+        }
+
+        internal async Task StopDaemonAsync(CancellationToken token)
+        {
+            using var process = Cli("stop", "--force");
+            Task<string> output = process.StandardOutput.ReadToEndAsync(token);
+            Task<string> error = process.StandardError.ReadToEndAsync(token);
+            await process.WaitForExitAsync(token);
+            if (process.ExitCode != 0) throw new InvalidOperationException($"Stop failed ({process.ExitCode}): {await output}\n{await error}");
+        }
+
         internal void WriteHook()
         {
             string directory = Path.Combine(paths.EventsDirectory, "first");
@@ -231,10 +259,12 @@ public sealed class InteractiveDashboardTests
             File.AppendAllLines(Page, [$"{DateTime.UtcNow:O} {line}"]);
         }
 
-        internal void StopListeners()
+        internal async Task StopListenersAsync(bool expectStopped)
         {
             string directory = Path.Combine(Root, "listener");
             if (!Directory.Exists(directory)) return;
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var failures = new List<Exception>();
             foreach (string marker in Directory.EnumerateFiles(directory, "pid-*"))
             {
                 if (!int.TryParse(Path.GetFileName(marker)[4..], out int child)) continue;
@@ -242,16 +272,35 @@ public sealed class InteractiveDashboardTests
                 {
                     using var process = Process.GetProcessById(child);
                     if (!process.ProcessName.StartsWith("Runner.Listener", StringComparison.Ordinal)) continue;
-                    if (!process.HasExited) process.Kill(true);
-                    process.WaitForExit(5000);
+                    if (!process.HasExited)
+                    {
+                        if (expectStopped) failures.Add(new IOException($"Fake listener {child} still running after daemon stop completed."));
+                        process.Kill(true);
+                    }
+                    await process.WaitForExitAsync(cleanup.Token);
                 }
                 catch (ArgumentException) { }
+                catch (Exception exception) when (exception is InvalidOperationException or OperationCanceledException)
+                {
+                    failures.Add(new IOException($"Fake listener {child} did not exit after cleanup.", exception));
+                }
             }
+            if (failures.Count != 0) throw new AggregateException(failures);
         }
 
         public void Dispose()
         {
-            foreach (string name in RunnerNames) TestRunnerLocks.Delete(Root, Path.Combine(Root, name));
+            foreach (string name in RunnerNames)
+            {
+                string path = TestRunnerLocks.PathFor(Root, Path.Combine(Root, name));
+                if (!OperatingSystem.IsWindows()) { TestRunnerLocks.DeleteFile(path); continue; }
+                var timer = Stopwatch.StartNew();
+                while (true)
+                {
+                    try { TestRunnerLocks.DeleteFile(path); break; }
+                    catch (IOException) when (timer.Elapsed < TimeSpan.FromSeconds(3)) { Thread.Sleep(25); }
+                }
+            }
             try { if (Directory.Exists(Root)) Directory.Delete(Root, true); } catch (IOException) { }
         }
     }
