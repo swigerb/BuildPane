@@ -1,6 +1,7 @@
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Ipc;
 using BuildPane.Core.Models;
 using Spectre.Console.Cli;
 
@@ -17,8 +18,19 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
             bool managed = service ?? Environment.GetEnvironmentVariable("BUILDPANE_SERVICE") == "1";
             if (!managed)
                 throw new BuildPaneException("A daemon is already running.");
-            string? reason = await existing.Completion.WaitAsync(cancellationToken);
-            if (reason is not null && reason != "The daemon is shutting down.") throw new BuildPaneException(reason);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task drain = DrainLogsAsync(existing, linked.Token);
+            try
+            {
+                string? reason = await existing.Completion.WaitAsync(cancellationToken);
+                if (reason is not null && reason != BridgeProtocol.ShutdownReason) throw new BuildPaneException(reason);
+            }
+            finally
+            {
+                await linked.CancelAsync();
+                try { await drain; }
+                catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+            }
             return 0;
         }
         if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
@@ -51,5 +63,17 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
             throw;
         }
         return 0;
+    }
+
+    private static async Task DrainLogsAsync(IDashboardSource source, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (LogEntry _ in source.ReadLogsAsync(cancellationToken)) { }
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException)
+        {
+            // Completion reports connection loss; log draining must not mask it.
+        }
     }
 }

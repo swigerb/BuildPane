@@ -1,6 +1,7 @@
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Commands;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Ipc;
 using BuildPane.Core.Models;
 using Microsoft.Extensions.Time.Testing;
 using Spectre.Console.Testing;
@@ -107,7 +108,7 @@ public sealed class DaemonConnectionTests
     }
 
     [Theory]
-    [InlineData("The daemon is shutting down.", 0)]
+    [InlineData(BridgeProtocol.ShutdownReason, 0)]
     [InlineData("The daemon connection was lost.", 1)]
     [InlineData(null, 0)]
     [InlineData("Unexpected daemon failure.", 1)]
@@ -136,6 +137,24 @@ public sealed class DaemonConnectionTests
         var command = new DaemonCommand(new CommandOutput(new TestConsole(), errors), bridge, null!, null!, false);
         Assert.Equal(1, await command.ExecuteAsync(null!, new(), TestContext.Current.CancellationToken));
         Assert.Contains("A daemon is already running.", errors.ToString());
+    }
+
+    [Fact]
+    public async Task Managed_duplicate_discards_logs_while_waiting_for_existing_daemon()
+    {
+        var time = new FakeTimeProvider();
+        var source = new Platform.TestSource();
+        var bridge = new Bridge(time) { Next = _ => new(BridgeConnectStatus.Connected), Source = source };
+        var console = new TestConsole();
+        var command = new DaemonCommand(new CommandOutput(console), bridge, null!, null!, true);
+        Task<int> running = command.ExecuteAsync(null!, new(), TestContext.Current.CancellationToken);
+        await source.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        source.Publish(new(1, DateTimeOffset.UtcNow, null, LogSource.BuildPane, LogSeverity.Info, "private daemon output"));
+        await source.Consumed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(running.IsCompleted);
+        Assert.DoesNotContain("private daemon output", console.Output);
+        source.Complete(BridgeProtocol.ShutdownReason);
+        Assert.Equal(0, await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
     }
 
     private sealed class Bridge(FakeTimeProvider time) : IRunnerBridge
