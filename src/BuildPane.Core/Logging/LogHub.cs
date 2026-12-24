@@ -28,7 +28,7 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
             string clean = Strip(text);
             redactor.Redact(clean);
-            foreach (string line in clean.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+            foreach (string line in clean.Length == 0 ? [""] : clean.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
                 var entry = new LogEntry(++sequence, timestamp ?? time.GetUtcNow(), runnerId is null ? null : redactor.Redact(Strip(runnerId)), source, severity, redactor.Redact(line));
                 history.Enqueue(entry);

@@ -152,6 +152,7 @@ public sealed class StageTwoRevisionTests
     {
         var fleet = new DrainingFleet();
         var source = new LocalDashboardSource(fleet, new Metrics(), new History(), new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+        await source.StartAsync(TestContext.Current.CancellationToken);
         var console = new TestConsole();
         var output = new CommandOutput(console);
         var command = new StopCommand(output, new ConnectedBridge(source));
@@ -240,7 +241,7 @@ public sealed class StageTwoRevisionTests
         internal List<StopMode> Stops { get; } = [];
         private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal void Release() => release.TrySetResult();
-        public IReadOnlyList<RunnerState> States => [];
+        public IReadOnlyList<RunnerState> States => [new() { RunnerId = "r", Name = "r", Target = "o/r", Status = RunnerStatus.Busy, ChangedAt = DateTimeOffset.UtcNow }];
         public Task StartAsync(CancellationToken cancellationToken = default) { StartEntered.TrySetResult(); return Task.CompletedTask; }
         public async Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)
         {

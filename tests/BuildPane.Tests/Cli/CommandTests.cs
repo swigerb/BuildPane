@@ -297,6 +297,35 @@ public sealed class CommandTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Stop_only_claims_to_wait_or_cancel_when_a_job_is_active(bool active, bool force)
+    {
+        var setup = new Setup();
+        if (active)
+        {
+            setup.Bridge.Source.Current = setup.Bridge.Source.Current with { Runners = [new() { RunnerId = "r", Name = "r", Target = "o/r",
+                Status = RunnerStatus.Busy, ChangedAt = DateTimeOffset.UtcNow, CurrentJob = new() { Id = Guid.NewGuid(), RunnerId = "r",
+                    JobName = "build", StartedAt = DateTimeOffset.UtcNow } }] };
+        }
+        string[] args = force ? ["stop", "--force"] : ["stop"];
+        var result = await setup.Tester.RunAsync(args, TestContext.Current.CancellationToken);
+        Assert.Equal(0, result.ExitCode);
+        string output = setup.Console.Output;
+        if (active) Assert.Contains(force ? "Canceling active jobs." : "Waiting for active jobs", output);
+        else
+        {
+            Assert.Contains("Stopping daemon.", output);
+            Assert.DoesNotContain("Waiting for active jobs", output);
+            Assert.DoesNotContain("Canceling active jobs.", output);
+        }
+        Assert.Contains("Daemon stopped.", output);
+        Assert.Equal(force ? StopMode.CancelJobs : StopMode.Drain, setup.Bridge.Source.Command!.StopMode);
+    }
+
+    [Theory]
     [InlineData("watch")]
     [InlineData("status")]
     [InlineData("start")]
@@ -442,7 +471,7 @@ public sealed class CommandTests
         private readonly Channel<LogEntry> logs = Channel.CreateUnbounded<LogEntry>();
         internal DashboardCommand? Command { get; private set; }
         public DashboardMode Mode => DashboardMode.Attached;
-        public DashboardSnapshot Current { get; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, Version = "1", ProcessId = 1 };
+        public DashboardSnapshot Current { get; internal set; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, Version = "1", ProcessId = 1 };
         public Task<string?> Completion => completion.Task;
         internal void Complete() { completion.TrySetResult(null); logs.Writer.TryComplete(); }
         public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
