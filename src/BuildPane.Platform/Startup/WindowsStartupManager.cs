@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Xml.Linq;
 using BuildPane.Core.Abstractions;
@@ -138,10 +139,35 @@ public sealed class WindowsStartupManager : IStartupManager
 
     private string RegistryScriptPath => Path.Combine(paths.StateDirectory, "startup.ps1");
 
-    private static bool IsDenied(ProcessResult result) =>
-        result.StandardError.Contains("access is denied", StringComparison.OrdinalIgnoreCase) ||
-        result.StandardError.Contains("access denied", StringComparison.OrdinalIgnoreCase) ||
-        result.StandardOutput.Contains("access is denied", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsDenied(ProcessResult result, string? localizedAccessDenied = null)
+    {
+        if (result.ExitCode is 5 or 1314 or unchecked((int)0x80070005) or unchecked((int)0x80070522)) return true;
+        if (OperatingSystem.IsWindows()) localizedAccessDenied ??= WindowsErrorMessage(5);
+        string? localizedPrivilegeNotHeld = OperatingSystem.IsWindows() ? WindowsErrorMessage(1314) : null;
+        string[] messages = [result.StandardError, result.StandardOutput];
+        foreach (string message in messages)
+        {
+            if (message.Contains("0x80070005", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("0x80070522", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("access is denied", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("access denied", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrWhiteSpace(localizedAccessDenied) &&
+                message.Contains(localizedAccessDenied.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrWhiteSpace(localizedPrivilegeNotHeld) &&
+                message.Contains(localizedPrivilegeNotHeld.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    private static string WindowsErrorMessage(int code)
+    {
+        var text = new char[512];
+        uint count = FormatMessage(0x00001000 | 0x00000200, IntPtr.Zero, (uint)code, 0, text, (uint)text.Length, IntPtr.Zero);
+        return count > 0 ? new string(text, 0, (int)count).Trim() : "";
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "FormatMessageW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint FormatMessage(uint flags, IntPtr source, uint message, uint language, [Out] char[] buffer, uint size, IntPtr arguments);
 
     internal static string? WindowsTerminal()
     {

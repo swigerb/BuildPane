@@ -155,7 +155,7 @@ public sealed class WindowsStartupManagerTests
             fake.Result = spec =>
             {
                 if (spec.FileName == "schtasks.exe")
-                    return spec.Arguments.Contains("/Create") ? new(1, "", "ERROR: Access is denied.") : new(1, "", "The system cannot find the file specified.");
+                    return spec.Arguments.Contains("/Create") ? new(5, "", "") : new(1, "", "The system cannot find the file specified.");
                 if (spec.Arguments[0] == "ADD") { registered = spec.Arguments[7]; return new(0, "", ""); }
                 if (spec.Arguments[0] == "QUERY") return registered is null ? new(1, "", "") : new(0, "    BuildPane    REG_SZ    " + registered, "");
                 if (spec.Arguments[0] == "DELETE") { registered = null; return new(0, "", ""); }
@@ -207,9 +207,28 @@ public sealed class WindowsStartupManagerTests
     }
 
     [Fact]
+    public void Access_denied_recognizes_localized_system_messages_and_numeric_errors()
+    {
+        Assert.True(WindowsStartupManager.IsDenied(new(1, "", "FEHLER: Zugriff verweigert."), "Zugriff verweigert."));
+        Assert.True(WindowsStartupManager.IsDenied(new(1, "FEHLER: Zugriff verweigert.", ""), "Zugriff verweigert."));
+        Assert.True(WindowsStartupManager.IsDenied(new(1, "", "HRESULT: 0x80070005")));
+        Assert.True(WindowsStartupManager.IsDenied(new(1, "", "ERROR: Access is denied."), "localized"));
+        Assert.True(WindowsStartupManager.IsDenied(new(1, "ERROR: Access denied.", ""), "localized"));
+        Assert.True(WindowsStartupManager.IsDenied(new(5, "", "")));
+        Assert.True(WindowsStartupManager.IsDenied(new(1314, "", "")));
+        Assert.False(WindowsStartupManager.IsDenied(new(1, "", "The system cannot find the file specified."), "Zugriff verweigert."));
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.True(WindowsStartupManager.IsDenied(new(1, "", new System.ComponentModel.Win32Exception(5).Message)));
+            Assert.True(WindowsStartupManager.IsDenied(new(1, "", new System.ComponentModel.Win32Exception(1314).Message)));
+        }
+    }
+
+    [Fact]
     public async Task Real_windows_task_and_registry_are_healthy_and_removed_when_explicitly_enabled()
     {
-        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("BUILDPANE_REAL_STARTUP") != "1") return;
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("BUILDPANE_REAL_STARTUP") != "1")
+            Assert.Skip("Set BUILDPANE_REAL_STARTUP=1 on Windows to exercise real startup registration.");
         string name = "BuildPaneProbe-" + Guid.NewGuid().ToString("N");
         var paths = new TestPaths();
         var startupPaths = new StartupPaths(paths);
@@ -268,7 +287,7 @@ public sealed class WindowsStartupManagerTests
     {
         public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) =>
             spec.FileName == "schtasks.exe" && spec.Arguments.Contains("/Create")
-                ? Task.FromResult(new ProcessResult(1, "", "ERROR: Access is denied."))
+                ? Task.FromResult(new ProcessResult(5, "", ""))
                 : real.RunAsync(spec, timeout, cancellationToken);
         public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
         public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
