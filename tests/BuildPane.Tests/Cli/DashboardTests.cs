@@ -823,6 +823,26 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public async Task Watch_notify_announces_the_final_job_when_it_finishes_with_source_completion()
+    {
+        var source = new FakeSource(DashboardMode.Attached) { Snapshot = Snapshot("building") };
+        JobExecution job = source.Snapshot.Runners[0].CurrentJob!;
+        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var time = new FakeTimeProvider(Now);
+        Task display = WatchCommand.DisplayAsync(new CommandOutput(console, outputRedirected: false), source, new() { Notify = true },
+            new FakeKeys(), time, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => console.Output.Contains("BuildPane", StringComparison.Ordinal));
+        source.Snapshot = source.Snapshot with { Runners = [source.Snapshot.Runners[0] with { Status = RunnerStatus.Stopped, CurrentJob = null,
+            LastJob = job with { JobName = "final-job", CompletedAt = Now, Result = JobResult.Failed } }] };
+        source.Complete(null, false);
+
+        await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Contains("\e]9;BuildPane: final-job failed\a", console.Output);
+        Assert.Equal(1, console.Output.Split("\e]9;", StringSplitOptions.None).Length - 1);
+    }
+
+    [Fact]
     public async Task Watch_attaches_with_invalid_config_but_local_watch_reports_it()
     {
         var source = new FakeSource(DashboardMode.Attached);

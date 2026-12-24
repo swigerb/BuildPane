@@ -22,6 +22,11 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
         IRenderable Render() => DashboardView.Render(source.Current, view, console.Profile.Width, console.Profile.Height, time.GetUtcNow());
+        void Notify()
+        {
+            foreach (string notification in notifier.Poll(source.Current, time.GetUtcNow()))
+                console.Profile.Out.Writer.Write($"\e]9;{notification}\a");
+        }
         try
         {
             await console.Live(Render()).AutoClear(false).Overflow(VerticalOverflow.Ellipsis).StartAsync(async context =>
@@ -30,8 +35,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 {
                     view.StampNotice(time.GetUtcNow());
                     view.ExpireNotice(time.GetUtcNow());
-                    foreach (string notification in notifier.Poll(source.Current, time.GetUtcNow()))
-                        console.Profile.Out.Writer.Write($"\e]9;{notification}\a");
+                    Notify();
                     foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                     {
                         commands.Add(Send(command, linked.Token));
@@ -104,6 +108,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     }
                 }
             });
+            Notify();
         }
         finally
         {

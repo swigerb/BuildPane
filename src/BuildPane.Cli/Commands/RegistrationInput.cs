@@ -14,11 +14,11 @@ internal static class RegistrationInput
         string labels = string.Join(", ", RunnerLabels.Effective(runner.Labels).Select(Quote));
         if (runner.RunnerGroup is { } group)
         {
-            output.Line("runs-on:");
-            output.Line($"  group: {Quote(group)}");
-            output.Line($"  labels: [{labels}]");
+            output.Writer.WriteLine("runs-on:");
+            output.Writer.WriteLine($"  group: {Quote(group)}");
+            output.Writer.WriteLine($"  labels: [{labels}]");
         }
-        else output.Line($"runs-on: [{labels}]");
+        else output.Writer.WriteLine($"runs-on: [{labels}]");
     }
 
     private static string Quote(string value)

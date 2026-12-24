@@ -71,6 +71,34 @@ public sealed class LocalDashboardSourceTests
     }
 
     [Fact]
+    public async Task Draining_publishes_the_final_job_before_completion_without_waiting_for_metrics()
+    {
+        var fleet = new Fleet { Drain = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        await using var source = new LocalDashboardSource(fleet, new Metrics(), new FailingHistory(), new CapturingLog(),
+            new() { Settings = new() { MetricsIntervalSeconds = 60 } }, "1", time);
+        await source.StartAsync(TestContext.Current.CancellationToken);
+        JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "drained", StartedAt = time.GetUtcNow() };
+        fleet.Job = job;
+        fleet.Change();
+        time.Advance(TimeSpan.FromSeconds(60));
+        await WaitAsync(() => source.Current.Runners.Count != 0 && source.Current.Runners[0].CurrentJob?.Id == job.Id);
+        Task<DashboardCommandResult> shutdown = source.SendAsync(new(DashboardCommandKind.Shutdown), TestContext.Current.CancellationToken);
+        await fleet.DrainEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        fleet.Job = job with { CompletedAt = time.GetUtcNow(), Result = JobResult.Succeeded };
+        fleet.Drain.TrySetResult();
+
+        Assert.True((await shutdown.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Accepted);
+        Assert.Null(await source.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        RunnerState final = Assert.Single(source.Current.Runners);
+        Assert.Equal(RunnerStatus.Stopped, final.Status);
+        Assert.Null(final.CurrentJob);
+        Assert.Equal(job.Id, final.LastJob?.Id);
+        Assert.Equal(JobResult.Succeeded, final.LastJob?.Result);
+        Assert.Equal(time.GetUtcNow(), final.LastJob?.CompletedAt);
+    }
+
+    [Fact]
     public async Task Active_job_gets_history_average_once_per_job_and_preserves_live_state()
     {
         var fleet = new Fleet();
@@ -322,11 +350,20 @@ public sealed class LocalDashboardSourceTests
     {
         public bool Stopped { get; private set; }
         public JobExecution? Job { get; set; }
+        internal TaskCompletionSource? Drain { get; init; }
+        internal TaskCompletionSource DrainEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int changed;
-        public IReadOnlyList<RunnerState> States => Volatile.Read(ref changed) != 0 ? [new() { RunnerId = "r", Name = "R", Target = "o/r", Status = Job is null ? RunnerStatus.Listening : RunnerStatus.Busy, CurrentJob = Job, ChangedAt = DateTimeOffset.UtcNow }] : [];
+        public IReadOnlyList<RunnerState> States => Volatile.Read(ref changed) != 0 ? [new() { RunnerId = "r", Name = "R", Target = "o/r",
+            Status = Stopped ? RunnerStatus.Stopped : Job is null ? RunnerStatus.Listening : RunnerStatus.Busy,
+            CurrentJob = Stopped ? null : Job, LastJob = Stopped ? Job : null, ChangedAt = DateTimeOffset.UtcNow }] : [];
         public void Change() => Volatile.Write(ref changed, 1);
         public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task StopAsync(StopMode mode, CancellationToken cancellationToken = default) { Stopped = true; return Task.CompletedTask; }
+        public async Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)
+        {
+            DrainEntered.TrySetResult();
+            if (Drain is not null) await Drain.Task.WaitAsync(cancellationToken);
+            Stopped = true;
+        }
         public Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
