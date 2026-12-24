@@ -212,6 +212,8 @@ public sealed class WindowsStartupManagerTests
         Assert.True(WindowsStartupManager.IsDenied(new(1, "", "FEHLER: Zugriff verweigert."), "Zugriff verweigert."));
         Assert.True(WindowsStartupManager.IsDenied(new(1, "FEHLER: Zugriff verweigert.", ""), "Zugriff verweigert."));
         Assert.True(WindowsStartupManager.IsDenied(new(1, "", "HRESULT: 0x80070005")));
+        Assert.True(WindowsStartupManager.IsDenied(new(1, "", "ERROR: Access is denied."), "localized"));
+        Assert.True(WindowsStartupManager.IsDenied(new(1, "ERROR: Access denied.", ""), "localized"));
         Assert.True(WindowsStartupManager.IsDenied(new(5, "", "")));
         Assert.True(WindowsStartupManager.IsDenied(new(1314, "", "")));
         Assert.False(WindowsStartupManager.IsDenied(new(1, "", "The system cannot find the file specified."), "Zugriff verweigert."));
