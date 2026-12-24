@@ -32,6 +32,8 @@ public sealed class StatusCommand(CommandOutput outputService, IConfigStore conf
                     MemoryTotalBytes = snapshot.Host.MemoryTotalBytes ?? host.MemoryTotalBytes,
                     Disks = snapshot.Host.Disks.Count == 0 ? host.Disks : snapshot.Host.Disks } };
         }
+        snapshot = snapshot with { Runners = [.. snapshot.Runners, .. configuration.Runners.Where(runner => runner.Enabled && runner.Paused && !snapshot.Runners.Any(state => state.RunnerId == runner.Id))
+            .Select(runner => new RunnerState { RunnerId = runner.Id, Name = runner.Name, Target = runner.Target, Status = RunnerStatus.Paused, ChangedAt = snapshot.CapturedAt, Labels = runner.Labels, Ephemeral = runner.Ephemeral })] };
         if (settings.Json) Output.Json(new StatusOutput(source is not null, configuration.Runners, snapshot));
         else
         {
@@ -41,7 +43,7 @@ public sealed class StatusCommand(CommandOutput outputService, IConfigStore conf
             else Output.Table(["Runner", "Target", "State", "Job"], configuration.Runners.Select(runner =>
                 {
                     RunnerState? state = snapshot.Runners.FirstOrDefault(value => value.RunnerId == runner.Id);
-                    return new string?[] { runner.Name, runner.Target, state?.Status.ToString() ?? "Stopped", state?.CurrentJob?.JobName };
+                    return new string?[] { runner.Name, runner.Target, state?.Status.ToString() ?? (runner.Paused ? "Paused" : "Stopped"), state?.CurrentJob?.JobName };
                 }));
             if (snapshot.Host is { } host)
                 Output.Table(["CPU", "Memory", "Disk"], [new string?[] { host.CpuPercent is { } cpu ? $"{cpu:0.#}%" : null,

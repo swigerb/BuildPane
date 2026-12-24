@@ -42,7 +42,8 @@ internal static class Display
     public static string Status(RunnerStatus status) => status switch
     {
         RunnerStatus.Listening => "Listening",
-        RunnerStatus.Busy or RunnerStatus.Draining => "Building",
+        RunnerStatus.Busy => "Building",
+        RunnerStatus.Draining => "Draining",
         RunnerStatus.Recycling => "Recycling",
         RunnerStatus.Stopped or RunnerStatus.BackingOff or RunnerStatus.NeedsRegistration or RunnerStatus.Faulted => "Offline",
         _ => status.ToString(),

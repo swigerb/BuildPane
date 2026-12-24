@@ -11,14 +11,14 @@ namespace BuildPane.Tests.Runner;
 public sealed class RunnerManagerTests
 {
     [Fact]
-    public async Task Remove_and_update_with_real_lock_succeed_on_disk()
+    public async Task Remove_and_update_with_real_lock_succeed_on_disk_for_paused_runner()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
         try
         {
             var paths = new AppPaths(root);
             var config = new JsonConfigStore(paths);
-            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r"), Paused = true };
             Directory.CreateDirectory(profile.InstallDirectory);
             File.WriteAllText(Path.Combine(profile.InstallDirectory, ".runner"), "registered");
             await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
@@ -34,6 +34,7 @@ public sealed class RunnerManagerTests
             }
             var manager = new RunnerManager(config, downloader, new Registrar(), new GitHub(), new Hooks(), lockService, paths);
             Assert.Equal("2.0.0", await manager.UpdateAsync("r", cancellationToken: TestContext.Current.CancellationToken));
+            Assert.True((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners[0].Paused);
             Assert.Equal("registered", File.ReadAllText(Path.Combine(profile.InstallDirectory, ".runner")));
             Assert.True(File.Exists(Path.Combine(profile.InstallDirectory, "new")));
             await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);

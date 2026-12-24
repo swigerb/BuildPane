@@ -15,6 +15,115 @@ namespace BuildPane.Tests.Runner;
 public sealed class RunnerSupervisorTests
 {
     [Fact]
+    public async Task Pause_drains_active_job_and_resume_cancels_the_pending_pause()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(paths) with { Processes = new Processes(child) });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Draining, supervisor.State.Status);
+            Assert.Equal(0, child.Interrupts);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Busy, supervisor.State.Status);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            child.Publish("Job build completed with result: Succeeded");
+            child.Finish(0);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused);
+            Assert.Equal(1, child.Interrupts);
+            await supervisor.RestartAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Paused, supervisor.State.Status);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Paused_idle_runner_releases_lock_and_resumes_without_reloading()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r"), Paused = true };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Listening for Jobs"], hold: true);
+            var processes = new Processes(child);
+            var services = Services(paths) with { Processes = processes };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Paused, supervisor.State.Status);
+            Assert.Equal(0, processes.Count);
+            using (IDisposable? lease = services.Lock.TryAcquireRunner(profile)) Assert.NotNull(lease);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused && processes.Count == 1);
+            using (IDisposable? lease = services.Lock.TryAcquireRunner(profile)) Assert.NotNull(lease);
+            await supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Pause_interrupts_backoff_releases_the_lock_and_resume_restarts()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var processes = new Processes(new Child(2, ["Listening for Jobs"]), new Child(0, ["Listening for Jobs"], hold: true));
+            var services = Services(paths) with { Processes = processes };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.BackingOff);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused);
+            using (IDisposable? lease = services.Lock.TryAcquireRunner(profile)) Assert.NotNull(lease);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Pause_during_registration_finishes_it_without_launching_and_resume_starts()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r"), Ephemeral = true };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var registrar = new Registrar { Block = true };
+            var processes = new Processes(new Child(0, ["Listening for Jobs"], hold: true));
+            var services = Services(paths) with { Processes = processes, Registrar = registrar, GitHub = new GitHub() };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await registrar.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            Assert.Equal(0, processes.Count);
+            registrar.Release.TrySetResult();
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused);
+            Assert.True(registrar.Registered);
+            Assert.Equal(0, processes.Count);
+            using (IDisposable? lease = services.Lock.TryAcquireRunner(profile)) Assert.NotNull(lease);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(1, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Failed_job_persists_redacted_late_diagnostics_step_and_live_run_url()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -809,8 +918,16 @@ public sealed class RunnerSupervisorTests
     private sealed class Registrar : IRunnerRegistrar
     {
         public bool Registered { get; private set; }
+        internal bool Block { get; init; }
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool IsRegistered(RunnerProfile profile) => Registered;
-        public Task RegisterAsync(RunnerProfile profile, SecretValue registrationToken, bool replace, CancellationToken cancellationToken = default) { Registered = true; return Task.CompletedTask; }
+        public async Task RegisterAsync(RunnerProfile profile, SecretValue registrationToken, bool replace, CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            if (Block) await Release.Task.WaitAsync(cancellationToken);
+            Registered = true;
+        }
         public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 

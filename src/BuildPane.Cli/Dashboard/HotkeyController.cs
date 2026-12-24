@@ -45,6 +45,25 @@ public sealed class HotkeyController(IKeyReader keys)
                     return new DashboardCommand(DashboardCommandKind.RestartRunner, runner.RunnerId);
                 }
                 return null;
+            case 'D':
+                RunnerState? target = view.FocusedRunner(snapshot);
+                if (snapshot.Runners.Count > 1 && view.FocusedRunnerId is null)
+                {
+                    view.SetNotice("Select a runner with N before pausing or resuming.");
+                    return null;
+                }
+                if (target is null) view.SetNotice("No runner selected.");
+                else if (target.Status == RunnerStatus.Paused || target.Status == RunnerStatus.Draining)
+                {
+                    view.SetNotice("Resume requested.");
+                    return new DashboardCommand(DashboardCommandKind.ResumeRunner, target.RunnerId);
+                }
+                else
+                {
+                    view.SetNotice("Pause requested.");
+                    return new DashboardCommand(DashboardCommandKind.PauseRunner, target.RunnerId);
+                }
+                return null;
             default:
                 return null;
         }

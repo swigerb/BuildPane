@@ -14,11 +14,12 @@ internal static class HeaderPane
         int offline = snapshot.Runners.Count(runner => runner.Status is RunnerStatus.Stopped or RunnerStatus.BackingOff
             or RunnerStatus.NeedsRegistration or RunnerStatus.Faulted);
         int paused = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Paused);
+        int draining = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Draining);
         int transitional = snapshot.Runners.Count(runner => runner.Status is RunnerStatus.Starting or RunnerStatus.Stopping
             or RunnerStatus.Updating or RunnerStatus.Reconnecting);
         string? transition = snapshot.Runners.FirstOrDefault(runner => runner.Status is RunnerStatus.Starting or RunnerStatus.Stopping
             or RunnerStatus.Updating or RunnerStatus.Reconnecting)?.Status.ToString();
-        string state = building > 0 ? "⚙ Building" : recycling > 0 ? "↻ Recycling"
+        string state = draining > 0 && building == draining ? "· Draining" : building > 0 ? "⚙ Building" : recycling > 0 ? "↻ Recycling"
             : listening > 0 ? "● Listening" : offline > 0 ? "✖ Offline" : transition is not null ? $"· {transition}" : paused > 0 ? "‖ Paused" : snapshot.Runners.Count == 0 ? "No runners" : "Runners active";
         Color color = building > 0 ? Color.Yellow : recycling > 0 ? Color.Cyan1
             : listening > 0 ? Color.Green : offline > 0 ? Color.Red : Color.Grey;
@@ -37,6 +38,7 @@ internal static class HeaderPane
         branding.Add(new Fragment(stats, Color.White, Right: true));
         string summary = $" Runners: {snapshot.Runners.Count}  |  {listening} listening  {building} building  {recycling} recycling  {offline} offline";
         if (paused > 0) summary += $"  {paused} paused";
+        if (draining > 0) summary += $"  {draining} draining";
         if (transitional > 0) summary += $"  {transitional} {transition?.ToLowerInvariant()}";
         if (width < 100 && snapshot.Host is { } host)
         {
@@ -48,6 +50,8 @@ internal static class HeaderPane
             if (snapshot.Runners.Count > 1)
             {
                 summary += $"  |  {snapshot.Runners.Count} runners";
+                if (draining > 0) summary += width < 75 ? $" {draining}d" : $" {draining} draining";
+                if (paused > 0) summary += width < 75 ? $" {paused}p" : $" {paused} paused";
             }
         }
         return new PaneContent("", [

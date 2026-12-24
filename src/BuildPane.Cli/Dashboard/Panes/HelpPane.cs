@@ -12,6 +12,7 @@ internal static class HelpPane
         PaneLine.Text(" H  Toggle History & Stats"),
         PaneLine.Text(" N  Cycle focused runner"),
         PaneLine.Text(" R  Restart idle runner"),
+        PaneLine.Text(" D  Drain/Pause or Resume focused runner"),
         PaneLine.Text(" ?  Toggle this help"),
     ], height);
 }
