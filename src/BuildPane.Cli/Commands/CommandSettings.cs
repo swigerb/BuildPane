@@ -31,6 +31,25 @@ public sealed class StopSettings : CommandSettings
     public bool Force { get; init; }
 }
 
+public sealed class CleanSettings : OutputSettings
+{
+    [CommandOption("--runner")]
+    [Description("Configured runner ID; defaults to all runners.")]
+    public string? Runner { get; init; }
+
+    [CommandOption("--older-than")]
+    [Description("Minimum age in days based on the newest entry (default: 7).")]
+    public int OlderThan { get; init; } = 7;
+
+    [CommandOption("--diag-only")]
+    [Description("Clean only old diagnostic logs, not work folders.")]
+    public bool DiagOnly { get; init; }
+
+    [CommandOption("--dry-run")]
+    [Description("Show what would be removed without changing files.")]
+    public bool DryRun { get; init; }
+}
+
 public class AddSettings : CommandSettings
 {
     [CommandOption("--name")]

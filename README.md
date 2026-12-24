@@ -42,6 +42,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
 | `buildpane daemon` | Supervise runners in the background | Yes (streams log entries) |
 | `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
+| `buildpane clean` | Reclaim stale runner work folders and diagnostic logs | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |
@@ -50,6 +51,8 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
 
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry the same command. BuildPane skips GitHub unregistration when it already completed. Use `--local-only` to remove local configuration without unregistering from GitHub.
+
+`buildpane clean --dry-run` previews deletion. The default `--older-than 7` removes work only when its newest entry is at least seven days old; `--older-than 0` allows any age. Use `--runner <id>` to select one runner or `--diag-only` to leave work folders untouched. The tool cache (`_tool`) and runner bookkeeping (`_actions`, `_temp`, `_PipelineMapping`) are preserved. Current runner and worker logs are preserved; links are removed but never followed. Supervised runners are skipped: stop BuildPane supervision with `buildpane stop` and retry. An external runner listener or worker also causes its runner to be skipped; stop that runner and retry. Locked files are reported, and other entries are still cleaned. Exit code `1` means a cleanup or access failure; skipped busy, missing or newer entries alone return `0`. `--json` still emits a result for partial failures. `status` and `doctor` report total `_work` size (including the tool cache); `status --json` calls it `workBytes`.
 
 ## Start with your operating system
 

@@ -162,6 +162,18 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
     private static Task MoveAsync(string source, string destination, CancellationToken cancellationToken) =>
         WindowsFileRetry.RunAsync(() => Directory.Move(source, destination), cancellationToken);
 
+    internal static Task DeleteEntryAsync(string path, CancellationToken cancellationToken) =>
+        WindowsFileRetry.RunAsync(() => Delete(path), cancellationToken);
+
+    internal static Task DeleteEmptyDirectoryAsync(string path, CancellationToken cancellationToken) =>
+        WindowsFileRetry.RunAsync(() =>
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReparsePoint) == 0 && (attributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(path, false);
+        }, cancellationToken);
+
     private static async Task DeleteAsync(string directory)
     {
         try { await WindowsFileRetry.RunAsync(() => Delete(directory), CancellationToken.None); }

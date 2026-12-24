@@ -1,4 +1,5 @@
 using BuildPane.Cli.Composition;
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 
@@ -32,7 +33,8 @@ public sealed class StatusCommand(CommandOutput outputService, IConfigStore conf
                     MemoryTotalBytes = snapshot.Host.MemoryTotalBytes ?? host.MemoryTotalBytes,
                     Disks = snapshot.Host.Disks.Count == 0 ? host.Disks : snapshot.Host.Disks } };
         }
-        if (settings.Json) Output.Json(new StatusOutput(source is not null, configuration.Runners, snapshot));
+        long? workBytes = await CommandHelpers.WorkSizeAsync(configuration, cancellationToken);
+        if (settings.Json) Output.Json(new StatusOutput(source is not null, configuration.Runners, snapshot, workBytes));
         else
         {
             Output.Line(source is null ? supervisorLock.IsHeld() ? "Daemon: not running; local watch is supervising." : "Daemon: not running" :
@@ -48,6 +50,7 @@ public sealed class StatusCommand(CommandOutput outputService, IConfigStore conf
                     host.MemoryUsedBytes is { } used && host.MemoryTotalBytes is { } total
                         ? FormattableString.Invariant($"{used / 1_000_000_000d:0.0}/{total / 1_000_000_000d:0.0} GB") : null,
                     string.Join(", ", host.Disks.Select(disk => FormattableString.Invariant($"{disk.Path}: {disk.FreeBytes / 1_000_000_000d:0.0} GB{(disk.IsLow ? " LOW" : "")}"))) }]);
+            Output.Line($"_work: {Display.WorkSize(workBytes)}");
         }
         return 0;
     }
