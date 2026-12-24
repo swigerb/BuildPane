@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using BuildPane.Cli.Composition;
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using Spectre.Console;
@@ -8,6 +9,27 @@ namespace BuildPane.Cli.Commands;
 
 internal static class RegistrationInput
 {
+    internal static void WorkflowHint(CommandOutput output, RunnerProfile runner)
+    {
+        string labels = string.Join(", ", RunnerLabels.Effective(runner.Labels).Select(Quote));
+        if (runner.RunnerGroup is { } group)
+        {
+            output.Line("runs-on:");
+            output.Line($"  group: {Quote(group)}");
+            output.Line($"  labels: [{labels}]");
+        }
+        else output.Line($"runs-on: [{labels}]");
+    }
+
+    private static string Quote(string value)
+    {
+        string safe = PaneContent.Clean(value);
+        if (Regex.IsMatch(safe, @"\A[A-Za-z_][A-Za-z0-9_-]*\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking) &&
+            safe.ToLowerInvariant() is not ("null" or "true" or "false" or "yes" or "no" or "on" or "off" or "y" or "n"))
+            return safe;
+        return "'" + safe.Replace("'", "''", StringComparison.Ordinal) + "'";
+    }
+
     internal static async Task<SecretValue?> TokenAsync(CommandOutput output, bool stdin, CancellationToken cancellationToken, string kind = "Registration")
     {
         if (stdin)

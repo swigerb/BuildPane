@@ -6,11 +6,12 @@ using Spectre.Console.Rendering;
 
 namespace BuildPane.Cli.Dashboard;
 
-public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000, MinuteMultipliers? multipliers = null)
+public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000, MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null)
 {
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
         var view = new DashboardViewState(logBufferLines) { Mode = source.Mode, MinuteMultipliers = multipliers ?? new() };
+        var notifier = new JobNotifier(source.Current, time.GetUtcNow(), notifications ?? new());
         var hotkeys = new HotkeyController(keys);
         using var frameTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(200), time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -29,6 +30,8 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 {
                     view.StampNotice(time.GetUtcNow());
                     view.ExpireNotice(time.GetUtcNow());
+                    foreach (string notification in notifier.Poll(source.Current, time.GetUtcNow()))
+                        console.Profile.Out.Writer.Write($"\e]9;{notification}\a");
                     foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                     {
                         commands.Add(Send(command, linked.Token));
