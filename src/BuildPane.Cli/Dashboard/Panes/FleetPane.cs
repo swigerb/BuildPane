@@ -6,7 +6,7 @@ namespace BuildPane.Cli.Dashboard.Panes;
 
 internal static class FleetPane
 {
-    public static IRenderable Render(DashboardSnapshot snapshot, DashboardViewState view, int height)
+    public static IRenderable Render(DashboardSnapshot snapshot, DashboardViewState view, int height, int width = 64)
     {
         var lines = new List<PaneLine>();
         int available = Math.Max(0, height - (height >= 3 ? 2 : 1));
@@ -35,18 +35,19 @@ internal static class FleetPane
         }
         else
         {
-            lines.Add(Gauge("CPU ", host.CpuPercent, false));
-            lines.Add(Gauge("RAM ", Display.MemoryPercent(host), false, memory: host));
+            lines.Add(Gauge("CPU ", host.CpuPercent, width));
+            lines.Add(Gauge("RAM ", Display.MemoryPercent(host), width, memory: host));
             if (host.Disks.Count == 0)
             {
-                lines.Add(Gauge("Disk", null, true));
+                lines.Add(Gauge("Disk", null, width));
             }
             else
             {
                 foreach (DiskMetrics disk in host.Disks.Take(available >= 15 ? 2 : 1))
                 {
-                    double? percent = disk.TotalBytes > 0 ? 100d * disk.FreeBytes / disk.TotalBytes : null;
-                    lines.Add(Gauge("Disk", percent, true, disk.IsLow));
+                    lines.Add(Gauge("Disk", Display.DiskPercent(disk), width, disk: disk));
+                    if (width < 52 && lines.Count < available)
+                        lines.Add(PaneLine.Text($" _work: {Display.WorkSize(disk.WorkBytes)}", Color.Grey));
                 }
             }
         }
@@ -70,20 +71,28 @@ internal static class FleetPane
         return new PaneContent("Fleet / Host / Recent Runs", lines, height, joinLeft: true);
     }
 
-    private static PaneLine Gauge(string label, double? value, bool free, bool low = false, HostMetricsSnapshot? memory = null)
+    private static PaneLine Gauge(string label, double? value, int width, HostMetricsSnapshot? memory = null, DiskMetrics? disk = null)
     {
-        Color color = !value.HasValue ? Color.Grey : free
-            ? (low || value < 10 ? Color.Red : value < 25 ? Color.Yellow : Color.Green)
-            : value >= 90 ? Color.Red : value >= 75 ? Color.Yellow : Color.Green;
-        int filled = value.HasValue ? (int)Math.Clamp(Math.Round(value.Value / 10), 0, 10) : 0;
-        string description = memory?.MemoryUsedBytes is long used && memory.MemoryTotalBytes is long total
-            ? $"{Display.Bytes(used)}/{Display.Bytes(total)} ({Display.Percent(value)})"
-            : $"{Display.Percent(value)}{(free ? " free" : "")}";
-        if (low)
+        Color color = Display.ResourceColor(value);
+        int size = width < 52 ? 4 : 10;
+        int filled = value.HasValue ? (int)Math.Clamp(Math.Round(value.Value * size / 100), 0, size) : 0;
+        string description = Display.ResourcePercent(value);
+        if (memory?.MemoryUsedBytes is long used && memory.MemoryTotalBytes is long total && width >= 52)
+            description = $"{Display.Bytes(used)}/{Display.Bytes(total)} ({description})";
+        if (disk is not null)
         {
-            description += " ! LOW";
+            string free = disk.TotalBytes > 0 ? Display.Capacity(disk.FreeBytes) : "--";
+            description = value.HasValue ? $"{description} used" : "--";
+            description += $" · {free} free";
+            if (disk.IsLow)
+            {
+                if (width < 45 && value.HasValue) description = $"{Display.ResourcePercent(value)} · {free} free";
+                description += " ! LOW";
+            }
+            if (width >= 52) description += $" (_work: {Display.WorkSize(disk.WorkBytes)})";
         }
-        return new(new Fragment($" {label} ", Color.Grey), new Fragment(value.HasValue ? new string('█', filled) + new string('░', 10 - filled) : new string('░', 10), color),
-            new Fragment($" {description} ", color, Right: true));
+        if (label == "Disk" && disk is null) description = "--";
+        return new(new Fragment($" {label} ", Color.Grey), new Fragment(value.HasValue ? new string('█', filled) + new string('░', size - filled) : new string('░', size), color),
+            new Fragment(label == "Disk" ? $" {description}" : $" {description} ", color, Right: true));
     }
 }
