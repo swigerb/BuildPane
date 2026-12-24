@@ -13,6 +13,9 @@ public sealed class LinuxStartupManagerTests
         Assert.Contains("\"/opt/build pane/buildpane\" \"100%%real\" \"$$value\" \"a\\\"b\" \"daemon\"", unit);
         Assert.Contains("KillMode=mixed", unit);
         Assert.Contains("TimeoutStopSec=45", unit);
+        Assert.Contains("Restart=on-failure", unit);
+        Assert.Contains("RestartSec=2", unit);
+        Assert.Contains("Environment=\"BUILDPANE_SERVICE=1\"", unit);
         Assert.Contains("WantedBy=default.target", unit);
         Assert.Equal(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOTNET_ROOT")), unit.Contains("Environment=\"DOTNET_ROOT=", StringComparison.Ordinal));
         Assert.Contains("Environment=\"PATH=", unit);
@@ -25,6 +28,7 @@ public sealed class LinuxStartupManagerTests
                     spec.Arguments.Contains("is-active") ? new(0, "active\n", "") : new(0, "", ""),
             };
             var manager = new LinuxStartupManager(fake, paths, launch, paths.Root);
+            Assert.Equal([StartupMode.Background], manager.SupportedModes);
             await Assert.ThrowsAsync<BuildPaneException>(() => manager.EnableAsync(StartupMode.Interactive, TestContext.Current.CancellationToken));
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
             string file = Path.Combine(paths.Root, ".config", "systemd", "user", "buildpane.service");

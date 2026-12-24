@@ -7,6 +7,7 @@ namespace BuildPane.Platform.Startup;
 public sealed class LinuxStartupManager(IProcessRunner processes, IAppPaths paths, LaunchCommand launch, string? userHome = null) : IStartupManager
 {
     internal const string Unit = "buildpane.service";
+    public IReadOnlyList<StartupMode> SupportedModes => [StartupMode.Background];
     private string DirectoryPath => userHome is null && Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg
         ? Path.Combine(xdg, "systemd", "user") : Path.Combine(StartupHelpers.Home(userHome), ".config", "systemd", "user");
     private string UnitPath => Path.Combine(DirectoryPath, Unit);
@@ -53,8 +54,8 @@ public sealed class LinuxStartupManager(IProcessRunner processes, IAppPaths path
     {
         var result = new StringBuilder("[Unit]\nDescription=BuildPane\n\n[Service]\nType=simple\nExecStart=");
         result.AppendJoin(' ', StartupHelpers.Command(launch, "daemon").Select(value => StartupHelpers.QuoteSystemd(value)));
-        result.Append("\nKillMode=mixed\nTimeoutStopSec=45\n");
-        foreach (var (key, value) in StartupHelpers.EnvironmentValues())
+        result.Append("\nKillMode=mixed\nTimeoutStopSec=45\nRestart=on-failure\nRestartSec=2\n");
+        foreach (var (key, value) in StartupHelpers.ServiceEnvironmentValues())
             result.Append("Environment=").Append(StartupHelpers.QuoteSystemd(key + "=" + value, expandVariables: false)).Append('\n');
         return result.Append("\n[Install]\nWantedBy=default.target\n").ToString();
     }

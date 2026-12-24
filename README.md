@@ -48,9 +48,13 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
 
+If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry the same command. BuildPane skips GitHub unregistration when it already completed. Use `--local-only` to remove local configuration without unregistering from GitHub.
+
 ## Start with your operating system
 
 On Windows, `buildpane startup enable --mode interactive` opens a terminal at login; `buildpane startup enable --mode background` runs headlessly. macOS (`launchd`) and Linux (`systemd --user`) support only `buildpane startup enable --mode background`. Use `buildpane startup status` to check registration and `buildpane startup disable` to remove it.
+
+On macOS and Linux, the background service restarts after an unsuccessful exit, not after a clean `buildpane stop`. If a daemon is already running, enabling startup keeps the service active alongside it; if that daemon disconnects unexpectedly, the service restarts supervision.
 
 In background mode, use `buildpane watch` to attach; closing that terminal does not stop builds. On Linux, if you need startup without a login session, use `loginctl enable-linger`.
 

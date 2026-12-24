@@ -38,6 +38,25 @@ public sealed class RunnerRegistrarTests
         Assert.Equal($"GitHub rejected the {(remove ? "removal" : "registration")} token. It may be invalid or expired, or it may belong to a different repository or organization.", failure.Message);
     }
 
+    [Theory]
+    [InlineData("403", false, """{"message":"This organization has an IP allow list enabled.","documentation_url":"https://docs.github.com","status":"403"}""", "This organization has an IP allow list enabled.")]
+    [InlineData("Forbidden", true, """{"message":"Organization policy blocks this operation.","status":"403"}""", "Organization policy blocks this operation.")]
+    [InlineData("403", false, "Access denied by organization policy.", "Access denied by organization policy.")]
+    [InlineData("403", false, """{"message":"Blocked: secret-value","documentation_url":"https://docs.github.com"}""", "Blocked: ***")]
+    [InlineData("403", false, "{\n  \"message\": \"Organization policy blocks access.\",\n  \"status\": \"403\"\n}", "Organization policy blocks access.")]
+    public async Task Forbidden_includes_github_reason_without_runner_noise_and_redacts_secrets(string status, bool remove, string body, string expected)
+    {
+        var processes = new FakeProcesses { Error = $"Http response code: {status} from 'POST https://api.github.com/actions/runner-registration' (Request Id: ABC)\n{body}\nResponse status code does not indicate success: 403 (Forbidden)." };
+        var registrar = new RunnerRegistrar(processes, new SecretRedactor());
+        var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = AppContext.BaseDirectory };
+        var failure = await Assert.ThrowsAsync<BuildPaneException>(() => remove ?
+            registrar.UnregisterAsync(profile, new("secret-value"), TestContext.Current.CancellationToken) :
+            registrar.RegisterAsync(profile, new("secret-value"), false, TestContext.Current.CancellationToken));
+        Assert.Equal($"GitHub rejected the {(remove ? "removal" : "registration")} token. It may be invalid or expired, or it may belong to a different repository or organization.\nGitHub: {expected}", failure.Message.Replace(Environment.NewLine, "\n"));
+        Assert.DoesNotContain("documentation_url", failure.Message);
+        Assert.DoesNotContain("secret-value", failure.Message);
+    }
+
     [Fact]
     public async Task Other_failures_keep_useful_lines_without_banner_or_section_and_stay_redacted()
     {

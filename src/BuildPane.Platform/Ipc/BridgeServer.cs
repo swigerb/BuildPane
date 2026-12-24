@@ -68,7 +68,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                 lock (gate) current = [.. clients];
                 try
                 {
-                    await Task.WhenAll(current.Select(x => x.CloseAsync("The daemon is shutting down.")));
+                    await Task.WhenAll(current.Select(x => x.CloseAsync(BridgeProtocol.ShutdownReason)));
                 }
                 finally
                 {
