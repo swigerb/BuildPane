@@ -20,7 +20,7 @@ The package is not published to NuGet.org yet. To build from source, install the
 
 ```sh
 dotnet pack src/BuildPane.Cli -c Release -o artifacts
-dotnet tool install -g BuildPane --add-source ./artifacts
+dotnet tool install -g BuildPane --source ./artifacts
 buildpane init
 buildpane watch
 ```
