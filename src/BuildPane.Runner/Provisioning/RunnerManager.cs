@@ -148,22 +148,7 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
     }
 
     private static Task MoveAsync(string source, string destination, CancellationToken cancellationToken) =>
-        RetryAsync(() => Directory.Move(source, destination), cancellationToken);
+        WindowsFileRetry.RunAsync(() => Directory.Move(source, destination), cancellationToken);
 
-    private static Task DeleteAsync(string directory) => RetryAsync(() => Directory.Delete(directory, true), CancellationToken.None);
-
-    private static async Task RetryAsync(Action action, CancellationToken cancellationToken)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            try { action(); return; }
-            catch (Exception error) when (OperatingSystem.IsWindows() && attempt < 4 &&
-                (error is IOException or UnauthorizedAccessException) &&
-                (error.HResult & 0xffff) is 5 or 32 or 33)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(50 * (1 << attempt)), cancellationToken);
-            }
-        }
-    }
+    private static Task DeleteAsync(string directory) => WindowsFileRetry.RunAsync(() => Directory.Delete(directory, true), CancellationToken.None);
 }
