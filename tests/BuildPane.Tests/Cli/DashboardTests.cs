@@ -7,6 +7,7 @@ using BuildPane.Cli.Dashboard;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using Microsoft.Extensions.Time.Testing;
+using Spectre.Console;
 using Spectre.Console.Rendering;
 using Spectre.Console.Testing;
 
@@ -102,7 +103,7 @@ public sealed class DashboardTests
                 Assert.DoesNotContain(" 00:00 ", output);
                 if (width == 80)
                 {
-                    Assert.Contains("+5 more", output);
+                    Assert.Contains("+4 more", output);
                 }
                 else
                 {
@@ -222,9 +223,166 @@ public sealed class DashboardTests
         PopulateLogs(view);
         string output = Frame(snapshot, view, 60, 20);
         Assert.Contains("Run tests", output);
-        Assert.Contains("+5 more", output);
+        Assert.Contains("+4 more", output);
         Assert.DoesNotContain("Checkout", output);
         Assert.DoesNotContain("Publish artifacts", output);
+    }
+
+    [Fact]
+    public void Fleet_lists_runner_ids_jobs_and_focus_and_windows_ten_runners()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        var view = new DashboardViewState();
+        string output = Frame(snapshot, view, 160, 45);
+        Assert.Contains("first ⚙", output);
+        Assert.Contains("octo/api/build [red]safe[/]", output);
+        Assert.Contains("second ●", output);
+        Assert.Contains("idle", output);
+        Assert.DoesNotContain(" > ", output);
+        view.CycleRunner(snapshot);
+        output = Frame(snapshot, view, 160, 45);
+        Assert.Contains(" > first", output);
+        RunnerState[] runners = Enumerable.Range(1, 10).Select(index => snapshot.Runners[1] with
+            { RunnerId = $"runner-{index:00}", Name = $"display-{index:00}" }).ToArray();
+        snapshot = snapshot with { Runners = runners };
+        view = new();
+        output = Frame(snapshot, view, 160, 45);
+        Assert.Contains("+5 more", output);
+        Assert.Contains("runner-01", output);
+        Assert.DoesNotContain("runner-10", output);
+        for (int index = 0; index < 10; index++) view.CycleRunner(snapshot);
+        output = Frame(snapshot, view, 160, 45);
+        Assert.Contains(" > runner-10", output);
+        Assert.Contains("+5 more", output);
+        snapshot = snapshot with { Runners = [runners[0]] };
+        output = Frame(snapshot, new(), 160, 45);
+        Assert.Contains(" > runner-01", output);
+    }
+
+    [Fact]
+    public void All_runners_has_no_focus_marker_and_job_prefers_busy_runner()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState busy = snapshot.Runners[0];
+        RunnerState idle = snapshot.Runners[1];
+        snapshot = snapshot with { Runners = [idle, busy, snapshot.Runners[2]] };
+        var view = new DashboardViewState();
+        Assert.Equal("first", view.FocusedRunner(snapshot)?.RunnerId);
+        string wide = Frame(snapshot, view, 160, 45);
+        Assert.DoesNotContain(" > ", wide);
+        Assert.Contains("Runner first", wide);
+        string narrow = Frame(snapshot, view, 80, 24);
+        Assert.Contains("  first", narrow);
+        Assert.DoesNotContain("[first]", narrow);
+        view.CycleRunner(snapshot);
+        Assert.Equal("second", view.FocusedRunner(snapshot)?.RunnerId);
+    }
+
+    [Fact]
+    public void Paused_position_survives_long_names_filter_and_narrow_footer_never_cuts_off()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { Name = "buildpane-workstation-runner-long" }, snapshot.Runners[1], snapshot.Runners[2]] };
+        var view = new DashboardViewState();
+        for (int index = 1; index <= 2000; index++) view.Logs.Add(new(index, Now, "first", LogSource.Stdout, LogSeverity.Warning, $"line {index}"));
+        view.CycleRunner(snapshot);
+        view.TogglePause();
+        view.ToggleFilter();
+        Frame(snapshot, view, 80, 24);
+        view.Logs.Scroll(991);
+        string output = Frame(snapshot, view, 80, 24);
+        Assert.Contains("[WARN/ERR]", output);
+        Assert.Contains("[PAUSED 991/2000]", output);
+        Assert.DoesNotContain("~", output.Split('\n').Single(line => line.Contains("Live Output", StringComparison.Ordinal)));
+        foreach (int width in Enumerable.Range(120, 7))
+        {
+            string footer = Frame(snapshot, new() { Mode = DashboardMode.Attached }, width, 30).Split('\n')[^1];
+            Assert.Contains("End", footer);
+            Assert.DoesNotContain("~", footer);
+        }
+    }
+
+    [Fact]
+    public void Job_progress_counts_known_steps_and_keeps_active_and_hidden_steps()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        string output = Frame(snapshot, new(), 80, 24);
+        Assert.Contains("Steps (4/8)", output);
+        Assert.Contains("+4 more", output);
+        Assert.Contains("Run tests", output);
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob!;
+        job = job with { Steps = job.Steps.Select(step => step with { Status = StepStatus.Succeeded }).ToArray() };
+        output = Frame(snapshot with { Runners = [runner with { CurrentJob = job }] }, new(), 160, 45);
+        Assert.Contains("Steps (8/8)", output);
+        output = Frame(snapshot with { Runners = [runner with { CurrentJob = job with { Steps = [] } }] }, new(), 160, 45);
+        Assert.Contains("Steps (0/0)", output);
+        Assert.Contains("Waiting for step telemetry", output);
+    }
+
+    [Fact]
+    public void Job_average_uses_matching_completed_history_and_only_warns_above_one_and_a_half()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob! with { JobKey = "build", StartedAt = Now.AddMinutes(-2), RunNumber = 45, RunId = 123 };
+        JobExecution prior = job with { Id = Guid.NewGuid(), StartedAt = Now.AddHours(-1), CompletedAt = Now.AddHours(-1).AddMinutes(2), Result = JobResult.Succeeded };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job }], RecentRuns = [] };
+        Assert.DoesNotContain("avg", Frame(snapshot, new(), 160, 45));
+        snapshot = snapshot with { RecentRuns = [prior] };
+        Assert.Contains("02:00 / ~02:00 avg", Frame(snapshot, new(), 160, 45));
+        snapshot = snapshot with { RecentRuns = [prior, prior with { Id = Guid.NewGuid(), CompletedAt = prior.StartedAt.AddMinutes(4) },
+            prior with { Id = Guid.NewGuid(), Workflow = "other", CompletedAt = prior.StartedAt.AddMinutes(30) },
+            prior with { Id = Guid.NewGuid(), JobKey = "other", CompletedAt = prior.StartedAt.AddMinutes(30) },
+            prior with { Id = Guid.NewGuid(), Result = JobResult.Canceled, CompletedAt = prior.StartedAt.AddMinutes(30) }] };
+        Assert.Contains("02:00 / ~03:00 avg", Frame(snapshot, new(), 160, 45));
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job with { AverageDuration = TimeSpan.FromSeconds(80) } }], RecentRuns = [] };
+        Assert.Contains("02:00 / ~01:20 avg", Frame(snapshot, new(), 160, 45));
+        Assert.NotEqual(Color.Yellow, ElapsedColor(snapshot));
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job with { AverageDuration = TimeSpan.FromSeconds(79) } }] };
+        Assert.Equal(Color.Yellow, ElapsedColor(snapshot));
+    }
+
+    [Fact]
+    public void Job_run_links_are_escaped_validated_and_plain_without_link_support()
+    {
+        DashboardSnapshot snapshot = Snapshot("building");
+        RunnerState runner = snapshot.Runners[0];
+        JobExecution job = runner.CurrentJob! with { RunNumber = 45, RunId = 123 };
+        snapshot = snapshot with { Runners = [runner with { CurrentJob = job }] };
+        var ansi = new TestConsole().Width(160).Height(45).SupportsAnsi(true).SupportsUnicode(true).EmitAnsiSequences();
+        ansi.Profile.Capabilities.Links = true;
+        ansi.Write(DashboardView.Render(snapshot, new(), 160, 45, Now));
+        Assert.Contains("#45", ansi.Output);
+        Assert.Contains("\e]8;", ansi.Output);
+        Assert.Contains("https://github.com/octo/api/actions/runs/123", ansi.Output);
+        var plain = new TestConsole().Width(160).Height(45).SupportsAnsi(true).SupportsUnicode(true).EmitAnsiSequences();
+        plain.Profile.Capabilities.Links = false;
+        plain.Write(DashboardView.Render(snapshot, new(), 160, 45, Now));
+        Assert.Contains("#45", plain.Output);
+        Assert.DoesNotContain("\e]8;", plain.Output);
+        foreach (string repository in new[] { "evil/../repo", "evil/repo?x=1", "https://evil.test/repo", "owner/repo\nbad" })
+        {
+            ansi = new TestConsole().Width(160).Height(45).SupportsAnsi(true).SupportsUnicode(true).EmitAnsiSequences();
+            ansi.Profile.Capabilities.Links = true;
+            ansi.Write(DashboardView.Render(snapshot with { Runners = [runner with { CurrentJob = job with { Repository = repository } }] }, new(), 160, 45, Now));
+            Assert.DoesNotContain("\e]8;", ansi.Output);
+            Assert.Contains("#45", ansi.Output);
+        }
+    }
+
+    [Fact]
+    public void Idle_card_shows_default_and_custom_runs_on_labels_once()
+    {
+        DashboardSnapshot snapshot = Snapshot("idle");
+        RunnerState runner = snapshot.Runners[0] with { Labels = ["gpu", "self-hosted"] };
+        snapshot = snapshot with { Runners = [runner] };
+        string output = Frame(snapshot, new(), 80, 24);
+        Assert.Contains("self-hosted", output);
+        Assert.Contains(OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux", output);
+        Assert.Contains(System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "ARM64" : "X64", output);
+        Assert.Contains("gpu", output);
+        Assert.Equal(1, output.Split("self-hosted", StringSplitOptions.None).Length - 1);
     }
 
     [Fact]
@@ -730,6 +888,14 @@ public sealed class DashboardTests
         var console = new TestConsole().Width(width).Height(height).SupportsUnicode(true);
         console.Write(DashboardView.Render(snapshot, view, width, height, now ?? Now));
         return console.Output.Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
+
+    private static Color? ElapsedColor(DashboardSnapshot snapshot)
+    {
+        var console = new TestConsole().Width(160).Height(45);
+        var options = RenderOptions.Create(console, console.Profile.Capabilities);
+        return ((IRenderable)BuildPane.Cli.Dashboard.Panes.JobPane.Render(snapshot, new(), 25, false, 160)).Render(options, 160)
+            .First(segment => segment.Text.Contains("02:00", StringComparison.Ordinal) && segment.Style.Foreground != Color.Grey).Style.Foreground;
     }
 
     private static async Task WaitForAsync(Func<bool> condition)

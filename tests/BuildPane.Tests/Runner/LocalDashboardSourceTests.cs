@@ -70,6 +70,33 @@ public sealed class LocalDashboardSourceTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task Active_job_gets_history_average_once_per_job_and_preserves_live_state()
+    {
+        var fleet = new Fleet();
+        var history = new FailingHistory { Average = TimeSpan.FromMinutes(3) };
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        await using var source = new LocalDashboardSource(fleet, new Metrics(), history, new CapturingLog(),
+            new() { Settings = new() { MetricsIntervalSeconds = 1 } }, "1", time);
+        await source.StartAsync(TestContext.Current.CancellationToken);
+        JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "display", JobKey = "build", StartedAt = time.GetUtcNow(), Repository = "o/r", Workflow = "CI" };
+        fleet.Job = job;
+        fleet.Change();
+        time.Advance(TimeSpan.FromSeconds(1));
+        await WaitAsync(() => source.Current.Runners.Count > 0 && source.Current.Runners[0].CurrentJob?.AverageDuration == TimeSpan.FromMinutes(3));
+        Assert.Equal(("o/r", "CI", "build"), history.AverageKey);
+        Assert.Equal(1, history.AverageCalls);
+        fleet.Job = job with { Branch = "new" };
+        time.Advance(TimeSpan.FromSeconds(1));
+        await WaitAsync(() => source.Current.Runners.Count > 0 && source.Current.Runners[0].CurrentJob?.Branch == "new");
+        Assert.Equal(TimeSpan.FromMinutes(3), source.Current.Runners[0].CurrentJob?.AverageDuration);
+        Assert.Equal(1, history.AverageCalls);
+        fleet.Job = job with { Id = Guid.NewGuid(), JobKey = null };
+        time.Advance(TimeSpan.FromSeconds(1));
+        await WaitAsync(() => history.AverageCalls == 2);
+        Assert.Equal(("o/r", "CI", "display"), history.AverageKey);
+    }
+
     [Theory]
     [InlineData(DashboardCommandKind.PauseRunner)]
     [InlineData(DashboardCommandKind.ResumeRunner)]
@@ -294,8 +321,9 @@ public sealed class LocalDashboardSourceTests
     private sealed class Fleet : IRunnerFleet
     {
         public bool Stopped { get; private set; }
+        public JobExecution? Job { get; set; }
         private int changed;
-        public IReadOnlyList<RunnerState> States => Volatile.Read(ref changed) != 0 ? [new() { RunnerId = "r", Name = "R", Target = "o/r", Status = RunnerStatus.Listening, ChangedAt = DateTimeOffset.UtcNow }] : [];
+        public IReadOnlyList<RunnerState> States => Volatile.Read(ref changed) != 0 ? [new() { RunnerId = "r", Name = "R", Target = "o/r", Status = Job is null ? RunnerStatus.Listening : RunnerStatus.Busy, CurrentJob = Job, ChangedAt = DateTimeOffset.UtcNow }] : [];
         public void Change() => Volatile.Write(ref changed, 1);
         public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task StopAsync(StopMode mode, CancellationToken cancellationToken = default) { Stopped = true; return Task.CompletedTask; }
@@ -353,6 +381,9 @@ public sealed class LocalDashboardSourceTests
     {
         internal volatile bool Fail;
         internal volatile string Message = "same";
+        internal TimeSpan? Average;
+        internal int AverageCalls;
+        internal (string, string, string)? AverageKey;
         internal int SummaryLimit { get; private set; }
         private int cycles;
         internal int Cycles => Volatile.Read(ref cycles);
@@ -371,7 +402,12 @@ public sealed class LocalDashboardSourceTests
             Interlocked.Increment(ref cycles);
             return Fail ? Task.FromException<RunHistorySummary>(new IOException(Message)) : Task.FromResult(RunHistorySummary.Empty);
         }
-        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default)
+        {
+            AverageKey = (repository, workflow, jobKey);
+            AverageCalls++;
+            return Task.FromResult(Average);
+        }
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
     }
 
