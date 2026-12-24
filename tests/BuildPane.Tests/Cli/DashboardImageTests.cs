@@ -83,8 +83,10 @@ public sealed class DashboardImageTests
             Host = new() { SampledAt = Now, CpuPercent = 64, MemoryUsedBytes = 10L * 1024 * 1024 * 1024, MemoryTotalBytes = 16L * 1024 * 1024 * 1024,
                 Disks = [new("_work", 246L * 1024 * 1024 * 1024, 512L * 1024 * 1024 * 1024, false)] },
             RecentRuns = recent, Totals = new() { TotalRuns = 48, Succeeded = 44, Failed = 3, Other = 1, AverageDuration = TimeSpan.FromMinutes(2),
-                LinuxEquivalentMinutesSaved = 126.5m, Repositories = [new("octo/api", 30, 28, 2, TimeSpan.FromMinutes(2), 80),
-                    new("octo/web", 12, 11, 1, TimeSpan.FromMinutes(3), 34), new("octo/tools", 6, 5, 0, TimeSpan.FromMinutes(1), 12.5m)] } };
+                TotalDuration = TimeSpan.FromMinutes(96), BillableMinutesSaved = 60, LinuxEquivalentMinutesSaved = 126.5m,
+                Repositories = [new("octo/api", 30, 28, 2, TimeSpan.FromMinutes(2), 80) { TotalDuration = TimeSpan.FromMinutes(60), BillableMinutesSaved = 35 },
+                    new("octo/web", 12, 11, 1, TimeSpan.FromMinutes(3), 34) { TotalDuration = TimeSpan.FromMinutes(30), BillableMinutesSaved = 20 },
+                    new("octo/tools", 6, 5, 0, TimeSpan.FromMinutes(1), 12.5m) { TotalDuration = TimeSpan.FromMinutes(6), BillableMinutesSaved = 5 }] } };
     }
 
     private static string Svg(string ansi, string title)

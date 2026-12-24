@@ -6,6 +6,20 @@ namespace BuildPane.Tests.Core;
 public sealed class JsonConfigStoreTests
 {
     [Fact]
+    public async Task Missing_multiplier_settings_use_the_current_defaults()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        paths.EnsureCreated();
+        try
+        {
+            await File.WriteAllTextAsync(paths.ConfigFile, """{ "settings": {} }""", TestContext.Current.CancellationToken);
+            Assert.Equal(new MinuteMultipliers(), (await new JsonConfigStore(paths).LoadAsync(TestContext.Current.CancellationToken)).Settings.MinuteMultipliers);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Readers_and_writers_never_observe_partial_files()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));

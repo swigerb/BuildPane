@@ -295,6 +295,9 @@ public sealed class CommandTests
         Assert.Contains("Succeeded (75.0%)", output);
         Assert.Contains("Failed (25.0%)", output);
         Assert.Contains("Other (0.0%)", output);
+        Assert.Contains("Linux 1x", output);
+        Assert.Contains("Windows 2x", output);
+        Assert.Contains("macOS 10x", output);
         setup.History.Summary = setup.History.Summary with { Repositories = [new("owner/repo", 4, 3, 1, TimeSpan.Zero, 0)] };
         int start = setup.Console.Output.Length;
         Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
@@ -311,6 +314,44 @@ public sealed class CommandTests
         Assert.Equal("octo/api", setup.History.SummaryQuery.Repository);
         using var json = JsonDocument.Parse(setup.Console.Output);
         Assert.Equal(1, json.RootElement.GetProperty("totalRuns").GetInt32());
+    }
+
+    [Fact]
+    public async Task Stats_separates_runtime_billable_and_estimates_overall_and_per_repository_and_preserves_json()
+    {
+        using var setup = new Setup();
+        setup.History.Summary = new()
+        {
+            TotalRuns = 3, Succeeded = 2, Failed = 1, AverageDuration = TimeSpan.FromSeconds(20),
+            TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2, LinuxEquivalentMinutesSaved = 20,
+            Repositories = [new("octo/api", 3, 2, 1, TimeSpan.FromSeconds(20), 20) { TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2 }],
+        };
+        setup.Config.Configuration = setup.Config.Configuration with { Settings = new() { MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m } } };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        string output = setup.Console.Output;
+        Assert.Contains("Wall-clock runtime", output);
+        Assert.Contains("Billable minutes", output);
+        Assert.Contains("Est. minutes saved", output);
+        Assert.Contains("61s", output);
+        Assert.Contains("Linux 1.5x", output);
+        Assert.Contains("Windows 3x", output);
+        Assert.Contains("macOS 8x", output);
+        Assert.Contains("octo/api", output);
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var json = JsonDocument.Parse(setup.Console.Output[start..]);
+        JsonElement totals = json.RootElement;
+        Assert.Equal(3, totals.GetProperty("totalRuns").GetInt32());
+        Assert.Equal("00:01:01", totals.GetProperty("totalDuration").GetString());
+        Assert.Equal(2, totals.GetProperty("billableMinutesSaved").GetInt32());
+        Assert.Equal(20, totals.GetProperty("linuxEquivalentMinutesSaved").GetDecimal());
+        Assert.Equal(1.5m, totals.GetProperty("minuteMultipliers").GetProperty("linux").GetDecimal());
+        Assert.Equal(3, totals.GetProperty("minuteMultipliers").GetProperty("windows").GetDecimal());
+        Assert.Equal(8, totals.GetProperty("minuteMultipliers").GetProperty("macOS").GetDecimal());
+        JsonElement repository = totals.GetProperty("repositories")[0];
+        Assert.Equal("00:01:01", repository.GetProperty("totalDuration").GetString());
+        Assert.Equal(2, repository.GetProperty("billableMinutesSaved").GetInt32());
+        Assert.Equal(20, repository.GetProperty("linuxEquivalentMinutesSaved").GetDecimal());
     }
 
     [Fact]

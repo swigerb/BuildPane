@@ -6,17 +6,22 @@ namespace BuildPane.Cli.Dashboard.Panes;
 
 internal static class HistoryPane
 {
-    public static IRenderable Render(DashboardSnapshot snapshot, int height)
+    public static IRenderable Render(DashboardSnapshot snapshot, int height, int width = 80, MinuteMultipliers? multipliers = null)
     {
         RunHistorySummary totals = snapshot.Totals;
+        multipliers ??= new();
         var lines = new List<PaneLine>
         {
             PaneLine.Text($" Runs {totals.TotalRuns}  Passed {totals.Succeeded}  Failed {totals.Failed}  Other {totals.Other}", Color.White, true),
-            PaneLine.Text($" Avg {Display.Duration(totals.AverageDuration)}  Minutes saved {Display.Number(totals.LinuxEquivalentMinutesSaved)}"),
+            PaneLine.Text($" Runtime {Display.Duration(totals.TotalDuration)}  Billable {totals.BillableMinutesSaved} min  Est. saved {Display.Number(totals.LinuxEquivalentMinutesSaved)} min"),
+            PaneLine.Text($" Multipliers: Linux {Display.Number(multipliers.Linux)}x  Windows {Display.Number(multipliers.Windows)}x  macOS {Display.Number(multipliers.MacOS)}x", Color.Grey),
         };
+        if (width >= 100) lines.Add(PaneLine.Text($" Avg {Display.Duration(totals.AverageDuration)}  Estimates; public and skipped jobs count as 0.", Color.Grey));
         foreach (RepositorySummary repository in totals.Repositories.Take(4))
         {
-            lines.Add(PaneLine.Text($" {repository.Repository ?? "(unknown)"}: {repository.Succeeded}/{repository.TotalRuns} passed  {new string('#', Math.Clamp(repository.TotalRuns, 0, 20))}", Color.Cyan1));
+            lines.Add(new(new Fragment($" {repository.Repository ?? "(unknown)"}: ", Color.Cyan1),
+                new Fragment($"{repository.Succeeded}/{repository.TotalRuns} passed", Color.Cyan1),
+                new Fragment($"  {Display.Duration(repository.TotalDuration)}  {repository.BillableMinutesSaved}m  est. {Display.Number(repository.LinuxEquivalentMinutesSaved)}m ", Color.Grey, Right: true)));
         }
         foreach (JobExecution job in snapshot.RecentRuns.Take(8))
         {
