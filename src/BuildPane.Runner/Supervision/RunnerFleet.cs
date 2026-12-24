@@ -17,7 +17,13 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
                 runners.Add(new RunnerSupervisor(profile, configuration.Settings.MinuteMultipliers, services));
         foreach (IRunnerSupervisor runner in runners)
         {
-            if (hooks is not null) await hooks.RefreshAsync(runner.Profile, cancellationToken);
+            if (hooks is not null)
+            {
+                try { await hooks.RefreshAsync(runner.Profile, cancellationToken); }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                { services.Log.Publish(runner.Profile.Id, LogSource.BuildPane, LogSeverity.Warning, "Could not refresh job hooks; starting with existing scripts: " + services.Redactor.Redact(error.Message)); }
+            }
             await runner.StartAsync(cancellationToken);
         }
     }

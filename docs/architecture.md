@@ -206,6 +206,7 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 - **Events** are written to a temporary file and renamed into the queue, so a reader never sees half an event.
 - **Telemetry never fails a job.** The generated code traps every telemetry error and continues to the chained hook; without a chained hook it exits 0.
 - **Existing hooks** are saved in `state/` and called by the generated script. Their nonzero exit code is preserved, including when a configured hook is missing; failures are reported in the job log. The opt-in top-level `hooks.ignoreChainedHookExitCode` configuration setting defaults to `false`; `true` ignores chained failures, not missing telemetry. Setup and `doctor` report the effective policy.
+- Chained `.sh`, `.ps1` and `.js` hooks use the same shell or bundled Node runtime as the runner. If refreshing a runner's generated hooks fails, BuildPane reports it and still starts that runner and the remaining runners with their existing scripts.
 - **Refreshing** happens before supervision starts and after `runner update`. It recognizes the exact previous BuildPane templates and only replaces owned scripts; it leaves externally changed scripts and `.env` entries alone and preserves the originals for uninstall.
 - **Uninstalling** restores the saved lines, or removes them if there were none. Lines that someone changed in the meantime are left alone.
 - Hooks must be uninstalled before their scripts are deleted, because the runner fails every job when a configured script is missing.
