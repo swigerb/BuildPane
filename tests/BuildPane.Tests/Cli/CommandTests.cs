@@ -230,6 +230,18 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Stats_passes_limit_and_filters_to_history()
+    {
+        var setup = new Setup();
+        var result = await setup.Tester.RunAsync(["stats", "--limit", "2", "--repo", "octo/api", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(2, setup.History.SummaryQuery!.Limit);
+        Assert.Equal("octo/api", setup.History.SummaryQuery.Repository);
+        using var json = JsonDocument.Parse(setup.Console.Output);
+        Assert.Equal(1, json.RootElement.GetProperty("totalRuns").GetInt32());
+    }
+
+    [Fact]
     public async Task Runner_help_describes_every_subcommand_and_add_has_a_description()
     {
         var setup = new Setup();
@@ -426,12 +438,13 @@ public sealed class CommandTests
     private sealed class FakeHistory : IRunHistoryStore
     {
         internal RunHistoryQuery? Query { get; private set; }
+        internal RunHistoryQuery? SummaryQuery { get; private set; }
         internal RunHistorySummary Summary { get; set; } = new() { TotalRuns = 1, Succeeded = 1 };
         public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
         { Query = query; return Task.FromResult<IReadOnlyList<JobExecution>>([new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow }]); }
-        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Summary);
+        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
+        { SummaryQuery = query; return Task.FromResult(Summary); }
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
     }
 

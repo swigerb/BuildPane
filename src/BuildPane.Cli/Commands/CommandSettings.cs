@@ -115,6 +115,7 @@ public sealed class HistorySettings : OutputSettings
 {
     [CommandOption("--limit")]
     [DefaultValue(50)]
+    [Description("Maximum number of newest matching runs to show or summarize.")]
     public int Limit { get; init; } = 50;
 
     [CommandOption("--repo|--repository")]

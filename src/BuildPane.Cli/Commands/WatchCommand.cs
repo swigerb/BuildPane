@@ -7,7 +7,7 @@ using Spectre.Console.Cli;
 namespace BuildPane.Cli.Commands;
 
 public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, IKeyReader keys, TimeProvider time,
-    ShutdownSignals signals) : BuildPaneCommand<WatchSettings>(outputService)
+    ShutdownSignals signals, IConfigStore? config = null) : BuildPaneCommand<WatchSettings>(outputService)
 {
     protected override async Task<int> RunAsync(WatchSettings settings, CancellationToken cancellationToken)
     {
@@ -15,7 +15,7 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         if (connection.Status == BridgeConnectStatus.Connected)
         {
             await using IDashboardSource source = connection.Source!;
-            await DisplayAsync(Output, source, settings, keys, time, cancellationToken);
+            await DisplayAsync(Output, source, settings, keys, time, cancellationToken, config);
             return 0;
         }
         if (connection.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
@@ -29,11 +29,11 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         {
             if (settings.NoTui && !settings.Json) Output.ErrorLine("Canceling active jobs.");
         });
-        await host.RunAsync((source, token) => DisplayAsync(Output, source, settings, keys, time, token), cancellationToken);
+        await host.RunAsync((source, token) => DisplayAsync(Output, source, settings, keys, time, token, config), cancellationToken);
         return 0;
     }
 
-    internal static async Task DisplayAsync(CommandOutput output, IDashboardSource source, WatchSettings settings, IKeyReader keys, TimeProvider time, CancellationToken cancellationToken)
+    internal static async Task DisplayAsync(CommandOutput output, IDashboardSource source, WatchSettings settings, IKeyReader keys, TimeProvider time, CancellationToken cancellationToken, IConfigStore? config = null)
     {
         string? reason;
         if (settings.NoTui || settings.Json || !CommandHelpers.Interactive(output))
@@ -44,7 +44,8 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         }
         else
         {
-            try { reason = await new DashboardApp(output.Console, source, keys, time).RunAsync(cancellationToken); }
+            int logBufferLines = config is null ? 2000 : (await config.LoadAsync(cancellationToken)).Settings.LogBufferLines;
+            try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines).RunAsync(cancellationToken); }
             catch (IOException)
             {
                 if (source.Mode == DashboardMode.Attached) return;

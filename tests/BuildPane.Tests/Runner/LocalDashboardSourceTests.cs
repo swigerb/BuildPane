@@ -105,6 +105,7 @@ public sealed class LocalDashboardSourceTests
         time.Advance(TimeSpan.FromSeconds(1));
         await log.WaitAsync("History summary unavailable: same");
         int cycle = history.Cycles;
+        Assert.Equal(int.MaxValue, history.SummaryLimit);
         time.Advance(TimeSpan.FromSeconds(1));
         await history.WaitForCycleAsync(cycle + 1);
         Assert.Equal(1, log.Count("History unavailable: same"));
@@ -169,6 +170,7 @@ public sealed class LocalDashboardSourceTests
     {
         internal volatile bool Fail;
         internal volatile string Message = "same";
+        internal int SummaryLimit { get; private set; }
         private int cycles;
         internal int Cycles => Volatile.Read(ref cycles);
         internal async Task WaitForCycleAsync(int cycle)
@@ -182,6 +184,7 @@ public sealed class LocalDashboardSourceTests
             => Fail ? Task.FromException<IReadOnlyList<JobExecution>>(new IOException(Message)) : Task.FromResult<IReadOnlyList<JobExecution>>([]);
         public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
         {
+            SummaryLimit = query.Limit;
             Interlocked.Increment(ref cycles);
             return Fail ? Task.FromException<RunHistorySummary>(new IOException(Message)) : Task.FromResult(RunHistorySummary.Empty);
         }

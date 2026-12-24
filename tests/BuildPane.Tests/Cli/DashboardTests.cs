@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
+using BuildPane.Cli.Commands;
+using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -215,6 +217,26 @@ public sealed class DashboardTests
         Assert.Equal(["warning", "error"], buffer.Visible().Select(entry => entry.Text));
         buffer.SetWarningsOnly(false);
         Assert.Equal(["warning", "error", "new"], buffer.Visible().Select(entry => entry.Text));
+    }
+
+    [Fact]
+    public async Task Watch_dashboard_uses_configured_log_capacity()
+    {
+        var source = new FakeSource(DashboardMode.Attached);
+        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var time = new FakeTimeProvider(Now);
+        var keys = new FakeKeys();
+        int sequence = 0;
+        foreach (string value in new[] { "oldest", "second", "third", "fourth" })
+            source.Add(new LogEntry(++sequence, Now, null, LogSource.Stdout, LogSeverity.Info, value));
+        Task display = WatchCommand.DisplayAsync(new CommandOutput(console), source, new(), keys, time, TestContext.Current.CancellationToken,
+            new Config(new() { Settings = new() { LogBufferLines = 3 } }));
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("fourth", StringComparison.Ordinal); });
+        Assert.DoesNotContain("oldest", console.Output);
+        Assert.Contains("second", console.Output);
+        Assert.Contains("third", console.Output);
+        source.Complete(null, false);
+        await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -555,6 +577,12 @@ public sealed class DashboardTests
             key = queue.Count == 0 ? default : new ConsoleKeyInfo(queue.Dequeue(), (ConsoleKey)0, false, false, false);
             return key.KeyChar != '\0';
         }
+    }
+
+    private sealed class Config(BuildPaneConfig configuration) : IConfigStore
+    {
+        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(configuration);
+        public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default) => Task.FromResult(update(configuration));
     }
 
     private sealed class FakeSource(DashboardMode mode) : IDashboardSource

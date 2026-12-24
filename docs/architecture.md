@@ -68,6 +68,8 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 
 `BUILDPANE_HOME` moves everything below one directory. On Unix these directories are created with mode `0700`.
 
+`settings.logBufferLines` controls how many recent log lines the daemon and dashboard retain (default `2000`). `buildpane history --limit` and `buildpane stats --limit` select the newest matching runs; stats defaults to the latest `50`, while the dashboard summary includes all retained history.
+
 **Runner and hook paths must not contain whitespace.** The runner passes script paths to bash unquoted (`bash -e {path}`), so a space breaks every bash step and hook. That is why macOS uses `~/.buildpane` for them. If the default still contains whitespace, for example because of a Windows user name, setup asks for another directory (`settings.runnersDirectory`). A hook path containing whitespace or a quote is reported as `Unsupported` instead of being installed.
 
 ## Installing a runner
