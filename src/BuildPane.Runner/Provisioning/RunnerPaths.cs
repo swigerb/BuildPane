@@ -6,7 +6,7 @@ internal static class RunnerPaths
 
     internal static string Resolve(string path)
     {
-        string full = Absolute(path);
+        string full = Path.GetFullPath(path);
         string root = Path.GetPathRoot(full)!;
         string resolved = root;
         var pending = new LinkedList<string>(Components(full, root));

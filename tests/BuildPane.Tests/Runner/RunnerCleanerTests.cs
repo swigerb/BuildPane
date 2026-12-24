@@ -253,6 +253,57 @@ public sealed class RunnerCleanerTests
     }
 
     [Fact]
+    public async Task Parent_segments_after_linked_installations_preserve_another_active_runners_work()
+    {
+        using var fixture = new Fixture();
+        string real = Path.Combine(fixture.Root, "real");
+        string links = Path.Combine(fixture.Root, "links");
+        string a = Path.Combine(real, "a");
+        string b = Path.Combine(real, "b");
+        Directory.CreateDirectory(a);
+        Directory.CreateDirectory(b);
+        Directory.CreateDirectory(links);
+        Link(Path.Combine(links, "a"), a);
+        Link(Path.Combine(links, "b"), b);
+        string shared = Path.Combine(links, "shared", "repo");
+        Directory.CreateDirectory(shared);
+        string job = Path.Combine(shared, "keep");
+        File.WriteAllText(job, "keep");
+        Date(shared, -20);
+        fixture.Profile = fixture.Profile with { InstallDirectory = Path.Combine(links, "a"), WorkDirectory = "../shared" };
+        fixture.Others.Add(fixture.Profile with { Id = "other", InstallDirectory = Path.Combine(links, "b") });
+        fixture.Activity = profile => profile.Id == "other";
+
+        CleanResult result = await fixture.Cleaner.CleanAsync(new(RunnerId: "r", OlderThanDays: 0), TestContext.Current.CancellationToken);
+
+        Assert.True(result.HasFailures);
+        Assert.Contains(result.Skipped, item => item.Failed == true && item.Reason!.Contains("other", StringComparison.Ordinal));
+        Assert.True(File.Exists(job));
+    }
+
+    [Fact]
+    public async Task Parent_segment_after_a_linked_installation_parent_does_not_bypass_reserved_folders()
+    {
+        using var fixture = new Fixture();
+        string elsewhere = Path.Combine(fixture.Root, "elsewhere", "nested");
+        Directory.CreateDirectory(elsewhere);
+        string alias = Path.Combine(fixture.Root, "alias");
+        Link(alias, elsewhere);
+        string reserved = Path.Combine(fixture.Profile.InstallDirectory, "externals", "old");
+        Directory.CreateDirectory(reserved);
+        string file = Path.Combine(reserved, "keep");
+        File.WriteAllText(file, "keep");
+        Date(reserved, -20);
+        fixture.Profile = fixture.Profile with { InstallDirectory = Path.Combine(alias, "..", "runner"), WorkDirectory = "externals" };
+
+        CleanResult result = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+
+        Assert.True(result.HasFailures);
+        Assert.Contains(result.Skipped, item => item.Failed == true && item.Reason!.Contains("reserved", StringComparison.Ordinal));
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
     public async Task External_activity_is_checked_after_lock_and_immediately_before_each_deletion()
     {
         using var fixture = new Fixture();
