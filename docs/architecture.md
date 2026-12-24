@@ -134,7 +134,7 @@ These messages have no timestamp. They and `Runner connect error` go to stderr; 
 
 A connection problem during a job leaves the state at `Busy`. The dashboard summarizes `Listening` as listening, `Busy` and `Draining` as building, `Recycling` as recycling, and `Stopped`, `BackingOff`, `NeedsRegistration` and `Faulted` as offline. `Paused` is counted separately.
 
-A pause is stored as `paused` on the runner in `config.json`, so it survives restarts and can be changed while nothing is supervising. It differs from `enabled: false`, which removes the runner from supervision and from the dashboard. The state, the setting and the commands are defined; until supervision implements them, `paused` has no effect and the commands are refused.
+A pause is stored as `paused` on the runner in `config.json`, so it survives restarts and can be changed while nothing is supervising. It differs from `enabled: false`, which removes the runner from supervision and from the dashboard. An active job drains before the runner pauses; `resume` can cancel a pending pause. A local supervisor observes saved changes; a daemon also applies commands sent by attached dashboards and the CLI. Repeating resume retries a start that failed but leaves a working runner alone.
 
 ### Stopping without killing a job
 
@@ -215,6 +215,12 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 - **Uninstalling** restores the saved lines, or removes them if there were none. Lines that someone changed in the meantime are left alone.
 - Hooks must be uninstalled before their scripts are deleted, because the runner fails every job when a configured script is missing.
 
+## Cleanup
+
+`buildpane clean` removes stale checkout directories and old diagnostic logs. `--dry-run` previews deletion; `--runner` limits it to one configured ID; `--diag-only` leaves work folders untouched. The default age is seven days, measured from both the top-level checkout and its newest entry; `--older-than 0` allows any age. The tool cache (`_tool`), runner bookkeeping (`_actions`, `_temp`, `_PipelineMapping`) and loose work-folder files are preserved. Current runner and worker logs are preserved, and links are removed but never followed.
+
+A daemon-supervised runner can be cleaned once it is fully paused and its runner lock is free. Run `buildpane runner pause <runner>` first and wait until the runner is paused; draining, busy and idle supervised runners are skipped. A paused runner whose lock is held (for example, by an update or removal) is also skipped. Local `watch` and other supervised runners are skipped; stop BuildPane supervision with `buildpane stop` and retry. External runner listeners or workers cause their runner to be skipped; stop those runners before cleaning. Activity is checked again before deletion, but an external runner started in the small window after that check cannot be prevented. Resume is accepted during cleanup, but the listener waits until cleanup finishes. A checkout containing both `config.sh` and `run.sh` is treated as a runner installation and preserved with exit code `1`. Unsafe paths, access errors and locked files are reported without blocking cleanup of other entries. Exit code `1` means a cleanup or access failure; skipped busy, missing or newer entries alone return `0`. `--json` still emits a result for partial failures. `status` and `doctor` report total `_work` size, including the tool cache; `status --json` calls it `workBytes`, and an unmeasured size is shown as unavailable.
+
 ## Daemon protocol
 
 **Transport.** A named pipe on Windows and a Unix domain socket elsewhere. The pipe name contains a hash of the data directory, so separate homes do not collide.
@@ -281,6 +287,12 @@ Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in eve
 | 2 | failing step, run URL and log excerpt; index on the run ID |
 
 A job is saved several times as its metadata arrives. The columns of version 2 keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
+
+Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
+
+The dashboard's `H` overlay opens recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner and `D` drains/pauses or resumes the focused runner. With several runners, `R` and `D` require an explicit selection.
+
+Terminal notifications are opt-in: `buildpane watch --notify` enables all job completions for that dashboard; `notifications.onFailure` or `notifications.onComplete` in `config.json` enables them by default. Notifications are never emitted in plain text, JSON or redirected output.
 
 ## Distribution
 
