@@ -8,11 +8,11 @@ internal static class HelpPane
     public static IRenderable Render(int height) => new PaneContent("Keyboard shortcuts [?] close", [
         PaneLine.Text(" Q  Quit (or Detach from a daemon)", Color.White),
         PaneLine.Text(" P  Pause / Resume log scrolling"),
+        PaneLine.Text(" ↑/↓  1 line; PgUp/PgDn 1 page while paused"),
+        PaneLine.Text(" End  Live tail; [PAUSED X/Y] = X back / Y matching"),
         PaneLine.Text(" F  Cycle All / Errors & Warnings"),
-        PaneLine.Text(" H  Toggle History & Stats"),
-        PaneLine.Text(" N  Cycle focused runner"),
-        PaneLine.Text(" R  Restart idle runner"),
-        PaneLine.Text(" D  Drain/Pause or Resume focused runner"),
-        PaneLine.Text(" ?  Toggle this help"),
+        PaneLine.Text(" H  History & Stats; N  Cycle all / focused runner"),
+        PaneLine.Text(" R  Restart idle runner (select with N)"),
+        PaneLine.Text(" D  Drain/Pause or Resume focused runner; ?  Help"),
     ], height);
 }

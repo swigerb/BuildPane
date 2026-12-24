@@ -42,16 +42,31 @@ public sealed class InteractiveDashboardTests
             await terminal.WaitAsync(text => text.Contains("octo/dashboard", StringComparison.Ordinal) && text.Contains("Checkout", StringComparison.Ordinal), "job metadata and active step", TestContext.Current.CancellationToken);
             home.WritePage("screen log line");
             await terminal.WaitAsync(text => text.Contains("screen log line", StringComparison.Ordinal), "step log on screen", TestContext.Current.CancellationToken);
+            for (int index = 1; index <= 20; index++) home.WritePage($"scroll-{index}");
+            home.WritePage("screen log line");
+            await terminal.WaitAsync(text => text.Contains("scroll-20", StringComparison.Ordinal) && text.Contains("screen log line", StringComparison.Ordinal), "scrollback fixture", TestContext.Current.CancellationToken);
 
             await terminal.SendAsync("p");
-            await terminal.WaitAsync(text => text.Contains("[PAUSED]", StringComparison.Ordinal), "pause badge", TestContext.Current.CancellationToken);
+            await terminal.WaitAsync(text => text.Contains("[PAUSED ", StringComparison.Ordinal), "pause badge", TestContext.Current.CancellationToken);
+            await terminal.SendAsync("\e[A");
+            await terminal.WaitAsync(text => text.Contains("[PAUSED 1/", StringComparison.Ordinal), "arrow scroll", TestContext.Current.CancellationToken);
+            await terminal.SendAsync("\e[B");
+            await terminal.WaitAsync(text => text.Contains("[PAUSED 0/", StringComparison.Ordinal), "arrow back to tail", TestContext.Current.CancellationToken);
+            await terminal.SendAsync("\e[5~");
+            await terminal.WaitAsync(text => text.Contains("[PAUSED ", StringComparison.Ordinal) && !text.Contains("[PAUSED 0/", StringComparison.Ordinal), "page scroll", TestContext.Current.CancellationToken);
+            await terminal.SendAsync("\e[6~");
+            await terminal.WaitAsync(text => text.Contains("[PAUSED 0/", StringComparison.Ordinal), "page back to tail", TestContext.Current.CancellationToken);
             home.WritePage("paused log line");
             await WaitAsync(() => File.ReadAllText(home.Page).Contains("paused log line", StringComparison.Ordinal), "worker fixture");
             await Task.Delay(TimeSpan.FromMilliseconds(750), TestContext.Current.CancellationToken);
-            await terminal.WaitAsync(text => text.Contains("[PAUSED]", StringComparison.Ordinal), "pause remains active after the log", TestContext.Current.CancellationToken);
+            await terminal.WaitAsync(text => text.Contains("[PAUSED ", StringComparison.Ordinal), "pause remains active after the log", TestContext.Current.CancellationToken);
             Assert.DoesNotContain("paused log line", terminal.Text);
             await terminal.SendAsync("p");
             await terminal.WaitAsync(text => text.Contains("[LIVE]", StringComparison.Ordinal) && text.Contains("paused log line", StringComparison.Ordinal), "resumed log", TestContext.Current.CancellationToken);
+            await terminal.SendAsync("p");
+            await terminal.WaitAsync(text => text.Contains("[PAUSED ", StringComparison.Ordinal), "pause again", TestContext.Current.CancellationToken);
+            await terminal.SendAsync("\e[4~");
+            await terminal.WaitAsync(text => text.Contains("[LIVE]", StringComparison.Ordinal), "End returns to live", TestContext.Current.CancellationToken);
             await terminal.SendAsync("f");
             await terminal.WaitAsync(text => text.Contains("[WARN/ERR]", StringComparison.Ordinal) && !text.Contains("screen log line", StringComparison.Ordinal), "filter badge and filtered output", TestContext.Current.CancellationToken);
             home.WritePage("##[warning] visible warning");
@@ -68,7 +83,9 @@ public sealed class InteractiveDashboardTests
             await terminal.SendAsync("?");
             await terminal.WaitAsync(text => text.Contains("Active Job & Step Pipeline", StringComparison.Ordinal), "closing help", TestContext.Current.CancellationToken);
             await terminal.SendAsync("n");
-            await terminal.WaitAsync(text => text.Contains("Runner second", StringComparison.Ordinal) || text.Contains("[second]", StringComparison.Ordinal) || text.Contains("Runner: second", StringComparison.Ordinal), "next focused runner", TestContext.Current.CancellationToken);
+            await terminal.WaitAsync(text => text.Contains("[first]", StringComparison.Ordinal), "first focused runner", TestContext.Current.CancellationToken);
+            await terminal.SendAsync("n");
+            await terminal.WaitAsync(text => text.Contains("[second]", StringComparison.Ordinal), "second focused runner", TestContext.Current.CancellationToken);
             await terminal.SendAsync("n");
             await terminal.WaitAsync(text => text.Contains("Checkout", StringComparison.Ordinal), "return to first runner", TestContext.Current.CancellationToken);
 

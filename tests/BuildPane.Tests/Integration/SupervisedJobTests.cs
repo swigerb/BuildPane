@@ -39,9 +39,9 @@ public sealed class SupervisedJobTests
             ["GITHUB_SHA"] = "abcdef12345678", ["GITHUB_ACTOR"] = "octocat",
         };
         var hookResult = OperatingSystem.IsWindows()
-            ? await processes.RunAsync(new("pwsh", ["-NoProfile", "-File", hook]) { Environment = environment }, TimeSpan.FromSeconds(40), TestContext.Current.CancellationToken)
-            : await processes.RunAsync(new("sh", [hook]) { Environment = environment }, TimeSpan.FromSeconds(40), TestContext.Current.CancellationToken);
-        Assert.Equal(0, hookResult.ExitCode);
+            ? await processes.RunAsync(new("pwsh", ["-command", ". '" + hook.Replace("'", "''", StringComparison.Ordinal) + "'"]) { Environment = environment }, TimeSpan.FromSeconds(40), TestContext.Current.CancellationToken)
+            : await processes.RunAsync(new("bash", ["-e", hook]) { Environment = environment }, TimeSpan.FromSeconds(40), TestContext.Current.CancellationToken);
+        Assert.Equal(OperatingSystem.IsWindows() ? 1 : 7, hookResult.ExitCode);
         Assert.Contains("BuildPane chained hook failed", hookResult.StandardOutput + hookResult.StandardError);
         Assert.Single(Directory.GetFiles(Path.Combine(paths.EventsDirectory, profile.Id), "*.json"));
 
