@@ -8,7 +8,7 @@ public sealed class HistoryCommand(CommandOutput outputService, IRunHistoryStore
 {
     protected override async Task<int> RunAsync(HistorySettings settings, CancellationToken cancellationToken)
     {
-        var jobs = await history.QueryAsync(Query(settings), cancellationToken);
+        var jobs = await history.QueryAsync(Query(settings, 50), cancellationToken);
         if (settings.Json) Output.Json<IReadOnlyList<JobExecution>>(jobs);
         else if (jobs.Count == 0) Output.Line("No runs found.");
         else Output.Table(["Started", "Runner", "Repository", "Job", "Result", "Duration"], jobs.Select(job =>
@@ -17,12 +17,12 @@ public sealed class HistoryCommand(CommandOutput outputService, IRunHistoryStore
         return 0;
     }
 
-    internal static RunHistoryQuery Query(HistorySettings settings)
+    internal static RunHistoryQuery Query(HistorySettings settings, int defaultLimit)
     {
-        if (settings.Limit < 1) throw new BuildPaneException("--limit must be positive.");
+        if (settings.Limit is < 1) throw new BuildPaneException("--limit must be positive.");
         DateTimeOffset? since = settings.Since is null ? null : DateTimeOffset.TryParse(settings.Since, out var date) ? date
             : throw new BuildPaneException("--since must be a date.");
-        return new() { Limit = settings.Limit, Repository = settings.Repository, RunnerId = settings.Runner,
+        return new() { Limit = settings.Limit ?? defaultLimit, Repository = settings.Repository, RunnerId = settings.Runner,
             Result = settings.Result is null ? null : CommandHelpers.Parse<JobResult>(settings.Result, JobResult.Unknown), Since = since };
     }
 }

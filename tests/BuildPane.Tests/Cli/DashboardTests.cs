@@ -240,6 +240,23 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public async Task Watch_attaches_with_invalid_config_but_local_watch_reports_it()
+    {
+        var source = new FakeSource(DashboardMode.Attached);
+        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var time = new FakeTimeProvider(Now);
+        var config = new Config(new(), true);
+        Task display = WatchCommand.DisplayAsync(new CommandOutput(console), source, new(), new FakeKeys(), time, TestContext.Current.CancellationToken, config);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("BuildPane", StringComparison.Ordinal); });
+        Assert.False(display.IsCompleted);
+        source.Complete(null, false);
+        await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var local = new FakeSource(DashboardMode.Local);
+        await Assert.ThrowsAsync<ConfigException>(() => WatchCommand.DisplayAsync(new CommandOutput(console), local, new(), new FakeKeys(), time, TestContext.Current.CancellationToken, config));
+    }
+
+    [Fact]
     public async Task Dashboard_quits_attached_without_sending_shutdown_and_streams_plain_text()
     {
         var source = new FakeSource(DashboardMode.Attached);
@@ -579,9 +596,10 @@ public sealed class DashboardTests
         }
     }
 
-    private sealed class Config(BuildPaneConfig configuration) : IConfigStore
+    private sealed class Config(BuildPaneConfig configuration, bool invalid = false) : IConfigStore
     {
-        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(configuration);
+        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) =>
+            invalid ? Task.FromException<BuildPaneConfig>(new ConfigException("config.json", ["invalid"])) : Task.FromResult(configuration);
         public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default) => Task.FromResult(update(configuration));
     }
 

@@ -44,7 +44,12 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         }
         else
         {
-            int logBufferLines = config is null ? 2000 : (await config.LoadAsync(cancellationToken)).Settings.LogBufferLines;
+            int logBufferLines = 2000;
+            if (config is not null)
+            {
+                try { logBufferLines = (await config.LoadAsync(cancellationToken)).Settings.LogBufferLines; }
+                catch (ConfigException) when (source.Mode == DashboardMode.Attached) { }
+            }
             try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines).RunAsync(cancellationToken); }
             catch (IOException)
             {
