@@ -1,0 +1,25 @@
+namespace BuildPane.Tests.Integration;
+
+public sealed class TerminalScreenTests
+{
+    [Fact]
+    public void Cursor_erases_styles_and_wrapping_change_the_visible_screen()
+    {
+        var screen = new TerminalScreen(8, 3);
+        screen.Write("12345678");
+        screen.Write("\u001b[2;1Hold\u001b[2K\u001b[2;1Hnew\u001b[1;1H\u001b[31mX\u001b[0m");
+        Assert.Equal("X2345678\nnew     \n        ", screen.Text);
+        screen.Write("\u001b[3;1H123456789");
+        Assert.Equal("new     \n12345678\n9       ", screen.Text);
+    }
+
+    [Fact]
+    public async Task Pseudo_terminal_runs_a_process_and_replays_keys_and_resizes()
+    {
+        string file = OperatingSystem.IsWindows() ? "buildpane.exe" : "buildpane";
+        await using var terminal = PseudoTerminal.Start(Path.Combine(AppContext.BaseDirectory, file), ["--help"], new Dictionary<string, string?>(), 100, 25);
+        await terminal.WaitAsync(text => text.Contains("USAGE", StringComparison.OrdinalIgnoreCase), "CLI help", TestContext.Current.CancellationToken);
+        Assert.Equal(0, await terminal.WaitForExitAsync(TestContext.Current.CancellationToken));
+    }
+
+}

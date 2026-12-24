@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using BuildPane.Tests.Integration;
 
 namespace BuildPane.Tests.EndToEnd;
 
@@ -14,6 +16,7 @@ public sealed class RealGitHubJobsTests
     private static readonly string[] ScenarioSteps = ["Print a masked value", "Work long enough to watch", "Fail on purpose", "Wait to be cancelled", "Finish"];
     private static readonly string[] JobProperties = ["currentJob", "lastJob"];
     private static readonly string[] Scenarios = ["pass", "fail", "cancel"];
+    private static readonly string[] ApiCollections = ["runners", "workflow_runs", "jobs"];
     private static readonly string[] Credentials = ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "BUILDPANE_E2E_TOKEN"];
 
     [Fact(Timeout = 1_200_000)]
@@ -31,6 +34,7 @@ public sealed class RealGitHubJobsTests
         string root = Path.Combine(Path.GetTempPath(), Prefix + id);
         Directory.CreateDirectory(root);
         var processes = new List<Child>();
+        var terminals = new List<PseudoTerminal>();
         var output = new ConcurrentQueue<string>();
         var registrations = new List<string>();
         var runs = new List<long>();
@@ -45,6 +49,8 @@ public sealed class RealGitHubJobsTests
             Require(login, "gh login");
         }
         var environment = new Dictionary<string, string?> { ["BUILDPANE_HOME"] = Path.Combine(root, "home"), ["GH_CONFIG_DIR"] = ghConfig };
+        foreach (string key in Credentials.Concat(Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(key => key.StartsWith("COPILOT_", StringComparison.OrdinalIgnoreCase))).Distinct(StringComparer.Ordinal))
+            environment[key] = null;
         try
         {
             using (var repo = await ApiAsync(repository, "", credential, token))
@@ -56,13 +62,16 @@ public sealed class RealGitHubJobsTests
             Child daemon = StartDaemon();
             await UntilAsync(async () => await StatusAsync("Listening"), TimeSpan.FromMinutes(3), "persistent runner listening", token);
             Child watch = StartWatch();
+            PseudoTerminal terminal = StartTerminal();
+            await terminal.WaitAsync(screen => screen.Contains("Listening for Jobs", StringComparison.Ordinal), "listening dashboard", token);
             foreach (string scenario in Scenarios)
-                await ScenarioAsync(scenario, persistent, watch, daemon);
+                await ScenarioAsync(scenario, persistent, watch, daemon, terminal);
             await StatsAsync(3, 1, 1, 1);
             await StopAsync(token);
             await RemoveAsync(persistent, token);
             registrations.Remove(persistent);
             watch = null!;
+            await CloseTerminalAsync(terminal);
 
             string ephemeral = Prefix + id + "-e";
             registrations.Add(ephemeral);
@@ -70,10 +79,12 @@ public sealed class RealGitHubJobsTests
             daemon = StartDaemon();
             await UntilAsync(async () => await StatusAsync("Listening"), TimeSpan.FromMinutes(3), "ephemeral runner listening", token);
             watch = StartWatch();
+            terminal = StartTerminal();
+            await terminal.WaitAsync(screen => screen.Contains("Listening for Jobs", StringComparison.Ordinal), "ephemeral listening dashboard", token);
             long initialId;
             using (var first = await RunnersAsync(repository, credential, token))
                 initialId = first.RootElement.GetProperty("runners").EnumerateArray().Single(value => value.GetProperty("name").GetString() == ephemeral).GetProperty("id").GetInt64();
-            await ScenarioAsync("pass", ephemeral, watch, daemon);
+            await ScenarioAsync("pass", ephemeral, watch, daemon, terminal);
             await UntilAsync(async () =>
             {
                 using var current = await RunnersAsync(repository, credential, token);
@@ -82,6 +93,7 @@ public sealed class RealGitHubJobsTests
                     runner.GetProperty("status").GetString() == "online" && await StatusAsync("Listening");
             }, TimeSpan.FromMinutes(3), "ephemeral runner re-registration", token);
             await StatsAsync(4, 2, 1, 1);
+            await CloseTerminalAsync(terminal);
             await StopAsync(token);
             await RemoveAsync(ephemeral, token);
             registrations.Remove(ephemeral);
@@ -105,6 +117,7 @@ public sealed class RealGitHubJobsTests
             }
             try { await CleanupOfflineAsync(repository, credential, cleanupToken.Token); } catch (Exception exception) { output.Enqueue(exception.Message); }
             foreach (Child process in processes) process.Dispose();
+            foreach (PseudoTerminal terminal in terminals) await terminal.DisposeAsync();
             try { DeleteTree(root); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { Console.Error.WriteLine(exception.Message); }
         }
         Assert.DoesNotContain(output, line => line.Contains(Masked, StringComparison.Ordinal));
@@ -131,6 +144,21 @@ public sealed class RealGitHubJobsTests
             return process;
         }
 
+        PseudoTerminal StartTerminal()
+        {
+            var terminal = PseudoTerminal.Start("dotnet", [CliPath, "watch"], environment, 140, 45);
+            terminals.Add(terminal);
+            return terminal;
+        }
+
+        async Task CloseTerminalAsync(PseudoTerminal terminal)
+        {
+            await terminal.SendAsync("q");
+            Assert.Equal(0, await terminal.WaitForExitAsync(token));
+            await terminal.DisposeAsync();
+            terminals.Remove(terminal);
+        }
+
         async Task<bool> StatusAsync(string expected)
         {
             var result = await CliAsync(["status", "--json"], token);
@@ -141,7 +169,7 @@ public sealed class RealGitHubJobsTests
                     value.GetProperty("status").GetString() == expected);
         }
 
-        async Task ScenarioAsync(string scenario, string name, Child watch, Child daemon)
+        async Task ScenarioAsync(string scenario, string name, Child watch, Child daemon, PseudoTerminal terminal)
         {
             string correlation = id + "-" + scenario + "-" + Guid.NewGuid().ToString("N")[..6];
             var dispatch = await GhAsync(["workflow", "run", "scenario.yml", "--repo", repository, "-f", $"scenario={scenario}", "-f", $"label={name}", "-f", $"correlation={correlation}"], credential, token);
@@ -158,6 +186,7 @@ public sealed class RealGitHubJobsTests
             runs.Add(run);
             var observed = new Dictionary<string, string>(StringComparer.Ordinal);
             bool canceled = false;
+            bool screenChecked = false;
             JsonElement apiJob = default;
             await UntilAsync(async () =>
             {
@@ -180,6 +209,11 @@ public sealed class RealGitHubJobsTests
                 using var jobs = await ApiAsync(repository, $"/actions/runs/{run}/jobs", credential, token);
                 apiJob = jobs.RootElement.GetProperty("jobs").EnumerateArray().SingleOrDefault(value => value.GetProperty("name").GetString() == "Scenario " + scenario);
                 if (apiJob.ValueKind != JsonValueKind.Object) return false;
+                if (!screenChecked && apiJob.TryGetProperty("steps", out var running) && running.EnumerateArray().Any(step => step.GetProperty("name").GetString() == "Work long enough to watch" && step.GetProperty("status").GetString() == "in_progress"))
+                {
+                    await terminal.WaitAsync(screen => screen.Contains("Scenario " + scenario, StringComparison.Ordinal) && screen.Contains("Work long enough to watch", StringComparison.Ordinal), "real job and steps on dashboard", token);
+                    screenChecked = true;
+                }
                 if (scenario == "cancel" && !canceled && apiJob.TryGetProperty("steps", out var steps) && steps.EnumerateArray().Any(step => step.GetProperty("name").GetString() == "Wait to be cancelled" && step.GetProperty("status").GetString() == "in_progress"))
                 {
                     var cancel = await GhAsync(["run", "cancel", run.ToString(CultureInfo.InvariantCulture), "--repo", repository], credential, token);
@@ -193,6 +227,7 @@ public sealed class RealGitHubJobsTests
             runs.Remove(run);
             string expected = scenario switch { "pass" => "success", "fail" => "failure", _ => "cancelled" };
             Assert.Equal(expected, apiJob.GetProperty("conclusion").GetString());
+            Assert.True(screenChecked);
             if (scenario == "cancel") Assert.True(canceled);
             string historyResult = scenario switch { "pass" => "Succeeded", "fail" => "Failed", _ => "Canceled" };
             await UntilAsync(async () =>
@@ -213,6 +248,10 @@ public sealed class RealGitHubJobsTests
                 Assert.True(job.GetProperty("completedAt").ValueKind != JsonValueKind.Null);
             }
             await UntilAsync(() => Task.FromResult(watch.Text.Contains("Scenario " + scenario, StringComparison.Ordinal) && watch.Text.Contains(historyResult, StringComparison.Ordinal)), TimeSpan.FromSeconds(20), "plain watch result " + scenario, token);
+            string glyph = scenario switch { "pass" => "✓", "fail" => "✖", _ => "×" };
+            await terminal.WaitAsync(screen => screen.Split('\n').Any(line => line.Contains("Last:", StringComparison.Ordinal) &&
+                line.Contains("Scenario " + scenario, StringComparison.Ordinal) && line.Contains(glyph, StringComparison.Ordinal)), "final result on dashboard", token);
+            Assert.DoesNotContain(Masked, terminal.Text);
             foreach (var step in apiJob.GetProperty("steps").EnumerateArray().Where(step => ScenarioSteps.Contains(step.GetProperty("name").GetString())))
             {
                 string stepName = step.GetProperty("name").GetString()!;
@@ -221,7 +260,14 @@ public sealed class RealGitHubJobsTests
                     Assert.True((conclusion switch { "success" => "Succeeded", "failure" => "Failed", "cancelled" => "Canceled", "skipped" => "Skipped", _ => "Unknown" }) == local,
                         $"{stepName}: GitHub={conclusion}, BuildPane={local}; " + string.Join(", ", observed.Select(value => value.Key + "=" + value.Value)));
             }
-            Assert.True(observed.ContainsKey("Print a masked value"), "BuildPane did not observe the workflow steps: " + string.Join(", ", observed.Keys));
+            string[] required = scenario switch
+            {
+                "pass" => ["Print a masked value", "Work long enough to watch", "Finish"],
+                "fail" => ["Print a masked value", "Work long enough to watch", "Fail on purpose"],
+                _ => ["Print a masked value", "Work long enough to watch", "Wait to be cancelled"],
+            };
+            foreach (string step in required)
+                Assert.True(observed.ContainsKey(step), "BuildPane did not observe " + step + ": " + string.Join(", ", observed.Keys));
             Assert.Contains(Visible, watch.Text);
             Assert.DoesNotContain(Masked, watch.Text);
             Assert.DoesNotContain(Masked, daemon.Text);
@@ -285,7 +331,14 @@ public sealed class RealGitHubJobsTests
         var result = await GhAsync(["api", $"repos/{repository}{path}", "--paginate", "--slurp"], credential, token);
         Require(result, "GitHub API " + path);
         using var pages = JsonDocument.Parse(result.Output);
-        return JsonDocument.Parse(pages.RootElement[0].GetRawText());
+        var root = JsonNode.Parse(pages.RootElement[0].GetRawText())!.AsObject();
+        foreach (string field in ApiCollections)
+            if (root[field] is JsonArray values)
+                foreach (var page in pages.RootElement.EnumerateArray().Skip(1))
+                    if (page.TryGetProperty(field, out var items))
+                        foreach (var item in items.EnumerateArray())
+                            values.Add(JsonNode.Parse(item.GetRawText()));
+        return JsonDocument.Parse(root.ToJsonString());
     }
 
     private static Task<Result> GhAsync(string[] arguments, string? credential, CancellationToken token) =>
