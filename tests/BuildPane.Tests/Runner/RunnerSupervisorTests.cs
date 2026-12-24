@@ -71,6 +71,39 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Resume_pause_resume_during_cleaning_reacquires_the_runner_lock_before_listening()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r",
+                InstallDirectory = Path.Combine(root, "r"), Paused = true };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var processes = new Processes(new Child(0, ["Listening for Jobs"], hold: true));
+            var services = Services(paths) with { Processes = processes };
+            var other = new SupervisorLock(paths, Path.Combine(paths.DataDirectory, "locks"));
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            using (IDisposable? cleaning = other.TryAcquireCleaning(profile))
+            {
+                Assert.NotNull(cleaning);
+                await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+                Assert.Equal(RunnerStatus.Starting, supervisor.State.Status);
+                await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+                Assert.Equal(RunnerStatus.Stopping, supervisor.State.Status);
+                await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+                Assert.Equal(RunnerStatus.Stopping, supervisor.State.Status);
+                Assert.Equal(0, processes.Count);
+            }
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(1, processes.Count);
+            using (IDisposable? lease = other.TryAcquireRunner(profile)) Assert.Null(lease);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Repeated_resume_retries_a_failed_start_but_leaves_a_running_listener_alone()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
