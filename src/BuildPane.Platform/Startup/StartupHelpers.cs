@@ -9,6 +9,7 @@ internal static class StartupHelpers
 {
     internal const string Label = "com.swigerb.buildpane";
     internal const string WindowsTask = "BuildPane";
+    internal const string ServiceEnvironment = "BUILDPANE_SERVICE";
 
     internal static string Home(string? supplied) => supplied ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
@@ -16,6 +17,12 @@ internal static class StartupHelpers
     {
         return EnvironmentValues(Environment.GetEnvironmentVariable("DOTNET_ROOT"), Environment.GetEnvironmentVariable("PATH"),
             Environment.GetEnvironmentVariable("BUILDPANE_HOME"));
+    }
+
+    internal static IReadOnlyDictionary<string, string> ServiceEnvironmentValues()
+    {
+        var values = new Dictionary<string, string>(EnvironmentValues(), StringComparer.Ordinal) { [ServiceEnvironment] = "1" };
+        return values;
     }
 
     internal static IReadOnlyDictionary<string, string> EnvironmentValues(string? root, string? path, string? buildHome)

@@ -1,20 +1,37 @@
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Ipc;
 using BuildPane.Core.Models;
 using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log) : BuildPaneCommand<WatchSettings>(outputService)
+public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log, bool? service = null) : BuildPaneCommand<WatchSettings>(outputService)
 {
     protected override async Task<int> RunAsync(WatchSettings settings, CancellationToken cancellationToken)
     {
         var current = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), cancellationToken);
         if (current.Status == BridgeConnectStatus.Connected)
         {
-            await current.Source!.DisposeAsync();
-            throw new BuildPaneException("A daemon is already running.");
+            await using IDashboardSource existing = current.Source!;
+            bool managed = service ?? Environment.GetEnvironmentVariable("BUILDPANE_SERVICE") == "1";
+            if (!managed)
+                throw new BuildPaneException("A daemon is already running.");
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task drain = DrainLogsAsync(existing, linked.Token);
+            try
+            {
+                string? reason = await existing.Completion.WaitAsync(cancellationToken);
+                if (reason is not null && reason != BridgeProtocol.ShutdownReason) throw new BuildPaneException(reason);
+            }
+            finally
+            {
+                await linked.CancelAsync();
+                try { await drain; }
+                catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+            }
+            return 0;
         }
         if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
             throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
@@ -46,5 +63,17 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
             throw;
         }
         return 0;
+    }
+
+    private static async Task DrainLogsAsync(IDashboardSource source, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (LogEntry _ in source.ReadLogsAsync(cancellationToken)) { }
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException)
+        {
+            // Completion reports connection loss; log draining must not mask it.
+        }
     }
 }

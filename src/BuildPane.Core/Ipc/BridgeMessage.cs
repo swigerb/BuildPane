@@ -11,6 +11,7 @@ public static class BridgeProtocol
     /// <summary>Limits apply to the JSON payload and are checked before it is read.</summary>
     public const int MaxClientFrameBytes = 64 * 1024;
     public const int MaxServerFrameBytes = 4 * 1024 * 1024;
+    public const string ShutdownReason = "The daemon is shutting down.";
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]

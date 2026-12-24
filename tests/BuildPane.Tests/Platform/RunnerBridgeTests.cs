@@ -453,6 +453,8 @@ internal sealed class TestSource : IDashboardSource
 {
     private readonly Channel<LogEntry> logs = Channel.CreateUnbounded<LogEntry>();
     private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource Subscribed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource Consumed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public DashboardMode Mode => DashboardMode.Local;
     public DashboardSnapshot Current { get; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
         Version = "1.0", ProcessId = 42 };
@@ -462,7 +464,12 @@ internal sealed class TestSource : IDashboardSource
     public void Complete(string? reason) => completion.TrySetResult(reason);
     public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        await foreach (var log in logs.Reader.ReadAllAsync(cancellationToken)) yield return log;
+        Subscribed.TrySetResult();
+        await foreach (var log in logs.Reader.ReadAllAsync(cancellationToken))
+        {
+            yield return log;
+            Consumed.TrySetResult();
+        }
     }
     public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default)
     {

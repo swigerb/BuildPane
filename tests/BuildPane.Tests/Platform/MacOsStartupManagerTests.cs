@@ -17,6 +17,12 @@ public sealed class MacOsStartupManagerTests
         Assert.Equal(["/opt/build pane/buildpane", "a&b", "<tag>", "daemon"], dictionary.Element("array")!.Elements().Select(x => x.Value));
         Assert.Equal("45", dictionary.Element("integer")!.Value);
         Assert.NotNull(dictionary.Element("true"));
+        var keepAlive = dictionary.Element("dict")!;
+        Assert.Equal("SuccessfulExit", keepAlive.Element("key")!.Value);
+        Assert.NotNull(keepAlive.Element("false"));
+        var environment = dictionary.Elements("dict").Last();
+        Assert.Contains("BUILDPANE_SERVICE", environment.Elements("key").Select(value => value.Value));
+        Assert.Contains("1", environment.Elements("string").Select(value => value.Value));
         Assert.Equal(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOTNET_ROOT")), plist.Contains("DOTNET_ROOT", StringComparison.Ordinal));
         Assert.Contains("PATH", plist);
         Assert.Contains("Standard", plist);
