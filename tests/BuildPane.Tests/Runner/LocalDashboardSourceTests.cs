@@ -325,10 +325,15 @@ public sealed class LocalDashboardSourceTests
             await File.WriteAllTextAsync(Path.Combine(paths.StateDirectory, "runner-release.json"),
                 System.Text.Json.JsonSerializer.Serialize(new { checkedAt = time.GetUtcNow().AddDays(days), version = "2.330.0" }), TestContext.Current.CancellationToken);
             var downloader = new Downloader { Version = "2.332.0" };
-            await using (var source = new LocalDashboardSource(new Fleet(), new Metrics(), new FailingHistory(), new CapturingLog(), new(), "1", time, downloader, paths))
+            var metrics = new WaitingMetrics();
+            await using (var source = new LocalDashboardSource(new Fleet(), metrics, new FailingHistory(), new CapturingLog(), new(), "1", time, downloader, paths))
             {
                 await source.StartAsync(TestContext.Current.CancellationToken);
+                await metrics.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
                 await WaitAsync(() => downloader.Calls == 1 && source.Current.LatestRunnerVersion == "2.332.0");
+                Assert.Null(source.Current.Host);
+                metrics.Release.TrySetResult();
+                await WaitAsync(() => source.Current.Host is not null);
                 Assert.NotNull(source.Current.Host);
             }
             Assert.Equal(1, downloader.Calls);
