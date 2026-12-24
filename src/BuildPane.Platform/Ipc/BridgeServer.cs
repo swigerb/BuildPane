@@ -16,8 +16,10 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var clientLifetime = new CancellationTokenSource();
-        _ = source.Completion.ContinueWith(_ => linked.Cancel(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        using var completionLifetime = new CancellationTokenSource();
         Socket? listener = OperatingSystem.IsWindows() ? null : BridgeTransport.Listen(paths.RuntimeDirectory);
+        Task completion = source.Completion.ContinueWith(_ => linked.Cancel(), completionLifetime.Token,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         using (listener)
         {
             try
@@ -59,6 +61,9 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
             finally
             {
                 await linked.CancelAsync();
+                await completionLifetime.CancelAsync();
+                try { await completion; }
+                catch (OperationCanceledException) when (completionLifetime.IsCancellationRequested) { }
                 Client[] current;
                 lock (gate) current = [.. clients];
                 try
@@ -119,6 +124,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
         internal async Task RunAsync(Action finished, CancellationToken cancellationToken)
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task[] background = [];
             try
             {
                 var hello = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxClientFrameBytes, linked.Token).WaitAsync(TimeSpan.FromSeconds(5), time, linked.Token);
@@ -132,8 +138,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                 await WriteAsync(new WelcomeMessage(BridgeProtocol.Version, appVersion), linked.Token);
                 lock (gate) { ready = true; }
                 output.Writer.TryWrite(new SnapshotMessage(source.Current));
-                _ = RunBackgroundAsync(WriteLoopAsync(linked.Token), linked);
-                _ = RunBackgroundAsync(ReadLogsAsync(linked.Token), linked);
+                background = [RunBackgroundAsync(WriteLoopAsync(linked.Token), linked), RunBackgroundAsync(ReadLogsAsync(linked.Token), linked)];
                 while (!linked.IsCancellationRequested)
                 {
                     var frame = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxClientFrameBytes, linked.Token);
@@ -154,6 +159,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                 linked.Cancel();
                 output.Writer.TryComplete();
                 await stream.DisposeAsync();
+                await Task.WhenAll(background);
                 finished();
                 closed.TrySetResult();
             }

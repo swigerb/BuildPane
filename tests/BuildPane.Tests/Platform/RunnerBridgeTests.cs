@@ -27,6 +27,39 @@ public sealed class RunnerBridgeTests
     }
 
     [Fact]
+    public async Task Unix_socket_backlog_accepts_a_burst_before_the_server_reads()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Skip("Unix socket backlog is only applicable on Unix.");
+        var paths = new TestPaths();
+        try
+        {
+            paths.EnsureCreated();
+            using var listener = BridgeTransport.Listen(paths.RuntimeDirectory);
+            Assert.True(BridgeTransport.Backlog >= 128);
+            var clients = new List<Socket>();
+            try
+            {
+                for (int i = 0; i < 32; i++)
+                {
+                    var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+                    clients.Add(client);
+                    await client.ConnectAsync(new UnixDomainSocketEndPoint(BridgeTransport.SocketPath(paths.RuntimeDirectory)), TestContext.Current.CancellationToken).AsTask()
+                        .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+                }
+            }
+            finally { foreach (var client in clients) client.Dispose(); }
+        }
+        finally { paths.Delete(); }
+    }
+
+    [Fact]
+    public void Rejection_status_is_based_on_protocol_version_not_message_text()
+    {
+        Assert.Equal(BridgeConnectStatus.Busy, BridgeClientSource.RejectionStatus(new RejectedMessage(BridgeProtocol.Version, "1", "arbitrary wording")));
+        Assert.Equal(BridgeConnectStatus.IncompatibleVersion, BridgeClientSource.RejectionStatus(new RejectedMessage(999, "1", BridgeServer.CapacityMessage)));
+    }
+
+    [Fact]
     public async Task Connect_detach_reconnect_commands_and_logs_do_not_stop_source()
     {
         var paths = new TestPaths();
@@ -136,6 +169,92 @@ public sealed class RunnerBridgeTests
     }
 
     [Fact]
+    public async Task Late_source_completion_after_server_shutdown_does_not_fault()
+    {
+        var paths = new TestPaths();
+        var source = new TestSource();
+        var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+        using var stop = new CancellationTokenSource();
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, args) =>
+        {
+            if (args.Exception.InnerExceptions.Any(error => error is ObjectDisposedException &&
+                error.StackTrace?.Contains(nameof(BridgeServer), StringComparison.Ordinal) == true))
+            {
+                args.SetObserved();
+                observed.TrySetResult();
+            }
+        };
+        TaskScheduler.UnobservedTaskException += handler;
+        try
+        {
+            Task server = bridge.ServeAsync(source, stop.Token);
+            var connection = await WaitForConnection(bridge);
+            await connection.Source!.DisposeAsync();
+            stop.Cancel();
+            await server;
+            source.Complete("late");
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                await Task.WhenAny(observed.Task, Task.Delay(100, TestContext.Current.CancellationToken));
+            }
+            Assert.False(observed.Task.IsCompleted);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= handler;
+            paths.Delete();
+        }
+    }
+
+    [Fact]
+    public async Task Client_background_fault_after_detach_is_awaited_before_cancellation_is_disposed()
+    {
+        var paths = new TestPaths();
+        var source = new DelayedFaultSource();
+        var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+        using var stop = new CancellationTokenSource();
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, args) =>
+        {
+            if (args.Exception.InnerExceptions.Any(error => error is ObjectDisposedException &&
+                error.StackTrace?.Contains(nameof(BridgeServer), StringComparison.Ordinal) == true))
+            {
+                args.SetObserved();
+                observed.TrySetResult();
+            }
+        };
+        TaskScheduler.UnobservedTaskException += handler;
+        try
+        {
+            Task server = bridge.ServeAsync(source, stop.Token);
+            var connection = await WaitForConnection(bridge);
+            await source.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await connection.Source!.DisposeAsync();
+            stop.Cancel();
+            await server;
+            source.Fault.TrySetResult();
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                await Task.WhenAny(observed.Task, Task.Delay(100, TestContext.Current.CancellationToken));
+            }
+            Assert.False(observed.Task.IsCompleted);
+        }
+        finally
+        {
+            source.Fault.TrySetResult();
+            TaskScheduler.UnobservedTaskException -= handler;
+            paths.Delete();
+        }
+    }
+
+    [Fact]
     public async Task Ninth_client_is_rejected_without_blocking_accepts()
     {
         var paths = new TestPaths();
@@ -236,6 +355,26 @@ internal sealed class TestSource : IDashboardSource
         LastCommand = command;
         return Task.FromResult(new DashboardCommandResult(true));
     }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+internal sealed class DelayedFaultSource : IDashboardSource
+{
+    internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource Fault { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public DashboardMode Mode => DashboardMode.Local;
+    public DashboardSnapshot Current { get; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
+        Version = "1.0", ProcessId = 42 };
+    public Task<string?> Completion { get; } = new TaskCompletionSource<string?>().Task;
+    public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        Started.TrySetResult();
+        await Fault.Task;
+        if (Fault.Task.IsCompletedSuccessfully) throw new IOException("Delayed log failure.");
+        yield break;
+    }
+    public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new DashboardCommandResult(true));
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
