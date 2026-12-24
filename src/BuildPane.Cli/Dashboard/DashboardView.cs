@@ -41,7 +41,7 @@ public static class DashboardView
                 int left = (int)Math.Round(width * 0.6);
                 main.SplitColumns(
                     new Layout("job", JobPane.Render(snapshot, view, mainHeight, false, width)).Size(left),
-                    new Layout("fleet", FleetPane.Render(snapshot, view, mainHeight)).Size(width - left));
+                    new Layout("fleet", FleetPane.Render(snapshot, view, mainHeight, width - left)).Size(width - left));
             }
             else
             {
