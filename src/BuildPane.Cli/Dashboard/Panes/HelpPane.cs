@@ -12,6 +12,7 @@ internal static class HelpPane
         PaneLine.Text(" End  Live tail; [PAUSED X/Y] = X back / Y matching"),
         PaneLine.Text(" F  Cycle All / Errors & Warnings"),
         PaneLine.Text(" H  History & Stats; N  Cycle all / focused runner"),
-        PaneLine.Text(" R  Restart idle runner (select with N); ?  Help"),
+        PaneLine.Text(" R  Restart idle runner (select with N)"),
+        PaneLine.Text(" D  Drain/Pause or Resume focused runner; ?  Help"),
     ], height);
 }

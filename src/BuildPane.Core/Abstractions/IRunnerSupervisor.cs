@@ -21,6 +21,8 @@ public interface IRunnerSupervisor : IAsyncDisposable
 
     /// <summary>Restarts once idle, and also leaves <c>Faulted</c>, <c>BackingOff</c> and <c>NeedsRegistration</c>.</summary>
     Task RestartAsync(CancellationToken cancellationToken = default);
+
+    Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
 
 /// <summary>Supervises every enabled runner in the configuration.</summary>
@@ -36,4 +38,6 @@ public interface IRunnerFleet : IAsyncDisposable
 
     /// <returns>False when the id is unknown.</returns>
     Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default);
+
+    Task<bool> SetPausedAsync(string runnerId, bool paused, CancellationToken cancellationToken = default) => Task.FromResult(false);
 }

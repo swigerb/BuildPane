@@ -41,6 +41,9 @@ public enum HookInstallState
 
     /// <summary>Hooks cannot work here, for example because of the PowerShell execution policy.</summary>
     Unsupported,
+
+    /// <summary>BuildPane's previous scripts or policy need refreshing.</summary>
+    Outdated,
 }
 
 /// <param name="ChainsExistingHooks">User hooks that existed before installation are called too.</param>

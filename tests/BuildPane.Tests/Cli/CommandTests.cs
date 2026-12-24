@@ -23,6 +23,67 @@ namespace BuildPane.Tests.Cli;
 public sealed class CommandTests
 {
     [Fact]
+    public async Task Runner_pause_and_resume_persist_before_contacting_the_daemon()
+    {
+        using var setup = new Setup();
+        setup.Bridge.Connected = false;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "pause", "configured"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.True(setup.Config.Configuration.Runners[0].Paused);
+        int offset = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var status = JsonDocument.Parse(setup.Console.Output[offset..]);
+        Assert.Equal("Paused", status.RootElement.GetProperty("snapshot").GetProperty("runners")[0].GetProperty("status").GetString());
+        setup.Bridge.Connected = true;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "resume", "configured"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.False(setup.Config.Configuration.Runners[0].Paused);
+        Assert.Equal(DashboardCommandKind.ResumeRunner, setup.Bridge.Source.Command!.Kind);
+    }
+
+    [Fact]
+    public async Task Logs_queries_all_matching_jobs_and_last_failed_with_excerpts()
+    {
+        using var setup = new Setup();
+        setup.History.Jobs = [
+            new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "one", StartedAt = DateTimeOffset.UtcNow, RunId = 42, Result = JobResult.Failed, FailingStep = "test", LogExcerpt = "error excerpt" },
+            new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "two", StartedAt = DateTimeOffset.UtcNow, RunId = 42, Result = JobResult.Canceled }];
+        int offset = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["logs", "42", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var json = JsonDocument.Parse(setup.Console.Output[offset..]);
+        Assert.Equal(2, json.RootElement.GetArrayLength());
+        Assert.Equal("error excerpt", json.RootElement[0].GetProperty("logExcerpt").GetString());
+        Assert.Equal(42, setup.History.Query!.RunId);
+        Assert.Equal(int.MaxValue, setup.History.Query.Limit);
+        Assert.True(setup.History.Query.IncludeExcerpt);
+        Assert.Equal(0, (await setup.Tester.RunAsync(["logs", "--last-failed"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(JobResult.Failed, setup.History.Query!.Result);
+        Assert.Equal(1, setup.History.Query.Limit);
+        Assert.True(setup.History.Query.IncludeExcerpt);
+        Assert.Equal(1, (await setup.Tester.RunAsync(["logs", "42", "--last-failed"], TestContext.Current.CancellationToken)).ExitCode);
+    }
+
+    [Fact]
+    public async Task Rerun_requires_authentication_and_passes_repository_and_id_separately()
+    {
+        using var setup = new Setup();
+        setup.History.Jobs = [new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow, RunId = 42, Repository = "owner/repo" }];
+        setup.GitHub.Status = GitHubCliStatus.NotInstalled;
+        Assert.Equal(1, (await setup.Tester.RunAsync(["rerun", "42"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("not installed", setup.Errors.ToString());
+        Assert.Null(setup.Processes.Spec);
+        setup.GitHub.Status = GitHubCliStatus.NotAuthenticated;
+        Assert.Equal(1, (await setup.Tester.RunAsync(["rerun", "42"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("not authenticated", setup.Errors.ToString());
+        setup.GitHub.Status = GitHubCliStatus.Authenticated;
+        setup.Processes.Result = new(1, "", "remote denied");
+        Assert.Equal(1, (await setup.Tester.RunAsync(["rerun", "42"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("remote denied", setup.Errors.ToString());
+        setup.Processes.Result = new(0, "", "");
+        Assert.Equal(0, (await setup.Tester.RunAsync(["rerun", "42"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal("gh", setup.Processes.Spec!.FileName);
+        Assert.Equal(["run", "rerun", "42", "--failed", "--repo", "owner/repo"], setup.Processes.Spec.Arguments);
+    }
+
+    [Fact]
     public async Task Root_and_watch_support_plain_output_and_cancellation()
     {
         using var setup = new Setup();
@@ -232,6 +293,65 @@ public sealed class CommandTests
         Assert.Equal(0, stats.ExitCode);
         using var totals = JsonDocument.Parse(setup.Console.Output[start..]);
         Assert.Equal(1, totals.RootElement.GetProperty("totalRuns").GetInt32());
+    }
+
+    [Fact]
+    public async Task Clean_command_json_and_status_total_work_are_wired()
+    {
+        using var setup = new Setup();
+        string install = Path.Combine(setup.Paths.RunnersDirectory, "test");
+        string work = Path.Combine(install, "_work");
+        Directory.CreateDirectory(Path.Combine(work, "repo"));
+        string file = Path.Combine(work, "repo", "file"); File.WriteAllText(file, "12345");
+        setup.Config.Configuration = new() { Runners = [new() { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = install }] };
+        setup.Lock.RunnerAvailable = true;
+        int start = setup.Console.Output.Length;
+        var status = await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, status.ExitCode);
+        using var statusJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Equal(5, statusJson.RootElement.GetProperty("workBytes").GetInt64());
+        start = setup.Console.Output.Length;
+        var clean = await setup.Tester.RunAsync(["clean", "--runner", "r", "--older-than", "0", "--dry-run", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, clean.ExitCode);
+        using var cleanJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.True(cleanJson.RootElement.GetProperty("dryRun").GetBoolean());
+        Assert.Equal(5, cleanJson.RootElement.GetProperty("reclaimedBytes").GetInt64());
+        Assert.True(File.Exists(file));
+        setup.Lock.RunnerAvailable = false;
+        start = setup.Console.Output.Length;
+        var busy = await setup.Tester.RunAsync(["clean", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, busy.ExitCode);
+        using var busyJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Contains("buildpane stop", busyJson.RootElement.GetProperty("skipped")[0].GetProperty("reason").GetString());
+        setup.Lock.RunnerAvailable = true;
+        setup.Config.Configuration = setup.Config.Configuration with { Runners = [setup.Config.Configuration.Runners[0] with { WorkDirectory = install }] };
+        start = setup.Console.Output.Length;
+        var failure = await setup.Tester.RunAsync(["clean", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(1, failure.ExitCode);
+        using var failureJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.True(failureJson.RootElement.GetProperty("hasFailures").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Status_prefers_complete_daemon_work_sizes_and_bounds_uncached_scans()
+    {
+        using var setup = new Setup();
+        string install = Path.Combine(setup.Paths.RunnersDirectory, "measured");
+        string work = Path.Combine(install, "_work");
+        setup.Config.Configuration = new() { Runners = [new() { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = install }] };
+        setup.Bridge.Source.Current = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
+            Version = "1", ProcessId = 1, Host = new() { SampledAt = DateTimeOffset.UtcNow, CpuPercent = 10,
+                Disks = [new(work, 1, 2, false) { WorkBytes = 1234 }] } };
+        int start = setup.Console.Output.Length;
+        var status = await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, status.ExitCode);
+        using var json = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Equal(1234, json.RootElement.GetProperty("workBytes").GetInt64());
+        Assert.Null(CommandHelpers.MeasuredWorkSize(setup.Config.Configuration, setup.Bridge.Source.Current with { Host = new()
+            { SampledAt = DateTimeOffset.UtcNow, Disks = [new(work, 1, 2, false)] } }));
+        Directory.CreateDirectory(work);
+        File.WriteAllText(Path.Combine(work, "file"), "data");
+        Assert.Null(await CommandHelpers.WorkSizeAsync(setup.Config.Configuration, TestContext.Current.CancellationToken, TimeSpan.Zero));
     }
 
     [Fact]
@@ -614,6 +734,7 @@ public sealed class CommandTests
         internal FakeMetrics Metrics { get; } = new();
         internal FakeFleet Fleet { get; } = new();
         internal FakeProcesses Processes { get; } = new();
+        internal FakeLock Lock { get; } = new();
         internal AppPaths Paths { get; }
         internal CommandAppTester Tester { get; }
         private readonly string? ownedRoot;
@@ -641,7 +762,8 @@ public sealed class CommandTests
             services.AddSingleton<IAppPaths>(Paths);
             services.AddSingleton<IProcessRunner>(Processes);
             services.AddSingleton<IRunnerFleet>(Fleet);
-            services.AddSingleton<ISupervisorLock>(new FakeLock { Available = realBridge });
+            Lock.Available = realBridge;
+            services.AddSingleton<ISupervisorLock>(Lock);
             services.AddSingleton(new DoctorRunner([Check]));
             Tester = new CommandAppTester(new TypeRegistrar(services), console: Console);
             Tester.SetDefaultCommand<WatchCommand>();
@@ -684,7 +806,8 @@ public sealed class CommandTests
     {
         internal RepositoryVisibility Visibility { get; set; } = RepositoryVisibility.Unknown;
         internal int VisibilityCalls { get; private set; }
-        public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(GitHubCliStatus.Authenticated);
+        internal GitHubCliStatus Status { get; set; } = GitHubCliStatus.Authenticated;
+        public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(Status);
         public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(new SecretValue("fake"));
         public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default)
         { VisibilityCalls++; return Task.FromResult(Visibility); }
@@ -732,11 +855,12 @@ public sealed class CommandTests
     private sealed class FakeHistory : IRunHistoryStore
     {
         internal RunHistoryQuery? Query { get; private set; }
+        internal IReadOnlyList<JobExecution>? Jobs { get; set; }
         internal RunHistoryQuery? SummaryQuery { get; private set; }
         internal RunHistorySummary Summary { get; set; } = new() { TotalRuns = 1, Succeeded = 1 };
         public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
-        { Query = query; return Task.FromResult<IReadOnlyList<JobExecution>>([new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow }]); }
+        { Query = query; return Task.FromResult<IReadOnlyList<JobExecution>>(Jobs ?? [new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow }]); }
         public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
         { SummaryQuery = query; return Task.FromResult(Summary); }
         public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
@@ -788,9 +912,10 @@ public sealed class CommandTests
 
     private sealed class FakeLock : ISupervisorLock
     {
-        internal bool Available { get; init; }
+        internal bool Available { get; set; }
+        internal bool RunnerAvailable { get; set; }
         public IDisposable? TryAcquire() => Available ? new Lease() : null;
-        public IDisposable? TryAcquireRunner(RunnerProfile profile) => null;
+        public IDisposable? TryAcquireRunner(RunnerProfile profile) => RunnerAvailable ? new Lease() : null;
         public bool IsHeld() => false;
         private sealed class Lease : IDisposable { public void Dispose() { } }
     }
@@ -798,7 +923,9 @@ public sealed class CommandTests
     private sealed class FakeProcesses : IProcessRunner
     {
         internal bool Started { get; private set; }
-        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        internal ProcessSpec? Spec { get; private set; }
+        internal ProcessResult Result { get; set; } = new(0, "", "");
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) { Spec = spec; return Task.FromResult(Result); }
         public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
         public int StartDetached(ProcessSpec spec) { Started = true; return 1; }
     }
