@@ -178,6 +178,42 @@ public sealed class DashboardTests
         Assert.DoesNotContain("[runner update]", Frame(snapshot with { Runners = [] }, new(), width, 24));
     }
 
+    [Theory]
+    [InlineData(60, 20)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Header_prioritizes_long_notices_and_keeps_fleet_counts_with_host_metrics(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState runner = snapshot.Runners[0] with { RunnerVersion = "2.330.0" };
+        snapshot = snapshot with { Runners = [runner, snapshot.Runners[1], snapshot.Runners[2]], LatestRunnerVersion = "2.331.0",
+            StartedAt = Now.AddHours(-3).AddMinutes(-12), Totals = snapshot.Totals with { LinuxEquivalentMinutesSaved = 412 } };
+        var view = new DashboardViewState();
+        const string notice = "Restart could not be requested: the runner buildpane-workstation is unavailable";
+        view.SetNotice(notice);
+        string[] lines = Frame(snapshot, view, width, height).Split('\n');
+        if (width < 100) Assert.Contains("CPU 91%", lines[1]);
+        if (width == 80)
+        {
+            Assert.Contains("3: 1 listening 1 building 1 offline", lines[1]);
+            Assert.Contains(notice, lines[2]);
+            Assert.DoesNotContain("[runner update]", lines[2]);
+            Assert.Contains("412 min", lines[0]);
+        }
+        else if (width == 60)
+        {
+            Assert.Contains("3: 1l 1b 1o", lines[1]);
+            Assert.Contains("412 min", lines[0]);
+            Assert.DoesNotContain("3h 412m", lines[0]);
+        }
+        else
+        {
+            Assert.Contains("Runners: 3", lines[1]);
+            Assert.Contains(notice, lines[2]);
+        }
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
     [Fact]
     public void Active_step_stays_visible_when_the_window_is_small()
     {
