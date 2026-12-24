@@ -15,6 +15,156 @@ namespace BuildPane.Tests.Runner;
 public sealed class RunnerSupervisorTests
 {
     [Fact]
+    public async Task Failed_job_persists_redacted_late_diagnostics_step_and_live_run_url()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var hooks = new Hooks();
+            var tail = new ChannelTailer();
+            var redactor = new SecretRedactor(2);
+            var services = Services(paths) with { Processes = new Processes(child), HookEvents = hooks, Tailer = tail,
+                Redactor = redactor, Log = new LogHub(redactor, TimeProvider.System) };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            hooks.Publish("o/r", "123");
+            await UntilAsync(() => supervisor.State.CurrentJob?.RunUrl is not null);
+            Assert.Equal("https://github.com/o/r/actions/runs/123", supervisor.State.CurrentJob!.RunUrl);
+            tail.Publish(new StepStartedSignal(null, 1, "test"));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Info, "visible secret-value"));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Error, "##[error] failure"));
+            child.Publish("Job build completed with result: Failed");
+            await UntilAsync(() => supervisor.State.LastJob?.Result == JobResult.Failed);
+            tail.Publish(new StepCompletedSignal(null, 1, "test", StepStatus.Failed));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Warning, "::add-mask::secret-value"));
+            await UntilAsync(() => supervisor.State.LastJob?.LogExcerpt?.Contains("::add-mask::***", StringComparison.Ordinal) == true);
+            redactor.Redact("::add-mask::other-job-one");
+            redactor.Redact("::add-mask::other-job-two");
+            Assert.Equal("secret-value", redactor.Redact("secret-value"));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Warning, "late warning"));
+            await UntilAsync(async () => (await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken)).SingleOrDefault()?.LogExcerpt?.Contains("late warning", StringComparison.Ordinal) == true);
+            JobExecution saved = Assert.Single(await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken));
+            Assert.Equal("test", saved.FailingStep);
+            Assert.Equal("https://github.com/o/r/actions/runs/123", saved.RunUrl);
+            Assert.Contains("visible ***", saved.LogExcerpt);
+            Assert.Contains("##[error] failure", saved.LogExcerpt);
+            Assert.DoesNotContain("secret-value", saved.LogExcerpt);
+            Assert.InRange(saved.LogExcerpt!.Split('\n').Length, 1, JobExecution.MaxExcerptLines);
+            Assert.True(System.Text.Encoding.UTF8.GetByteCount(saved.LogExcerpt) <= JobExecution.MaxExcerptBytes);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_visibility_keeps_late_masks_and_errors(bool nextJobStarted)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var tail = new ChannelTailer();
+            var hooks = new Hooks();
+            var github = new GitHub { Visibility = RepositoryVisibility.Public, HoldVisibility = true };
+            var services = Services(paths) with { Processes = new Processes(child), GitHub = github, HookEvents = hooks, Tailer = tail };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            Guid id = supervisor.State.CurrentJob!.Id;
+            hooks.Publish("o/r", "123");
+            await github.VisibilityEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            child.Publish("value hunter2-value");
+            child.Publish("Job build completed with result: Failed");
+            await UntilAsync(() => supervisor.State.LastJob is not null);
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Warning, "::add-mask::hunter2-value"));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Error, "late real error"));
+            await UntilAsync(() => supervisor.State.LastJob?.LogExcerpt?.Contains("late real error", StringComparison.Ordinal) == true);
+            async Task<JobExecution?> Stored() => (await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken)).SingleOrDefault(job => job.Id == id);
+            if (nextJobStarted)
+            {
+                child.Publish("Running job: next");
+                await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            }
+            else await UntilAsync(async () => (await Stored())?.LogExcerpt?.Contains("late real error", StringComparison.Ordinal) == true);
+            github.ReleaseVisibility.TrySetResult();
+            await UntilAsync(async () => (await Stored())?.Visibility == RepositoryVisibility.Public);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            JobExecution saved = (await Stored())!;
+            Assert.Equal(RepositoryVisibility.Public, saved.Visibility);
+            Assert.Equal(0, saved.Saved!.BillableMinutes);
+            Assert.Contains("value ***", saved.LogExcerpt);
+            Assert.Contains("late real error", saved.LogExcerpt);
+            Assert.DoesNotContain("hunter2", saved.LogExcerpt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Stop_waits_for_the_last_excerpt_to_be_saved()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var tail = new ChannelTailer();
+            var services = Services(paths) with { Processes = new Processes(child), HookEvents = new Hooks(), Tailer = tail };
+            services = services with { History = new SlowHistory(services.History) };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            child.Publish("Job build completed with result: Failed");
+            await UntilAsync(() => supervisor.State.LastJob is not null);
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Error, "late real error"));
+            await UntilAsync(() => supervisor.State.LastJob?.LogExcerpt?.Contains("late real error", StringComparison.Ordinal) == true);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            JobExecution saved = Assert.Single(await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken));
+            Assert.Contains("late real error", saved.LogExcerpt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("Canceled", JobResult.Canceled)]
+    [InlineData("Abandoned", JobResult.Abandoned)]
+    public async Task Non_success_without_a_known_step_still_persists_an_excerpt(string text, JobResult result)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var services = Services(paths) with { Processes = new Processes(child) };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            child.Publish("Job build completed with result: " + text);
+            child.Finish(0);
+            await UntilAsync(() => supervisor.State.LastJob?.Result == result);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            JobExecution saved = Assert.Single(await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken));
+            Assert.Equal(result, saved.Result);
+            Assert.Null(saved.FailingStep);
+            Assert.Contains(text, saved.LogExcerpt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Self_update_uses_root_marker_and_restarts_after_timeout()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -722,11 +872,34 @@ public sealed class RunnerSupervisorTests
     {
         private readonly Channel<HookEvent> events = Channel.CreateUnbounded<HookEvent>();
         internal TaskCompletionSource Subscribed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal void Publish(string repository) => events.Writer.TryWrite(new() { Kind = HookEventKind.JobStarted, RunnerId = "r", Repository = repository, Timestamp = DateTimeOffset.UtcNow });
+        internal void Publish(string repository, string? run = null) => events.Writer.TryWrite(new() { Kind = HookEventKind.JobStarted, RunnerId = "r", Repository = repository, RunId = run, Timestamp = DateTimeOffset.UtcNow });
         public async IAsyncEnumerable<HookEvent> ReadAllAsync(string runnerId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Subscribed.TrySetResult();
             await foreach (HookEvent value in events.Reader.ReadAllAsync(cancellationToken)) yield return value;
+        }
+    }
+
+    private sealed class SlowHistory(IRunHistoryStore inner) : IRunHistoryStore
+    {
+        public async Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(300, cancellationToken);
+            await inner.SaveAsync(job, cancellationToken);
+        }
+        public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => inner.QueryAsync(query, cancellationToken);
+        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => inner.SummarizeAsync(query, cancellationToken);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => inner.AverageDurationAsync(repository, workflow, jobKey, cancellationToken);
+        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => inner.PruneAsync(olderThan, cancellationToken);
+    }
+
+    private sealed class ChannelTailer : IDiagnosticsTailer
+    {
+        private readonly Channel<RunnerSignal> signals = Channel.CreateUnbounded<RunnerSignal>();
+        internal void Publish(RunnerSignal signal) => signals.Writer.TryWrite(signal);
+        public async IAsyncEnumerable<RunnerSignal> TailAsync(string runnerDirectory, DateTimeOffset jobStartedAt, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await foreach (RunnerSignal signal in signals.Reader.ReadAllAsync(cancellationToken)) yield return signal;
         }
     }
 }

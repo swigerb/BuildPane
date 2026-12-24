@@ -130,6 +130,24 @@ public sealed class HistorySettings : OutputSettings
     public string? Since { get; init; }
 }
 
+public sealed class LogsSettings : OutputSettings
+{
+    [CommandArgument(0, "[run-id]")]
+    [Description("GitHub workflow run ID (all matching jobs are shown).")]
+    public string? RunId { get; init; }
+
+    [CommandOption("--last-failed")]
+    [Description("Show the latest failed job.")]
+    public bool LastFailed { get; init; }
+}
+
+public sealed class RerunSettings : CommandSettings
+{
+    [CommandArgument(0, "<run-id>")]
+    [Description("GitHub workflow run ID.")]
+    public required string RunId { get; init; }
+}
+
 public sealed class StartupEnableSettings : CommandSettings
 {
     [CommandOption("--mode")]

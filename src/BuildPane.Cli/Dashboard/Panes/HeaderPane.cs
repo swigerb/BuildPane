@@ -50,11 +50,12 @@ internal static class HeaderPane
         if (transitional > 0) summary += $"  {transitional} {transition?.ToLowerInvariant()}";
         if (width < 100 && snapshot.Host is { } host)
         {
-            summary = $" CPU {Display.Percent(host.CpuPercent)} RAM {Display.MemoryCompact(host)} Disk {Display.Disk(host)} free";
+            summary = $" CPU {Display.ResourcePercent(host.CpuPercent)} RAM {Display.ResourcePercent(Display.MemoryPercent(host))} Disk {Display.Disk(host)} used";
             if (host.Disks.Any(disk => disk.IsLow))
             {
                 summary += " !";
             }
+            string fleetCounts = "";
             if (snapshot.Runners.Count > 1)
             {
                 var counts = new List<string>();
@@ -64,8 +65,11 @@ internal static class HeaderPane
                 if (offline > 0) counts.Add(width < 75 ? $"{offline}o" : $"{offline} offline");
                 if (paused > 0) counts.Add(width < 75 ? $"{paused}p" : $"{paused} paused");
                 if (transitional > 0) counts.Add(width < 75 ? $"{transitional}t" : $"{transitional} {transition?.ToLowerInvariant()}");
-                summary += $" | {snapshot.Runners.Count}: {string.Join(" ", counts)}";
+                fleetCounts = $" | {snapshot.Runners.Count}: {string.Join(" ", counts)}";
             }
+            string work = host.Disks.Count > 0 ? $"  _work: {Display.WorkSize(host.Disks[0].WorkBytes)}" : "";
+            if (summary.Length + work.Length + fleetCounts.Length <= width) summary += work;
+            summary += fleetCounts;
         }
         var fleet = new List<Fragment> { new(summary, Color.Grey) };
         if (width >= 100 && update) fleet.Add(new Fragment("[runner update]", Color.Grey, Right: true));

@@ -23,6 +23,50 @@ namespace BuildPane.Tests.Cli;
 public sealed class CommandTests
 {
     [Fact]
+    public async Task Logs_queries_all_matching_jobs_and_last_failed_with_excerpts()
+    {
+        using var setup = new Setup();
+        setup.History.Jobs = [
+            new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "one", StartedAt = DateTimeOffset.UtcNow, RunId = 42, Result = JobResult.Failed, FailingStep = "test", LogExcerpt = "error excerpt" },
+            new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "two", StartedAt = DateTimeOffset.UtcNow, RunId = 42, Result = JobResult.Canceled }];
+        int offset = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["logs", "42", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var json = JsonDocument.Parse(setup.Console.Output[offset..]);
+        Assert.Equal(2, json.RootElement.GetArrayLength());
+        Assert.Equal("error excerpt", json.RootElement[0].GetProperty("logExcerpt").GetString());
+        Assert.Equal(42, setup.History.Query!.RunId);
+        Assert.Equal(int.MaxValue, setup.History.Query.Limit);
+        Assert.True(setup.History.Query.IncludeExcerpt);
+        Assert.Equal(0, (await setup.Tester.RunAsync(["logs", "--last-failed"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(JobResult.Failed, setup.History.Query!.Result);
+        Assert.Equal(1, setup.History.Query.Limit);
+        Assert.True(setup.History.Query.IncludeExcerpt);
+        Assert.Equal(1, (await setup.Tester.RunAsync(["logs", "42", "--last-failed"], TestContext.Current.CancellationToken)).ExitCode);
+    }
+
+    [Fact]
+    public async Task Rerun_requires_authentication_and_passes_repository_and_id_separately()
+    {
+        using var setup = new Setup();
+        setup.History.Jobs = [new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow, RunId = 42, Repository = "owner/repo" }];
+        setup.GitHub.Status = GitHubCliStatus.NotInstalled;
+        Assert.Equal(1, (await setup.Tester.RunAsync(["rerun", "42"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("not installed", setup.Errors.ToString());
+        Assert.Null(setup.Processes.Spec);
+        setup.GitHub.Status = GitHubCliStatus.NotAuthenticated;
+        Assert.Equal(1, (await setup.Tester.RunAsync(["rerun", "42"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("not authenticated", setup.Errors.ToString());
+        setup.GitHub.Status = GitHubCliStatus.Authenticated;
+        setup.Processes.Result = new(1, "", "remote denied");
+        Assert.Equal(1, (await setup.Tester.RunAsync(["rerun", "42"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("remote denied", setup.Errors.ToString());
+        setup.Processes.Result = new(0, "", "");
+        Assert.Equal(0, (await setup.Tester.RunAsync(["rerun", "42"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal("gh", setup.Processes.Spec!.FileName);
+        Assert.Equal(["run", "rerun", "42", "--failed", "--repo", "owner/repo"], setup.Processes.Spec.Arguments);
+    }
+
+    [Fact]
     public async Task Root_and_watch_support_plain_output_and_cancellation()
     {
         using var setup = new Setup();
@@ -588,7 +632,8 @@ public sealed class CommandTests
     {
         internal RepositoryVisibility Visibility { get; set; } = RepositoryVisibility.Unknown;
         internal int VisibilityCalls { get; private set; }
-        public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(GitHubCliStatus.Authenticated);
+        internal GitHubCliStatus Status { get; set; } = GitHubCliStatus.Authenticated;
+        public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(Status);
         public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(new SecretValue("fake"));
         public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default)
         { VisibilityCalls++; return Task.FromResult(Visibility); }
@@ -636,11 +681,12 @@ public sealed class CommandTests
     private sealed class FakeHistory : IRunHistoryStore
     {
         internal RunHistoryQuery? Query { get; private set; }
+        internal IReadOnlyList<JobExecution>? Jobs { get; set; }
         internal RunHistoryQuery? SummaryQuery { get; private set; }
         internal RunHistorySummary Summary { get; set; } = new() { TotalRuns = 1, Succeeded = 1 };
         public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
-        { Query = query; return Task.FromResult<IReadOnlyList<JobExecution>>([new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow }]); }
+        { Query = query; return Task.FromResult<IReadOnlyList<JobExecution>>(Jobs ?? [new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow }]); }
         public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
         { SummaryQuery = query; return Task.FromResult(Summary); }
         public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
@@ -702,7 +748,9 @@ public sealed class CommandTests
     private sealed class FakeProcesses : IProcessRunner
     {
         internal bool Started { get; private set; }
-        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        internal ProcessSpec? Spec { get; private set; }
+        internal ProcessResult Result { get; set; } = new(0, "", "");
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) { Spec = spec; return Task.FromResult(Result); }
         public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
         public int StartDetached(ProcessSpec spec) { Started = true; return 1; }
     }
