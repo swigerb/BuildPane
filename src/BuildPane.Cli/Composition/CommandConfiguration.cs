@@ -31,6 +31,8 @@ public static class CommandConfiguration
         config.AddCommand<DaemonCommand>("daemon").WithDescription("Run the supervisor headlessly.");
         config.AddCommand<StatusCommand>("status").WithDescription("Show daemon, runner and disk status.");
         config.AddCommand<HistoryCommand>("history").WithDescription("Show recent runs.");
+        config.AddCommand<LogsCommand>("logs").WithDescription("Show the failed step and redacted logs for a GitHub workflow run.");
+        config.AddCommand<RerunCommand>("rerun").WithDescription("Rerun failed jobs in a GitHub workflow run.");
         config.AddCommand<StatsCommand>("stats").WithDescription("Show run statistics and saved minutes.");
         config.AddBranch("startup", branch =>
         {
