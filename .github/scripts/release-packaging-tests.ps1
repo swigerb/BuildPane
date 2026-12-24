@@ -34,6 +34,7 @@ try {
     Assert-Content $installer 'RelativeFilePath: buildpane.exe'
     Assert-Content $installer 'PortableCommandAlias: buildpane'
     Assert-Content $formula 'class Buildpane < Formula'
+    Assert-Content $formula '  version "0.1.0-rc.1"'
     Assert-Content $formula 'bin.install "buildpane"'
     Assert-Content $formula 'prefix.install "LICENSE"'
     Assert-Content $formula 'assert_match version.to_s'
@@ -73,7 +74,9 @@ try {
     $rehearsal = '0.0.0-rehearsal.123'
     Set-Content -LiteralPath $manifest -Value @($fixture | ForEach-Object { $_ -replace '0.1.0-rc.1', $rehearsal })
     & $script -Version $rehearsal -Checksums $manifest -OutputDirectory (Join-Path $root 'output')
-    Assert-Content (Read-Output 'output/homebrew/buildpane.rb') "/releases/download/v$rehearsal/buildpane-$rehearsal-osx-arm64.tar.gz"
+    $formula = Read-Output 'output/homebrew/buildpane.rb'
+    Assert-Content $formula "/releases/download/v$rehearsal/buildpane-$rehearsal-osx-arm64.tar.gz"
+    Assert-Content $formula '  version "0.0.0-rehearsal.123"'
     $failed = $false
     try { & $script -Version '1.2.3+metadata' -Checksums $manifest -OutputDirectory (Join-Path $root 'output') }
     catch { $failed = $true; if ($_.Exception.Message -notlike '*Invalid release version*') { throw } }

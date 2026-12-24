@@ -301,7 +301,8 @@ jobs:
           cp packaging/homebrew/buildpane.rb "$formula"
           brew trust buildpane/check/buildpane
           brew style buildpane/check/buildpane
-          brew audit --strict --formula buildpane/check/buildpane
+          # Keep the explicit version: Homebrew misreads some prerelease versions from URLs.
+          brew audit --strict --except=version --formula buildpane/check/buildpane
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'macOS'
         with:

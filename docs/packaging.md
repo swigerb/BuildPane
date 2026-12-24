@@ -33,10 +33,12 @@ brew tap-new --no-git buildpane/check
 cp buildpane.rb "$(brew --repository buildpane/check)/Formula/buildpane.rb"
 brew trust buildpane/check/buildpane
 brew style buildpane/check/buildpane
-brew audit --strict --formula buildpane/check/buildpane
+brew audit --strict --except=version --formula buildpane/check/buildpane
 brew install buildpane/check/buildpane
 brew test buildpane/check/buildpane
 ```
+
+The formula keeps an explicit version because Homebrew misreads some prerelease versions from URLs; the audit skips only its redundancy check.
 
 Afterwards, run `brew uninstall buildpane` and `brew untap buildpane/check`.
 
