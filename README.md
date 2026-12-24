@@ -92,6 +92,6 @@ On PowerShell, set `$env:BUILDPANE_E2E_REPOSITORY = "owner/private-test-repo"` b
 ## History and stats
 
 Press `H` in the dashboard to open recent runs and repository statistics.
-The header shows wall-clock runtime and estimated minutes saved. `buildpane stats` separates runtime, rounded billable minutes and Linux-equivalent minutes saved overall and per repository; `--json` preserves those fields and includes the configured multipliers. The defaults are Linux 1x, Windows 2x and macOS 10x, configurable under `settings.minuteMultipliers`. These are estimates; GitHub's published prices give slightly different ratios, and public or skipped jobs count as zero.
+The header shows wall-clock runtime and estimated minutes saved. `buildpane stats` separates runtime, rounded billable minutes and Linux-equivalent minutes saved overall and per repository; `--json` preserves those fields and includes the configured multipliers (`minuteMultipliers` is `null` when configuration cannot be read). Statistics remain available when configuration is invalid. The defaults are Linux 1x, Windows 2x and macOS 10x, configurable under `settings.minuteMultipliers`. These are estimates; GitHub's published prices give slightly different ratios, and public or skipped jobs count as zero.
 
 ![BuildPane history and statistics view](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-history.svg)

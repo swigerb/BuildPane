@@ -332,7 +332,7 @@ public sealed class CommandTests
         Assert.Contains("Wall-clock runtime", output);
         Assert.Contains("Billable minutes", output);
         Assert.Contains("Est. minutes saved", output);
-        Assert.Contains("61s", output);
+        Assert.Contains("01:01", output);
         Assert.Contains("Linux 1.5x", output);
         Assert.Contains("Windows 3x", output);
         Assert.Contains("macOS 8x", output);
@@ -352,6 +352,61 @@ public sealed class CommandTests
         Assert.Equal("00:01:01", repository.GetProperty("totalDuration").GetString());
         Assert.Equal(2, repository.GetProperty("billableMinutesSaved").GetInt32());
         Assert.Equal(20, repository.GetProperty("linuxEquivalentMinutesSaved").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Stats_formats_wall_clock_runtime_over_twenty_four_hours_overall_and_per_repository()
+    {
+        using var setup = new Setup();
+        setup.History.Summary = new()
+        {
+            TotalRuns = 2, Succeeded = 2, TotalDuration = TimeSpan.FromHours(123) + TimeSpan.FromMinutes(24),
+            Repositories = [new("octo/api", 2, 2, 0, TimeSpan.Zero, 0) { TotalDuration = TimeSpan.FromHours(25) + TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(3) }],
+        };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        string output = setup.Console.Output;
+        Assert.Contains("123:24:00", output);
+        Assert.Contains("25:02:03", output);
+        Assert.DoesNotContain("444240s", output);
+        Assert.DoesNotContain("90123s", output);
+    }
+
+    [Fact]
+    public async Task Stats_keeps_text_and_json_totals_when_config_json_is_invalid()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
+        var paths = new AppPaths(root);
+        try
+        {
+            paths.EnsureCreated();
+            await File.WriteAllTextAsync(paths.ConfigFile, "{broken", TestContext.Current.CancellationToken);
+            using var setup = new Setup(paths: paths, config: new JsonConfigStore(paths));
+            setup.History.Summary = new()
+            {
+                TotalRuns = 3, Succeeded = 2, Failed = 1, BillableMinutesSaved = 7, LinuxEquivalentMinutesSaved = 14,
+                Repositories = [new("octo/api", 3, 2, 1, TimeSpan.Zero, 14)],
+            };
+            Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+            string text = setup.Console.Output;
+            Assert.Contains("Runs", text);
+            Assert.Contains("Billable minutes", text);
+            Assert.Contains("octo/api", text);
+            Assert.Contains("Multipliers: unavailable", text);
+            Assert.DoesNotContain("Linux 1x", text);
+            Assert.Equal("", setup.Errors.ToString());
+
+            int start = setup.Console.Output.Length;
+            Assert.Equal(0, (await setup.Tester.RunAsync(["stats", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+            using var json = JsonDocument.Parse(setup.Console.Output[start..]);
+            JsonElement totals = json.RootElement;
+            Assert.Equal(3, totals.GetProperty("totalRuns").GetInt32());
+            Assert.Equal(7, totals.GetProperty("billableMinutesSaved").GetInt32());
+            Assert.Equal(14, totals.GetProperty("linuxEquivalentMinutesSaved").GetDecimal());
+            Assert.Equal("octo/api", totals.GetProperty("repositories")[0].GetProperty("repository").GetString());
+            Assert.Equal(JsonValueKind.Null, totals.GetProperty("minuteMultipliers").ValueKind);
+            Assert.Equal("", setup.Errors.ToString());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
     [Fact]
@@ -563,7 +618,7 @@ public sealed class CommandTests
         internal CommandAppTester Tester { get; }
         private readonly string? ownedRoot;
 
-        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false)
+        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false, IConfigStore? config = null)
         {
             if (paths is null)
             {
@@ -575,7 +630,7 @@ public sealed class CommandTests
             if (time is not null) services.AddSingleton(time);
             services.AddSingleton<IAnsiConsole>(Console);
             services.AddSingleton(new CommandOutput(Console, Errors, new StringReader(input), true));
-            services.AddSingleton<IConfigStore>(Config);
+            services.AddSingleton<IConfigStore>(config ?? Config);
             services.AddSingleton<IRunnerManager>(Manager);
             services.AddSingleton<IGitHubClient>(GitHub);
             if (realBridge) services.AddSingleton<IRunnerBridge>(new RunnerBridge(Paths, "1", time ?? TimeProvider.System));
