@@ -4,7 +4,7 @@
 
 *Take the pain out of local GitHub builds—one pane at a time.*
 
-![BuildPane dashboard with a running job and live output](docs/images/dashboard-running.svg)
+![BuildPane dashboard with a running job and live output](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-running.svg)
 
 BuildPane manages GitHub's official `actions/runner` on Windows, macOS and Linux. It gives local runners a live terminal dashboard with job steps, host metrics and redacted output.
 
@@ -18,7 +18,7 @@ buildpane init
 buildpane watch
 ```
 
-The package is not published to NuGet.org yet. To build from source, install the .NET SDK pinned in `global.json`, then run:
+The package is not published to NuGet.org yet. To build from source, install the .NET SDK pinned in [global.json](https://github.com/swigerb/BuildPane/blob/main/global.json), then run:
 
 ```sh
 dotnet pack src/BuildPane.Cli -c Release -o artifacts
@@ -58,11 +58,11 @@ In background mode, use `buildpane watch` to attach; closing that terminal does 
 
 ## Architecture
 
-BuildPane supervises GitHub's unmodified runner and combines listener output, worker diagnostics and job hooks into the dashboard. The runner and platform services are separate; a local daemon can own supervision while dashboards attach and detach. Run history and duration estimates are stored locally in SQLite. See [Architecture](docs/architecture.md) for details.
+BuildPane supervises GitHub's unmodified runner and combines listener output, worker diagnostics and job hooks into the dashboard. The runner and platform services are separate; a local daemon can own supervision while dashboards attach and detach. Run history and duration estimates are stored locally in SQLite. See [Architecture](https://github.com/swigerb/BuildPane/blob/main/docs/architecture.md) for details.
 
 ## Security
 
-Use self-hosted runners only with private repositories you trust. Workflows execute with your account's permissions; public repositories can let pull-request contributors run code on your machine. See [Security](SECURITY.md) for warnings, credentials and redaction limits.
+Use self-hosted runners only with private repositories you trust. Workflows execute with your account's permissions; public repositories can let pull-request contributors run code on your machine. See [Security](https://github.com/swigerb/BuildPane/blob/main/SECURITY.md) for warnings, credentials and redaction limits.
 
 Existing job hooks still run but can no longer block a job, because BuildPane's hooks always exit 0.
 
@@ -70,4 +70,4 @@ Existing job hooks still run but can no longer block a job, because BuildPane's 
 
 Press `H` in the dashboard to open recent runs and repository statistics.
 
-![BuildPane history and statistics view](docs/images/dashboard-history.svg)
+![BuildPane history and statistics view](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-history.svg)
