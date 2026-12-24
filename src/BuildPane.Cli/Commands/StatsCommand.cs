@@ -13,11 +13,13 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
     protected override async Task<int> RunAsync(HistorySettings settings, CancellationToken cancellationToken)
     {
         var summary = await history.SummarizeAsync(HistoryCommand.Query(settings, int.MaxValue), cancellationToken);
-        MinuteMultipliers multipliers = config is null ? new() : (await config.LoadAsync(cancellationToken)).Settings.MinuteMultipliers;
+        MinuteMultipliers? multipliers = null;
+        try { multipliers = config is null ? new() : (await config.LoadAsync(cancellationToken)).Settings.MinuteMultipliers; }
+        catch (ConfigException) { multipliers = null; }
         if (settings.Json)
         {
             JsonObject json = JsonSerializer.SerializeToNode(summary, CliJsonContext.Default.RunHistorySummary)!.AsObject();
-            json["minuteMultipliers"] = JsonSerializer.SerializeToNode(multipliers, CliJsonContext.Default.MinuteMultipliers);
+            json["minuteMultipliers"] = multipliers is null ? null : JsonSerializer.SerializeToNode(multipliers, CliJsonContext.Default.MinuteMultipliers);
             Output.Json(json);
         }
         else
@@ -26,8 +28,9 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
                 summary.TotalRuns.ToString(), summary.Succeeded.ToString(), summary.Failed.ToString(), summary.Other.ToString(),
                 CommandHelpers.Duration(summary.AverageDuration) }]);
             Output.Table(["Wall-clock runtime", "Billable minutes", "Est. minutes saved"], [new string?[] {
-                CommandHelpers.Duration(summary.TotalDuration), summary.BillableMinutesSaved.ToString(), Display.Number(summary.LinuxEquivalentMinutesSaved) }]);
-            Output.Line($"Multipliers: Linux {Display.Number(multipliers.Linux)}x  Windows {Display.Number(multipliers.Windows)}x  macOS {Display.Number(multipliers.MacOS)}x");
+                Display.Duration(summary.TotalDuration), summary.BillableMinutesSaved.ToString(), Display.Number(summary.LinuxEquivalentMinutesSaved) }]);
+            Output.Line(multipliers is null ? "Multipliers: unavailable (configuration could not be read)."
+                : $"Multipliers: Linux {Display.Number(multipliers.Linux)}x  Windows {Display.Number(multipliers.Windows)}x  macOS {Display.Number(multipliers.MacOS)}x");
             Output.Line("Estimates: rounded up per job; saved minutes use the OS multiplier.");
             Output.Line("Public and skipped jobs count as 0.");
             if (summary.TotalRuns > 0)
@@ -45,7 +48,7 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
                     new string?[] { repository.Repository ?? "(unknown)", repository.TotalRuns.ToString(), repository.Succeeded.ToString(), repository.Failed.ToString(),
                         CommandHelpers.Duration(repository.AverageDuration) }));
                 Output.Table(["Repository", "Wall-clock runtime", "Billable minutes", "Est. minutes saved"], summary.Repositories.Select(repository =>
-                    new string?[] { repository.Repository ?? "(unknown)", CommandHelpers.Duration(repository.TotalDuration), repository.BillableMinutesSaved.ToString(),
+                    new string?[] { repository.Repository ?? "(unknown)", Display.Duration(repository.TotalDuration), repository.BillableMinutesSaved.ToString(),
                         Display.Number(repository.LinuxEquivalentMinutesSaved) }));
                 var chart = new BarChart().Width(Math.Max(10, Math.Min(60, Output.Console.Profile.Width - 4)));
                 foreach (var repository in summary.Repositories) chart.AddItem(Markup.Escape(PaneContent.Clean(repository.Repository ?? "(unknown)")), repository.TotalRuns, Color.Cyan1);
