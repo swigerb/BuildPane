@@ -58,7 +58,8 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
                 }
                 catch (ConfigException) when (source.Mode == DashboardMode.Attached) { }
             }
-            if (settings.Notify) notifications = new() { OnComplete = true };
+            if (output.OutputRedirected) notifications = null;
+            else if (settings.Notify) notifications = new() { OnComplete = true };
             try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines, multipliers, notifications).RunAsync(cancellationToken); }
             catch (IOException)
             {
