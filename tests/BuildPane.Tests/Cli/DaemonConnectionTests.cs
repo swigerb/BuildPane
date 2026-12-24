@@ -1,7 +1,9 @@
 using BuildPane.Cli.Composition;
+using BuildPane.Cli.Commands;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using Microsoft.Extensions.Time.Testing;
+using Spectre.Console.Testing;
 
 namespace BuildPane.Tests.Cli;
 
@@ -70,9 +72,76 @@ public sealed class DaemonConnectionTests
         Assert.Single(bridge.Timeouts);
     }
 
+    [Fact]
+    public async Task Busy_after_unresponsive_retries_until_connected()
+    {
+        var time = new FakeTimeProvider();
+        var bridge = new Bridge(time) { Next = attempt => new(attempt == 1 ? BridgeConnectStatus.Unresponsive :
+            attempt == 2 ? BridgeConnectStatus.Busy : BridgeConnectStatus.Connected) };
+        Task<BridgeConnection> running = DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+        for (int index = 0; index < 20 && !running.IsCompleted; index++)
+        {
+            time.Advance(TimeSpan.FromMilliseconds(200));
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal(BridgeConnectStatus.Connected, (await running).Status);
+        Assert.Equal(3, bridge.Timeouts.Count);
+    }
+
+    [Fact]
+    public async Task Started_but_unresponsive_daemon_reports_the_bridge_message()
+    {
+        var time = new FakeTimeProvider();
+        var bridge = new Bridge(time) { Next = attempt => new(attempt == 1 ? BridgeConnectStatus.NotRunning : BridgeConnectStatus.Unresponsive, Message: "Daemon started but did not answer.") };
+        var processes = new Processes();
+        var launcher = new DaemonLauncher(processes, bridge, new Lock(), new("buildpane", []), time);
+        Task<BridgeConnection> running = launcher.EnsureAsync(TestContext.Current.CancellationToken);
+        for (int index = 0; index < 80 && !running.IsCompleted; index++)
+        {
+            time.Advance(TimeSpan.FromMilliseconds(200));
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        var failure = await Assert.ThrowsAsync<BuildPaneException>(() => running);
+        Assert.Equal("Daemon started but did not answer.", failure.Message);
+        Assert.True(processes.Started);
+    }
+
+    [Theory]
+    [InlineData("The daemon is shutting down.", 0)]
+    [InlineData("The daemon connection was lost.", 1)]
+    [InlineData(null, 0)]
+    [InlineData("Unexpected daemon failure.", 1)]
+    public async Task Managed_duplicate_waits_for_existing_daemon_and_restarts_only_on_failure(string? reason, int exit)
+    {
+        var time = new FakeTimeProvider();
+        var source = new Platform.TestSource();
+        var bridge = new Bridge(time) { Next = _ => new(BridgeConnectStatus.Connected), Source = source };
+        var errors = new StringWriter();
+        var command = new DaemonCommand(new CommandOutput(new TestConsole(), errors), bridge, null!, null!, true);
+        Task<int> running = command.ExecuteAsync(null!, new(), TestContext.Current.CancellationToken);
+        Assert.False(running.IsCompleted);
+        source.Complete(reason);
+        Assert.Equal(exit, await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        if (exit == 1) Assert.Contains(reason!, errors.ToString());
+        else Assert.Equal("", errors.ToString());
+    }
+
+    [Fact]
+    public async Task Manual_duplicate_still_reports_existing_daemon()
+    {
+        var time = new FakeTimeProvider();
+        var source = new Platform.TestSource();
+        var bridge = new Bridge(time) { Next = _ => new(BridgeConnectStatus.Connected), Source = source };
+        var errors = new StringWriter();
+        var command = new DaemonCommand(new CommandOutput(new TestConsole(), errors), bridge, null!, null!, false);
+        Assert.Equal(1, await command.ExecuteAsync(null!, new(), TestContext.Current.CancellationToken));
+        Assert.Contains("A daemon is already running.", errors.ToString());
+    }
+
     private sealed class Bridge(FakeTimeProvider time) : IRunnerBridge
     {
         internal Func<int, BridgeConnection> Next { get; init; } = _ => new(BridgeConnectStatus.NotRunning);
+        internal IDashboardSource? Source { get; init; }
         internal List<TimeSpan> Timeouts { get; } = [];
         internal long Started { get; } = time.GetTimestamp();
         public Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
@@ -80,8 +149,23 @@ public sealed class DaemonConnectionTests
             Timeouts.Add(timeout);
             var result = Next(Timeouts.Count);
             if (result.Status == BridgeConnectStatus.Unresponsive) time.Advance(timeout);
-            return Task.FromResult(result);
+            return Task.FromResult(result.Status == BridgeConnectStatus.Connected && Source is not null ? result with { Source = Source } : result);
         }
         public Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class Processes : IProcessRunner
+    {
+        internal bool Started { get; private set; }
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) { Started = true; return 1; }
+    }
+
+    private sealed class Lock : ISupervisorLock
+    {
+        public IDisposable? TryAcquire() => null;
+        public IDisposable? TryAcquireRunner(RunnerProfile profile) => null;
+        public bool IsHeld() => false;
     }
 }

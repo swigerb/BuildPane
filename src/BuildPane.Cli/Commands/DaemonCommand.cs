@@ -6,15 +6,20 @@ using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log) : BuildPaneCommand<WatchSettings>(outputService)
+public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log, bool? service = null) : BuildPaneCommand<WatchSettings>(outputService)
 {
     protected override async Task<int> RunAsync(WatchSettings settings, CancellationToken cancellationToken)
     {
         var current = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), cancellationToken);
         if (current.Status == BridgeConnectStatus.Connected)
         {
-            await current.Source!.DisposeAsync();
-            throw new BuildPaneException("A daemon is already running.");
+            await using IDashboardSource existing = current.Source!;
+            bool managed = service ?? Environment.GetEnvironmentVariable("BUILDPANE_SERVICE") == "1";
+            if (!managed)
+                throw new BuildPaneException("A daemon is already running.");
+            string? reason = await existing.Completion.WaitAsync(cancellationToken);
+            if (reason is not null && reason != "The daemon is shutting down.") throw new BuildPaneException(reason);
+            return 0;
         }
         if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
             throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
