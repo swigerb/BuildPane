@@ -8,13 +8,14 @@ using Spectre.Console;
 
 namespace BuildPane.Cli.Composition;
 
-public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null, TextReader? input = null, bool? inputRedirected = null)
+public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null, TextReader? input = null, bool? inputRedirected = null, bool? outputRedirected = null)
 {
     internal IAnsiConsole Console => console;
     internal TextWriter Writer => console.Profile.Out.Writer;
     internal TextWriter Error => error ?? System.Console.Error;
     internal TextReader Input => input ?? System.Console.In;
     internal bool InputRedirected => inputRedirected ?? System.Console.IsInputRedirected;
+    internal bool OutputRedirected => outputRedirected ?? System.Console.IsOutputRedirected;
 
     internal void Line(string text)
     {

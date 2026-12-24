@@ -791,7 +791,7 @@ public sealed class DashboardTests
         source.Snapshot = Snapshot("building");
         var console = new TestConsole().Width(80).Height(24).Interactive();
         var time = new FakeTimeProvider(Now);
-        Task display = WatchCommand.DisplayAsync(new CommandOutput(console), source, new() { Notify = true }, new FakeKeys(), time, TestContext.Current.CancellationToken);
+        Task display = WatchCommand.DisplayAsync(new CommandOutput(console, outputRedirected: false), source, new() { Notify = true }, new FakeKeys(), time, TestContext.Current.CancellationToken);
         await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("BuildPane", StringComparison.Ordinal); });
         source.Snapshot = source.Snapshot with { Runners = [source.Snapshot.Runners[0] with { CurrentJob = null, LastJob = job with { JobName = "notify-test", CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed } }] };
         await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("\e]9;BuildPane: notify-test failed\a", StringComparison.Ordinal); });
@@ -808,6 +808,18 @@ public sealed class DashboardTests
             await WatchCommand.DisplayAsync(new CommandOutput(output), plain, settings, new FakeKeys(), time, TestContext.Current.CancellationToken);
             Assert.DoesNotContain("\e]9;", output.Output);
         }
+        var redirected = new FakeSource(DashboardMode.Attached);
+        var redirectedConsole = new TestConsole().Width(80).Height(24).Interactive();
+        var redirectedTime = new FakeTimeProvider(Now);
+        redirected.Snapshot = Snapshot("building");
+        Task redirectedDisplay = WatchCommand.DisplayAsync(new CommandOutput(redirectedConsole, outputRedirected: true), redirected,
+            new() { Notify = true }, new FakeKeys(), redirectedTime, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => { redirectedTime.Advance(TimeSpan.FromMilliseconds(200)); return redirectedConsole.Output.Contains("BuildPane", StringComparison.Ordinal); });
+        redirected.Snapshot = redirected.Snapshot with { Runners = [redirected.Snapshot.Runners[0] with { CurrentJob = null, LastJob = job with { JobName = "redirected-test", CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed } }] };
+        await WaitForAsync(() => { redirectedTime.Advance(TimeSpan.FromMilliseconds(200)); return redirectedConsole.Output.Contains("redirected-test", StringComparison.Ordinal); });
+        redirected.Complete(null, false);
+        await redirectedDisplay.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("\e]9;", redirectedConsole.Output);
     }
 
     [Fact]
