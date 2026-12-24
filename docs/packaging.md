@@ -5,7 +5,7 @@ BuildPane publishes self-contained, single-file binaries for Windows x64 and ARM
 Download a binary and `SHA256SUMS` from [GitHub Releases](https://github.com/swigerb/BuildPane/releases), verify the archive, and extract it. The executable is `buildpane.exe` on Windows or `buildpane` on Linux/macOS, at the archive root beside `LICENSE`; do not look in a nested directory. The Unix archives preserve the executable bit. Put the binary in a directory on `PATH`.
 
 ```sh
-sha256sum --check SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 On Windows, use `Get-FileHash` and compare the result to the matching line in `SHA256SUMS`:
