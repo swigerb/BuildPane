@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using BuildPane.Cli.Commands;
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using Microsoft.Extensions.Time.Testing;
@@ -212,6 +213,52 @@ public sealed class DashboardTests
             Assert.Contains(notice, lines[2]);
         }
         Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Theory]
+    [InlineData(69.9, "Green")]
+    [InlineData(70, "Yellow")]
+    [InlineData(89.9, "Yellow")]
+    [InlineData(90, "Red")]
+    public void Resource_thresholds_are_consistent_at_the_edges(double percent, string color)
+    {
+        Assert.Equal(color.ToLowerInvariant(), Display.ResourceColor(percent).ToString());
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(100, 30)]
+    [InlineData(160, 45)]
+    public void Disk_used_percentage_and_low_warning_are_visible_at_terminal_sizes(int width, int height)
+    {
+        var snapshot = Snapshot("idle") with { Host = new() { SampledAt = Now, CpuPercent = 69.9, MemoryUsedBytes = 70, MemoryTotalBytes = 100,
+            Disks = [new("work", 48, 100, true) { WorkBytes = 4_500_000_000 }] } };
+        string output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.All(output.Split('\n', StringSplitOptions.RemoveEmptyEntries), line => Assert.True(new Segment(line.TrimEnd('\r')).CellCount() <= width));
+        if (width >= 100)
+        {
+            Assert.Contains("69.9%", output);
+            Assert.Contains("70%", output);
+            Assert.Contains(width == 160 ? "52% used" : "52%", output);
+            Assert.Contains("48 B free", output);
+            Assert.Contains("! LOW", output);
+            Assert.Contains("4.2 GiB", output);
+        }
+        else
+        {
+            Assert.Contains("Disk 52% used", output);
+            Assert.Contains("!", output);
+            Assert.Contains("_work: 4.2 GiB", output);
+        }
+        snapshot = snapshot with { Host = snapshot.Host with { Disks = [new("work", 48, 100, false)] } };
+        output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.Contains("unavailable", output);
+        Assert.DoesNotContain("0 B", output);
+        snapshot = snapshot with { Host = snapshot.Host with { Disks = [] } };
+        output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.DoesNotContain("0% used", output);
+        Assert.Contains("Disk", output);
+        Assert.Contains("--", output);
     }
 
     [Fact]
