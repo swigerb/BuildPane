@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -44,11 +45,15 @@ public sealed class RunnerRegistrar(IProcessRunner processes, ISecretRedactor re
         {
             string[] errors = result.StandardError.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
             string[] output = result.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-            if (token is not null && (errors.Concat(output).Any(line => TokenError.IsMatch(line)) ||
-                errors.Concat(output).Any(line => HttpResponse.IsMatch(line) && TokenEndpoint.IsMatch(line))))
+            string[] lines = [.. errors, .. output];
+            if (token is not null && (lines.Any(line => TokenError.IsMatch(line)) ||
+                lines.Any(line => HttpResponse.IsMatch(line) && TokenEndpoint.IsMatch(line))))
             {
                 string kind = arguments[0] == "remove" ? "removal" : "registration";
-                throw new BuildPaneException($"GitHub rejected the {kind} token. It may be invalid or expired, or it may belong to a different repository or organization.");
+                string failureMessage = $"GitHub rejected the {kind} token. It may be invalid or expired, or it may belong to a different repository or organization.";
+                string? reason = GitHubForbiddenReason(lines);
+                if (reason is not null) failureMessage += Environment.NewLine + "GitHub: " + redactor.Redact(reason);
+                throw new BuildPaneException(failureMessage);
             }
             List<string> messages = [];
             foreach (string line in errors.Concat(output))
@@ -71,6 +76,52 @@ public sealed class RunnerRegistrar(IProcessRunner processes, ISecretRedactor re
             string message = redactor.Redact(string.Join(Environment.NewLine, messages));
             throw new BuildPaneException(string.IsNullOrWhiteSpace(message) ? $"Runner configuration exited with code {result.ExitCode}." : message);
         }
+    }
+
+    private static string? GitHubForbiddenReason(string[] lines)
+    {
+        for (int index = 0; index < lines.Length; index++)
+        {
+            Match response = HttpResponse.Match(lines[index]);
+            if (!response.Success || !TokenEndpoint.IsMatch(lines[index]) ||
+                response.Groups["status"].Value != "403" &&
+                !response.Groups["status"].Value.Equals("Forbidden", StringComparison.OrdinalIgnoreCase)) continue;
+            for (int next = index + 1; next < lines.Length; next++)
+            {
+                string line = lines[next].Trim();
+                if (line.Length == 0) continue;
+                if (HttpResponse.IsMatch(line) || line.StartsWith("Response status code does not indicate success", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("Failed: ", StringComparison.OrdinalIgnoreCase) || line.StartsWith('#') || line.StartsWith("at ", StringComparison.Ordinal)) break;
+                if (line.StartsWith("An error occurred: ", StringComparison.OrdinalIgnoreCase))
+                {
+                    line = line["An error occurred: ".Length..];
+                    if (line.StartsWith("Response status code does not indicate success", StringComparison.OrdinalIgnoreCase)) break;
+                }
+                if (line.StartsWith('{'))
+                {
+                    string body = line;
+                    for (int end = next + 1; end < lines.Length && !body.TrimEnd().EndsWith('}'); end++)
+                    {
+                        string part = lines[end].Trim();
+                        if (part.Length == 0 || part[0] is not ('"' or '}' or ',')) break;
+                        body += "\n" + part;
+                    }
+                    try
+                    {
+                        using JsonDocument json = JsonDocument.Parse(body);
+                        if (json.RootElement.TryGetProperty("message", out JsonElement message) && message.ValueKind == JsonValueKind.String)
+                        {
+                            string? reason = message.GetString();
+                            if (!string.IsNullOrWhiteSpace(reason)) return reason;
+                        }
+                        break;
+                    }
+                    catch (JsonException) { }
+                }
+                return line.Length == 0 ? null : line;
+            }
+        }
+        return null;
     }
 
     private static string Url(RunnerProfile profile) => profile.GitHubUrl.TrimEnd('/') + "/" + profile.Target;
