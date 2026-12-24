@@ -89,7 +89,7 @@ public class AddSettings : CommandSettings
 public sealed class InitSettings : AddSettings
 {
     [CommandOption("--startup|--startup-mode")]
-    [Description("Optional startup mode: interactive or background.")]
+    [Description("Optional startup mode: background, or interactive on Windows.")]
     public string? Startup { get; init; }
 }
 
