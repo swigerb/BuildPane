@@ -8,6 +8,7 @@ namespace BuildPane.Platform.Startup;
 
 public sealed class MacOsStartupManager(IProcessRunner processes, IAppPaths paths, LaunchCommand launch, string? userHome = null) : IStartupManager
 {
+    public IReadOnlyList<StartupMode> SupportedModes => [StartupMode.Background];
     private string DirectoryPath => Path.Combine(StartupHelpers.Home(userHome), "Library", "LaunchAgents");
     private string PlistPath => Path.Combine(DirectoryPath, StartupHelpers.Label + ".plist");
 

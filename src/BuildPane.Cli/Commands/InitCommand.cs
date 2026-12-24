@@ -10,6 +10,8 @@ public sealed class InitCommand(CommandOutput outputService, IRunnerManager mana
     protected override async Task<int> RunAsync(InitSettings settings, CancellationToken cancellationToken)
     {
         StartupMode? mode = settings.Startup is null ? null : CommandHelpers.Parse<StartupMode>(settings.Startup, StartupMode.Background);
+        if (mode is { } requested && !startup.SupportedModes.Contains(requested))
+            throw new BuildPaneException($"Startup mode '{requested.ToString().ToLowerInvariant()}' is not supported on this platform. Supported modes: {string.Join(", ", startup.SupportedModes.Select(value => value.ToString().ToLowerInvariant()))}.");
         var request = await RegistrationInput.RequestAsync(Output, settings, github, paths, config, true, cancellationToken);
         var result = await RegistrationInput.ProgressAsync(Output, progress => manager.AddAsync(request, progress, cancellationToken));
         Output.Line($"Added {result.Profile.Name} ({result.Profile.Id}), runner {result.RunnerVersion}.");
@@ -17,7 +19,8 @@ public sealed class InitCommand(CommandOutput outputService, IRunnerManager mana
         if (mode is null && CommandHelpers.Interactive(Output) &&
             await Output.Console.ConfirmAsync("Configure BuildPane to start with this operating system?", false, cancellationToken))
         {
-            string selected = await Output.Console.PromptAsync(new SelectionPrompt<string>().Title("Startup mode").AddChoices("background", "interactive"), cancellationToken);
+            string selected = await Output.Console.PromptAsync(new SelectionPrompt<string>().Title("Startup mode")
+                .AddChoices(startup.SupportedModes.Select(value => value.ToString().ToLowerInvariant())), cancellationToken);
             mode = CommandHelpers.Parse<StartupMode>(selected, StartupMode.Background);
         }
         if (mode is { } selectedMode) await startup.EnableAsync(selectedMode, cancellationToken);

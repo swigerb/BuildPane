@@ -196,6 +196,7 @@ public sealed class DoctorTests
 
     private sealed class FakeStartup : IStartupManager
     {
+        public IReadOnlyList<StartupMode> SupportedModes => [StartupMode.Background, StartupMode.Interactive];
         public StartupStatus Status { get; set; } = new(false, null, true);
         public Task EnableAsync(StartupMode mode, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task DisableAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
