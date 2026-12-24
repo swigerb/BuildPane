@@ -6,11 +6,15 @@ work=$(mktemp -d)
 pid=
 login_pid=
 cleanup() {
+  if [[ -f $work/console.log ]]; then cp "$work/console.log" startup-logs/console.log || true; fi
+  if [[ -f $work/condition.log ]]; then cp "$work/condition.log" startup-logs/condition.log || true; fi
   if [[ -n $login_pid ]]; then kill "$login_pid" 2>/dev/null || true; wait "$login_pid" 2>/dev/null || true; fi
   if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 image=ubuntu-24.04-server-cloudimg-amd64.img
 release=https://cloud-images.ubuntu.com/releases/24.04/release-20261213
 checksum=ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2
@@ -47,11 +51,13 @@ qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 2048 -smp 2 -display none
   -drive file="$work/disk.qcow2",if=virtio,format=qcow2 -drive file="$work/seed.img",if=virtio,format=raw \
   > startup-logs/qemu.log 2>&1 &
 pid=$!
-ssh_options=(-i "$work/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -p 2222)
-guest() { ssh "${ssh_options[@]}" "$1@127.0.0.1" "$2"; }
+ssh_options=(-i "$work/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -o ServerAliveInterval=2 -o ServerAliveCountMax=2 -o Port=2222)
+guest() { timeout -k 3 15 ssh "${ssh_options[@]}" "$1@127.0.0.1" "$2"; }
 wait_for() {
   local label=$1; shift
-  for ((i=0;i<100;i++)); do
+  local deadline=$((SECONDS + 300))
+  echo "Waiting for $label..."
+  while ((SECONDS < deadline)); do
     if "$@" > "$work/condition.log" 2>&1; then return 0; fi
     sleep 3
   done
@@ -62,9 +68,10 @@ wait_for() {
 }
 ready() { guest probe 'test -f /var/lib/buildpane-ready'; }
 wait_for cloud-init ready
-scp -P 2222 -i "$work/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR publish/buildpane probe@127.0.0.1:/tmp/buildpane
+timeout -k 3 60 scp "${ssh_options[@]}" publish/buildpane probe@127.0.0.1:/tmp/buildpane
 guest probe 'sudo install -m 0755 /tmp/buildpane /opt/buildpane'
 boot() { guest probe 'cat /proc/sys/kernel/random/boot_id'; }
+rebooted() { local id; id=$(boot 2>/dev/null) || return 1; [[ -n $id && $id != "$1" ]]; }
 running() { guest probe 'pgrep -u bpuser -f "^/opt/buildpane daemon$" >/dev/null'; }
 down() { guest probe '! pgrep -u bpuser -f "^/opt/buildpane daemon$" >/dev/null'; }
 manager() { guest probe 'sudo systemctl is-active "user@$(id -u bpuser).service"'; }
@@ -111,7 +118,7 @@ guest bpuser 'BUILDPANE_HOME=/opt/buildpane-home /opt/buildpane startup status -
 wait_for 'daemon after linger' running
 status
 guest probe 'sudo reboot' || true
-wait_for 'reboot with changed boot ID' bash -c '[[ $(ssh -i "$1" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -p 2222 probe@127.0.0.1 "cat /proc/sys/kernel/random/boot_id" 2>/dev/null) != "$2" && $(ssh -i "$1" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -p 2222 probe@127.0.0.1 "cat /proc/sys/kernel/random/boot_id" 2>/dev/null) != "" ]]' _ "$work/key" "$initial"
+wait_for 'reboot with changed boot ID' rebooted "$initial"
 wait_for 'user manager after first reboot' manager
 enabled_at=$SECONDS
 wait_for 'daemon after reboot with linger' running
@@ -124,7 +131,7 @@ wait_for 'daemon stopped before final reboot' down
 disabled
 before=$(boot)
 guest probe 'sudo reboot' || true
-wait_for 'second reboot' bash -c 'id=$(ssh -i "$1" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -p 2222 probe@127.0.0.1 "cat /proc/sys/kernel/random/boot_id" 2>/dev/null); [[ -n $id && $id != "$2" ]]' _ "$work/key" "$before"
+wait_for 'second reboot' rebooted "$before"
 wait_for 'user manager after second reboot' manager
 disabled_window "$enabled_start"
 disabled
