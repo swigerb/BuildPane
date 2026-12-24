@@ -11,7 +11,7 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
 {
     protected override async Task<int> RunAsync(WatchSettings settings, CancellationToken cancellationToken)
     {
-        var connection = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), cancellationToken);
+        var connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (connection.Status == BridgeConnectStatus.Connected)
         {
             await using IDashboardSource source = connection.Source!;
