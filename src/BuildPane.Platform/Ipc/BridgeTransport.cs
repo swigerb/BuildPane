@@ -15,6 +15,17 @@ internal static class BridgeTransport
 
     internal static string SocketPath(string runtimeDirectory) => Path.Combine(runtimeDirectory, "bridge.sock");
 
+    internal static string? SocketPathProblem(string runtimeDirectory, bool macOS)
+    {
+        string path = SocketPath(runtimeDirectory);
+        int bytes = Encoding.UTF8.GetByteCount(path);
+        int limit = macOS ? 103 : 107;
+        if (bytes <= limit) return null;
+        string setting = macOS ? "Set BUILDPANE_HOME to a shorter path."
+            : "Set BUILDPANE_HOME to a shorter path, or set XDG_RUNTIME_DIR to a short absolute directory when BUILDPANE_HOME is not set.";
+        return $"Unix daemon socket path is too long: {path} ({bytes} UTF-8 bytes; limit {limit} bytes, {limit + 1} including the terminating NUL). {setting}";
+    }
+
     internal static bool PipeExists(string dataDirectory)
     {
         if (WaitNamedPipe(@"\\.\pipe\" + PipeName(dataDirectory), 1)) return true;

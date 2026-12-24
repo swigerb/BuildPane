@@ -1,14 +1,16 @@
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Platform.Ipc;
 
 namespace BuildPane.Cli.Composition;
 
-public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridge, ISupervisorLock supervisorLock, LaunchCommand launch, TimeProvider? time = null)
+public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridge, ISupervisorLock supervisorLock, LaunchCommand launch, TimeProvider? time = null, IAppPaths? paths = null)
 {
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
     public async Task<BridgeConnection> EnsureAsync(CancellationToken cancellationToken)
     {
+        if (paths is not null && RunnerBridge.SocketPathProblem(paths.RuntimeDirectory) is { } problem) throw new BuildPaneException(problem);
         var current = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (current.Status == BridgeConnectStatus.Connected) return current;
         if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
