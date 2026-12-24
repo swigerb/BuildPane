@@ -99,8 +99,18 @@ jobs:
       - name: Smoke test native binaries
         if: matrix.rid == 'win-x64' || matrix.rid == 'linux-x64' || matrix.rid == 'osx-arm64'
         shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          if ($IsWindows) { ./publish/buildpane.exe --version } else { ./publish/buildpane --version }
+          $binary = if ($IsWindows) { "./publish/buildpane.exe" } else { "./publish/buildpane" }
+          $reported = & $binary --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $reported = "$reported".Trim()
+          $version = ($reported -split '\+', 2)[0]
+          if ($version -cne $env:VERSION) {
+            Write-Host "Release version mismatch: expected '$env:VERSION', binary reported '$reported'."
+            exit 1
+          }
       - name: Archive the application
         shell: bash
         env:
