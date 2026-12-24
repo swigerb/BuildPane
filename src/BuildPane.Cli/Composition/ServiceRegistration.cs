@@ -1,0 +1,72 @@
+using BuildPane.Cli.Dashboard;
+using BuildPane.Cli.Doctor;
+using BuildPane.Cli.Doctor.Checks;
+using BuildPane.Core.Abstractions;
+using BuildPane.Core.Configuration;
+using BuildPane.Core.History;
+using BuildPane.Core.Logging;
+using BuildPane.Core.Models;
+using BuildPane.Core.Redaction;
+using BuildPane.Platform.Ipc;
+using BuildPane.Platform.Metrics;
+using BuildPane.Platform.Startup;
+using BuildPane.Runner.Diagnostics;
+using BuildPane.Runner.Distribution;
+using BuildPane.Runner.GitHub;
+using BuildPane.Runner.Hooks;
+using BuildPane.Runner.Processes;
+using BuildPane.Runner.Provisioning;
+using BuildPane.Runner.Registration;
+using BuildPane.Runner.Supervision;
+using Microsoft.Extensions.DependencyInjection;
+using Spectre.Console;
+
+namespace BuildPane.Cli.Composition;
+
+public static class ServiceRegistration
+{
+    public static IServiceCollection AddBuildPane(this IServiceCollection services)
+    {
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IAnsiConsole>(_ => AnsiConsole.Console);
+        services.AddSingleton<IAppPaths>(_ => new AppPaths());
+        services.AddSingleton<IConfigStore, JsonConfigStore>();
+        services.AddSingleton<ISecretRedactor, SecretRedactor>();
+        services.AddSingleton<ILogHub>(sp => new LogHub(sp.GetRequiredService<ISecretRedactor>(), sp.GetRequiredService<TimeProvider>(),
+            logPath: Path.Combine(sp.GetRequiredService<IAppPaths>().LogsDirectory, "daemon.log")));
+        services.AddSingleton<IRunHistoryStore, SqliteRunHistoryStore>();
+        services.AddSingleton<IMinutesEstimator>(_ => new MinutesEstimator());
+        services.AddSingleton<IProcessRunner, ProcessRunner>();
+        services.AddSingleton<HttpClient>(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
+        services.AddSingleton<IGitHubClient, GitHubClient>();
+        services.AddSingleton<IRunnerDownloader, RunnerDownloader>();
+        services.AddSingleton<IRunnerRegistrar, RunnerRegistrar>();
+        services.AddSingleton<IHookManager, HookManager>();
+        services.AddSingleton<IHookEventReader, HookEventReader>();
+        services.AddSingleton<IDiagnosticsParser, DiagnosticsParser>();
+        services.AddSingleton<IDiagnosticsTailer, DiagnosticsTailer>();
+        services.AddSingleton<ISupervisorLock, SupervisorLock>();
+        services.AddSingleton<SupervisorServices>();
+        services.AddSingleton<IRunnerFleet, RunnerFleet>();
+        services.AddSingleton<IRunnerManager, RunnerManager>();
+        services.AddSingleton<IHostMetricsProvider, HostMetricsProvider>();
+        services.AddSingleton<IRunnerBridge>(sp => new RunnerBridge(sp.GetRequiredService<IAppPaths>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<LaunchCommand>(_ => ApplicationVersion.Launch());
+        services.AddSingleton<IStartupManager>(sp => StartupManagerFactory.Create(sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<LaunchCommand>()));
+        services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
+            sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
+            sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<SupervisionHost>();
+        services.AddSingleton<ShutdownSignals>();
+        services.AddSingleton<DaemonLauncher>();
+        services.AddSingleton<IKeyReader, ConsoleKeyReader>();
+        services.AddSingleton<CommandOutput>();
+        services.AddSingleton<DoctorRunner>();
+        services.AddSingleton<IDoctorCheck, RunnerChecks>();
+        services.AddSingleton<IDoctorCheck, GitHubChecks>();
+        services.AddSingleton<IDoctorCheck, HookChecks>();
+        services.AddSingleton<IDoctorCheck, DiskChecks>();
+        services.AddSingleton<IDoctorCheck, StartupChecks>();
+        return services;
+    }
+}

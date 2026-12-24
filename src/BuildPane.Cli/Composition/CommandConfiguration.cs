@@ -1,0 +1,45 @@
+using BuildPane.Cli.Commands;
+using BuildPane.Core.Models;
+using Spectre.Console.Cli;
+
+namespace BuildPane.Cli.Composition;
+
+public static class CommandConfiguration
+{
+    public static void Configure(IConfigurator config)
+    {
+        config.SetApplicationName("buildpane");
+        config.SetApplicationVersion(ApplicationVersion.Value);
+        config.UseStrictParsing();
+        config.SetExceptionHandler((error, _) =>
+        {
+            try { Console.Error.WriteLine(error.Message); }
+            catch (IOException) { }
+            return 1;
+        });
+        config.AddCommand<WatchCommand>("watch").WithDescription("Watch runners locally or attach to the daemon.");
+        config.AddCommand<StartCommand>("start").WithDescription("Ensure the daemon is running.");
+        config.AddCommand<InitCommand>("init").WithDescription("Set up a runner interactively or from options.");
+        config.AddBranch("runner", branch =>
+        {
+            branch.SetDescription("Manage configured runners.");
+            branch.AddCommand<RunnerAddCommand>("add").WithDescription("Download and register a new GitHub Actions runner.");
+            branch.AddCommand<RunnerListCommand>("list").WithDescription("List configured runners and their registration targets.");
+            branch.AddCommand<RunnerRemoveCommand>("remove").WithDescription("Unregister and remove a configured runner.");
+            branch.AddCommand<RunnerUpdateCommand>("update").WithDescription("Update a configured runner to the latest release.");
+        });
+        config.AddCommand<DaemonCommand>("daemon").WithDescription("Run the supervisor headlessly.");
+        config.AddCommand<StatusCommand>("status").WithDescription("Show daemon, runner and disk status.");
+        config.AddCommand<HistoryCommand>("history").WithDescription("Show recent runs.");
+        config.AddCommand<StatsCommand>("stats").WithDescription("Show run statistics and saved minutes.");
+        config.AddBranch("startup", branch =>
+        {
+            branch.SetDescription("Manage operating-system startup.");
+            branch.AddCommand<StartupEnableCommand>("enable").WithDescription("Enable BuildPane at operating-system startup.");
+            branch.AddCommand<StartupDisableCommand>("disable").WithDescription("Disable BuildPane at operating-system startup.");
+            branch.AddCommand<StartupStatusCommand>("status").WithDescription("Show whether BuildPane starts automatically.");
+        });
+        config.AddCommand<DoctorCommand>("doctor").WithDescription("Check environment and registration health.");
+        config.AddCommand<StopCommand>("stop").WithDescription("Stop the daemon, draining jobs unless forced.");
+    }
+}

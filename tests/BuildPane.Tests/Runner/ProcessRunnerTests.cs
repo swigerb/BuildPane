@@ -2,6 +2,7 @@ using BuildPane.Core.Abstractions;
 using BuildPane.Runner.Processes;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using ProcessOutputLine = BuildPane.Core.Abstractions.ProcessOutputLine;
 
 namespace BuildPane.Tests.Runner;
@@ -94,6 +95,20 @@ public sealed class ProcessRunnerTests
             }
         }
     }
+
+    [Fact]
+    public async Task Windows_children_do_not_open_error_dialogs_when_interrupted_while_loading()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows error dialogs only.");
+        await using IManagedProcess child = new ProcessRunner().Start(new("cmd.exe", ["/c", "ping -n 30 127.0.0.1"]));
+        using Process process = Process.GetProcessById(child.Id);
+        const int hardErrorMode = 12;
+        Assert.Equal(0, NtQueryInformationProcess(process.Handle, hardErrorMode, out uint mode, sizeof(uint), out _));
+        Assert.Equal(0u, mode & 1); // Windows stores this bit inverted: 1 means show dialogs.
+    }
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr process, int kind, out uint value, int size, out int returned);
 
     [Fact]
     public async Task Managed_process_streams_and_completes()

@@ -21,7 +21,9 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
         IRenderable Render() => DashboardView.Render(source.Current, view, console.Profile.Width, console.Profile.Height, time.GetUtcNow());
-        await console.Live(Render()).AutoClear(false).Overflow(VerticalOverflow.Ellipsis).StartAsync(async context =>
+        try
+        {
+            await console.Live(Render()).AutoClear(false).Overflow(VerticalOverflow.Ellipsis).StartAsync(async context =>
         {
             while (!linked.IsCancellationRequested)
             {
@@ -35,13 +37,17 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 {
                     view.Logs.Add(entry);
                 }
+                if (source.Mode == DashboardMode.Local && !quitSent && source.Current.Runners.Any(runner => runner.Status == RunnerStatus.Draining))
+                {
+                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C cancels it");
+                }
                 if (hotkeys.QuitRequested && !quitSent)
                 {
                     if (source.Mode == DashboardMode.Attached)
                     {
                         break;
                     }
-                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C again cancels it");
+                    view.SetPersistentNotice("Draining; waiting for the active job. Ctrl+C cancels it");
                     commands.Add(Send(new DashboardCommand(DashboardCommandKind.Shutdown), linked.Token));
                     quitSent = true;
                     context.UpdateTarget(Render());
@@ -95,16 +101,13 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 }
             }
         });
-        await linked.CancelAsync();
-        try
-        {
-            await reader;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        finally
         {
-        }
-        catch (Exception) when (reader.IsFaulted)
-        {
+            await linked.CancelAsync();
+            try { await reader; }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+            catch (Exception) when (reader.IsFaulted) { }
         }
         return completion.IsCompleted ? await completion : null;
 

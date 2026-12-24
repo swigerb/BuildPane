@@ -2,6 +2,7 @@ using System.Net;
 using BuildPane.Cli.Doctor;
 using BuildPane.Cli.Doctor.Checks;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Configuration;
 using BuildPane.Core.Models;
 
 namespace BuildPane.Tests.Cli;
@@ -103,7 +104,7 @@ public sealed class DoctorTests
     {
         var config = new FakeConfig();
         var metrics = new FakeMetrics();
-        var disk = new DiskChecks(config, metrics);
+        var disk = new DiskChecks(config, metrics, new AppPaths(AppContext.BaseDirectory));
         Assert.Equal(DoctorSeverity.Warning, (await disk.CheckAsync(TestContext.Current.CancellationToken)).Severity);
         metrics.Disks = [new DiskMetrics("_work", 1, 100, true)];
         Assert.Equal(DoctorSeverity.Failed, (await disk.CheckAsync(TestContext.Current.CancellationToken)).Severity);
@@ -117,6 +118,21 @@ public sealed class DoctorTests
         Assert.Equal("broken", (await check.CheckAsync(TestContext.Current.CancellationToken)).Message);
         startup.Status = new StartupStatus(true, StartupMode.Background, true);
         Assert.Equal(DoctorSeverity.Passed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+    }
+
+    [Fact]
+    public async Task Disk_check_falls_back_to_the_default_install_drive_when_no_runners_exist()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        var config = new FakeConfig { Empty = true };
+        var metrics = new FakeMetrics { Disks = [new("fallback", 60, 100, false)] };
+        var check = new DiskChecks(config, metrics, paths);
+        Assert.Equal(DoctorSeverity.Passed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+        Assert.Equal([paths.RunnersDirectory], metrics.Paths);
+        config.DefaultDirectory = Path.Combine(root, "custom-runners");
+        Assert.Equal(DoctorSeverity.Passed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+        Assert.Equal([config.DefaultDirectory], metrics.Paths);
     }
 
     private sealed class FakeCheck(string name, Func<DoctorResult> action) : IDoctorCheck
@@ -150,8 +166,11 @@ public sealed class DoctorTests
 
     private sealed class FakeConfig(string? root = null) : IConfigStore
     {
+        public bool Empty { get; init; }
+        public string? DefaultDirectory { get; set; }
         public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new BuildPaneConfig { Runners = [new RunnerProfile { Id = "first", Name = "first", Scope = RunnerScope.Repository, Target = "octo/api", InstallDirectory = root ?? AppContext.BaseDirectory }] });
+            Task.FromResult(new BuildPaneConfig { Settings = new() { RunnersDirectory = DefaultDirectory },
+                Runners = Empty ? [] : [new RunnerProfile { Id = "first", Name = "first", Scope = RunnerScope.Repository, Target = "octo/api", InstallDirectory = root ?? AppContext.BaseDirectory }] });
         public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
@@ -167,8 +186,12 @@ public sealed class DoctorTests
     private sealed class FakeMetrics : IHostMetricsProvider
     {
         public IReadOnlyList<DiskMetrics> Disks { get; set; } = [];
-        public ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(new HostMetricsSnapshot { SampledAt = DateTimeOffset.UnixEpoch, Disks = Disks });
+        public IReadOnlyList<string>? Paths { get; private set; }
+        public ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes, CancellationToken cancellationToken = default)
+        {
+            Paths = diskPaths;
+            return ValueTask.FromResult(new HostMetricsSnapshot { SampledAt = DateTimeOffset.UnixEpoch, Disks = Disks });
+        }
     }
 
     private sealed class FakeStartup : IStartupManager

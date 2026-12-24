@@ -5,8 +5,7 @@ namespace BuildPane.Cli.Dashboard;
 public sealed class HotkeyController(IKeyReader keys)
 {
     public bool QuitRequested { get; private set; }
-    public bool ForceQuitRequested { get; private set; }
-    public void ResetQuit() { QuitRequested = false; ForceQuitRequested = false; }
+    public void ResetQuit() { QuitRequested = false; }
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
     {

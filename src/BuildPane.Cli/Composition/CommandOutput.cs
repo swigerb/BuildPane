@@ -1,0 +1,52 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using BuildPane.Cli.Dashboard.Panes;
+using BuildPane.Cli.Doctor;
+using BuildPane.Core.Models;
+using Spectre.Console;
+
+namespace BuildPane.Cli.Composition;
+
+public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null, TextReader? input = null, bool? inputRedirected = null)
+{
+    internal IAnsiConsole Console => console;
+    internal TextWriter Writer => console.Profile.Out.Writer;
+    internal TextWriter Error => error ?? System.Console.Error;
+    internal TextReader Input => input ?? System.Console.In;
+    internal bool InputRedirected => inputRedirected ?? System.Console.IsInputRedirected;
+
+    internal void Line(string text)
+    {
+        try { console.WriteLine(PaneContent.Clean(text)); }
+        catch (IOException) { }
+    }
+
+    internal void ErrorLine(string text)
+    {
+        try { Error.WriteLine(PaneContent.Clean(text)); }
+        catch (IOException) { }
+    }
+
+    internal void Json<T>(T value) => Writer.WriteLine(JsonSerializer.Serialize(value, typeof(T), CliJsonContext.Default));
+
+    internal void Table(string[] headers, IEnumerable<string?[]> rows)
+    {
+        var table = new Table().Border(TableBorder.Simple);
+        foreach (string header in headers) table.AddColumn(header);
+        foreach (string?[] row in rows) table.AddRow(row.Select(value => Markup.Escape(PaneContent.Clean(value ?? ""))).ToArray());
+        console.Write(table);
+    }
+}
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, UseStringEnumConverter = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(StatusOutput))]
+[JsonSerializable(typeof(StartupStatus))]
+[JsonSerializable(typeof(IReadOnlyList<RunnerProfile>))]
+[JsonSerializable(typeof(IReadOnlyList<DoctorResult>))]
+[JsonSerializable(typeof(IReadOnlyList<JobExecution>))]
+[JsonSerializable(typeof(RunHistorySummary))]
+[JsonSerializable(typeof(CommandMessage))]
+internal sealed partial class CliJsonContext : JsonSerializerContext;
+
+internal sealed record StatusOutput(bool DaemonRunning, IReadOnlyList<RunnerProfile> ConfiguredRunners, DashboardSnapshot? Snapshot);
+internal sealed record CommandMessage(string Message);
