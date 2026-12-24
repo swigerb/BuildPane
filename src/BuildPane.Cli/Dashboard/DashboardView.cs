@@ -50,7 +50,7 @@ public static class DashboardView
         }
         if (logHeight > 0)
         {
-            rows.Add(new Layout("logs", LogPane.Render(view, logHeight)).Size(logHeight));
+            rows.Add(new Layout("logs", LogPane.Render(view, logHeight, view.LogRunner(snapshot), width)).Size(logHeight));
         }
         if (footerHeight > 0)
         {
