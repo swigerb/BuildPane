@@ -35,8 +35,6 @@ internal static class Display
     public static double? MemoryPercent(HostMetricsSnapshot host) => host.MemoryTotalBytes is > 0 && host.MemoryUsedBytes.HasValue
         ? 100d * host.MemoryUsedBytes.Value / host.MemoryTotalBytes.Value : null;
     public static string Memory(HostMetricsSnapshot host) => Percent(MemoryPercent(host));
-    public static string MemoryCompact(HostMetricsSnapshot host) => host.MemoryUsedBytes is long used && host.MemoryTotalBytes is long total
-        ? $"{Bytes(used)}/{Bytes(total)}" : Memory(host);
     public static string Disk(HostMetricsSnapshot host) => host.Disks.Count > 0 && host.Disks[0].TotalBytes > 0
         ? ResourcePercent(DiskPercent(host.Disks[0])) : "--";
     public static double? DiskPercent(DiskMetrics disk) => disk.TotalBytes > 0 ? 100d * (disk.TotalBytes - disk.FreeBytes) / disk.TotalBytes : null;
