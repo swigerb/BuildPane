@@ -72,4 +72,35 @@ public sealed class SqliteRunHistoryStoreTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public async Task Summaries_limit_newest_matching_runs_and_all_runs_remain_available()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var store = new SqliteRunHistoryStore(new AppPaths(root));
+            DateTimeOffset start = DateTimeOffset.UtcNow;
+            for (int index = 0; index < 4; index++)
+            {
+                await store.SaveAsync(new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "j", StartedAt = start.AddMinutes(index),
+                    CompletedAt = start.AddMinutes(index + 1), Result = index == 3 ? JobResult.Failed : JobResult.Succeeded,
+                    Repository = index < 2 ? "octo/old" : "octo/new", Saved = new(1, index + 1) }, TestContext.Current.CancellationToken);
+            }
+            var latest = await store.SummarizeAsync(new() { Limit = 2 }, TestContext.Current.CancellationToken);
+            Assert.Equal(2, latest.TotalRuns);
+            Assert.Equal(1, latest.Succeeded);
+            Assert.Equal(1, latest.Failed);
+            Assert.Equal(7m, latest.LinuxEquivalentMinutesSaved);
+            Assert.Equal("octo/new", Assert.Single(latest.Repositories).Repository);
+            Assert.Equal(1, (await store.SummarizeAsync(new() { Limit = 1, Repository = "octo/old" }, TestContext.Current.CancellationToken)).TotalRuns);
+            Assert.Equal(0, (await store.SummarizeAsync(new() { Limit = 0 }, TestContext.Current.CancellationToken)).TotalRuns);
+            var all = await store.SummarizeAsync(new() { Limit = int.MaxValue }, TestContext.Current.CancellationToken);
+            Assert.Equal(4, all.TotalRuns);
+            Assert.Equal(3, all.Succeeded);
+            Assert.Equal(10m, all.LinuxEquivalentMinutesSaved);
+            Assert.Equal(2, all.Repositories.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
 }

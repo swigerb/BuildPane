@@ -114,8 +114,8 @@ public sealed class RunnerRemoveSettings : RunnerIdSettings
 public sealed class HistorySettings : OutputSettings
 {
     [CommandOption("--limit")]
-    [DefaultValue(50)]
-    public int Limit { get; init; } = 50;
+    [Description("Maximum newest matching runs (history: 50; stats: all by default).")]
+    public int? Limit { get; init; }
 
     [CommandOption("--repo|--repository")]
     public string? Repository { get; init; }

@@ -59,7 +59,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
 
     public async Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<JobExecution> jobs = await QueryAsync(query with { Limit = int.MaxValue }, cancellationToken);
+        IReadOnlyList<JobExecution> jobs = await QueryAsync(query, cancellationToken);
         return new()
         {
             TotalRuns = jobs.Count,

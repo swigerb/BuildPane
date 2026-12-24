@@ -2,7 +2,7 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Dashboard;
 
-public sealed class DashboardViewState
+public sealed class DashboardViewState(int logBufferLines = 2000)
 {
     public DashboardMode Mode { get; set; }
     public string? FocusedRunnerId { get; private set; }
@@ -15,7 +15,7 @@ public sealed class DashboardViewState
     private DateTimeOffset? noticeUntil;
     private DateTimeOffset? noticeStarted;
     public void ExpireNotice(DateTimeOffset now) { if (noticeUntil is not null && now >= noticeUntil) { Notice = null; noticeUntil = null; } }
-    public LogBuffer Logs { get; } = new();
+    public LogBuffer Logs { get; } = new(logBufferLines);
 
     public RunnerState? FocusedRunner(DashboardSnapshot snapshot)
     {

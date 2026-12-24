@@ -7,7 +7,7 @@ public sealed record RunHistoryQuery
     public string? RunnerId { get; init; }
     public JobResult? Result { get; init; }
 
-    /// <summary>Ignored by summaries.</summary>
+    /// <summary>Maximum number of newest matching runs to return or summarize.</summary>
     public int Limit { get; init; } = 50;
 }
 

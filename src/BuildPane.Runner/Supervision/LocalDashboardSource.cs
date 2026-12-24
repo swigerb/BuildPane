@@ -145,7 +145,7 @@ public sealed class LocalDashboardSource : IDashboardSource
                 catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("metrics", "Host metrics unavailable", e); }
                 try { runs = await history.QueryAsync(new() { Limit = 8 }, token); BackgroundRecovered("history"); }
                 catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("history", "History unavailable", e); }
-                try { totals = await history.SummarizeAsync(new(), token); BackgroundRecovered("summary"); }
+                try { totals = await history.SummarizeAsync(new() { Limit = int.MaxValue }, token); BackgroundRecovered("summary"); }
                 catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("summary", "History summary unavailable", e); }
                 Volatile.Write(ref current, Current with { CapturedAt = time.GetUtcNow(), Runners = fleet.States, Host = host, RecentRuns = runs, Totals = totals });
                 if (!await timer.WaitForNextTickAsync(token)) break;
