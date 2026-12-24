@@ -147,7 +147,7 @@ All below `src/BuildPane.Platform/`.
 | `Startup/LinuxStartupManager.cs` | `LinuxStartupManager(IProcessRunner processes, IAppPaths paths, LaunchCommand launch, string? userHome = null)` |
 | `Startup/StartupManagerFactory.cs` | `static IStartupManager Create(IProcessRunner processes, IAppPaths paths, LaunchCommand launch)` |
 
-- Windows: use Task Scheduler XML with a logon trigger, least privilege, no execution time limit and no battery restrictions; the defaults stop a task after 3 days or on battery. Interactive runs `wt.exe` or `conhost.exe` with `buildpane start --watch`. Background runs `buildpane start`, which launches the hidden daemon and exits. Check that the daemon survives the end of the task.
+- Windows: use Task Scheduler XML with a logon trigger, least privilege, no execution time limit and no battery restrictions; the defaults stop a task after 3 days or on battery. Interactive runs `wt.exe` or `conhost.exe` with `buildpane start --watch`. Background runs `buildpane daemon` directly under hidden `conhost.exe --headless`; the registered task stays with the daemon.
 - systemd: `ExecStart=… daemon`, `KillMode=mixed`, `TimeoutStopSec=45`. `systemd --user` starts at login; starting at boot needs `loginctl enable-linger`, which `startup status` should mention.
 - launchd: `ExitTimeOut` 45, `RunAtLoad`. Interactive mode is Windows-only; elsewhere throw `BuildPaneException` naming `--mode background`.
 - Pass `BUILDPANE_HOME` on to the registered command when it is set.
@@ -191,3 +191,12 @@ All below `src/BuildPane.Platform/`.
 - The Coordinator merges, after a green Release build and tests (and green CI once `ci.yml` exists) and the Lead's review. Authors do not merge their own pull requests.
 - Commit with the repository's configured noreply address; GitHub rejects private addresses.
 - `.squad/decisions/inbox/` is not tracked, so put team-relevant decisions in the pull request description.
+
+### 2026-12-23: Managed service recovery and runner cleanup
+**By:** Scribe (verified against merged implementation)
+
+- Linux and macOS services restart only after failure, not after a clean stop. Linux uses `Restart=on-failure`, `RestartSec=10`, no start limit (`StartLimitIntervalSec=0`), and excludes invalid-configuration exit `78`. macOS uses `KeepAlive/SuccessfulExit=false` and a 10-second `ThrottleInterval`; invalid configuration exits `0` because launchd cannot exclude an exit status. The error is logged; fix configuration and start the service again.
+- A service-started daemon beside an already running daemon waits and discards its logs. Only the explicit shutdown reason exits successfully; a disconnect, unexpected exit or error exits nonzero so the service can take over. Linux also retries when a local `watch` holds supervision, then takes over after it closes.
+- `BUILDPANE_SERVICE` identifies a managed daemon but is removed from listener environments so it does not leak to runner processes.
+- `runner remove` clears read-only attributes, never follows a link outside the installation folder (it removes the link itself), and tolerates already-removed paths so removal can be retried. Only directories owned by BuildPane are deleted.
+- Job log lines lose the runner's own timestamp after it is parsed; only the one separator space is removed, so message indentation remains intact. Leading byte-order marks are also removed.
