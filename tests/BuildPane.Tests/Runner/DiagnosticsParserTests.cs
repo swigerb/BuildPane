@@ -36,4 +36,14 @@ public sealed class DiagnosticsParserTests
         Assert.IsType<StepStartedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:09Z INFO StepsRunner] Processing step: DisplayName='No result'")));
         Assert.Equal(StepStatus.Unknown, Assert.IsType<StepCompletedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:09Z INFO Worker] Job completed."))).Status);
     }
+
+    [Fact]
+    public void Cancelled_job_marks_the_running_step_cancelled_without_marking_ordinary_completion()
+    {
+        var worker = new DiagnosticsParser().CreateWorkerLogParser();
+        worker.Parse("[2026-12-23 20:54:05Z INFO StepsRunner] Processing step: DisplayName='Wait to be cancelled'");
+        Assert.Equal(StepStatus.Canceled, Assert.IsType<StepCompletedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:09Z INFO Worker] Cancellation/Shutdown message received."))).Status);
+        worker.Parse("[2026-12-23 20:54:10Z INFO StepsRunner] Processing step: DisplayName='Next'");
+        Assert.Equal(StepStatus.Unknown, Assert.IsType<StepCompletedSignal>(Assert.Single(worker.Parse("[2026-12-23 20:54:11Z INFO Worker] Job completed."))).Status);
+    }
 }

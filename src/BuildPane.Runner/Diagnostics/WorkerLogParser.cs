@@ -61,7 +61,8 @@ internal sealed class WorkerLogParser : IWorkerLogParser
             if (step is null) return [];
             string old = step;
             step = null;
-            return [new StepCompletedSignal(time, number, old, StepStatus.Unknown)];
+            StepStatus status = line.Contains("Cancellation/Shutdown message received.", StringComparison.OrdinalIgnoreCase) ? StepStatus.Canceled : StepStatus.Unknown;
+            return [new StepCompletedSignal(time, number, old, status)];
         }
         match = Regex.Match(line, @"(?:Job result|Job completed with result):\s*(\w+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (match.Success) return [new WorkerJobResultSignal(time, DiagnosticsParser.Result(match.Groups[1].Value))];

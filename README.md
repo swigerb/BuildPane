@@ -70,6 +70,17 @@ Use self-hosted runners only with private repositories you trust. Workflows exec
 
 Existing job hooks still run but can no longer block a job, because BuildPane's hooks always exit 0.
 
+## Real GitHub job tests
+
+The opt-in end-to-end test registers temporary runners on a **private test repository** and runs passing, failing and cancelled jobs. It requires GitHub CLI authentication and the `Scenario` workflow in that repository. Run it with:
+
+```sh
+dotnet build BuildPane.slnx -c Release
+BUILDPANE_E2E_REPOSITORY=owner/private-test-repo dotnet test --project tests/BuildPane.Tests -c Release --no-build --filter-class BuildPane.Tests.EndToEnd.RealGitHubJobsTests
+```
+
+On PowerShell, set `$env:BUILDPANE_E2E_REPOSITORY = "owner/private-test-repo"` before running the test. The scheduled/manual CI workflow uses `E2E_REPOSITORY` and the `E2E_TOKEN` secret; it skips with a warning when they are absent. The token needs repository **Actions: write** (dispatch and cancel runs and read jobs), **Administration: write** (manage self-hosted runners), and **Contents: read** (checkout); GitHub's metadata read permission is implicit. The test removes its runners and cancels only its own runs on failure.
+
 ## History and stats
 
 Press `H` in the dashboard to open recent runs and repository statistics.
