@@ -77,7 +77,7 @@ public sealed class RunnerSupervisorTests
             var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
             Directory.CreateDirectory(profile.InstallDirectory);
             var first = new Child(0, ["Running job: build"], hold: true);
-            var second = new Child(7, ["Listening for Jobs"], delay: 100);
+            var second = new Child(7, ["Listening for Jobs"], hold: true);
             var processes = new Processes(first, second);
             await using var supervisor = new RunnerSupervisor(profile, new(), Services(paths) with { Processes = processes });
             await supervisor.StartAsync(TestContext.Current.CancellationToken);
@@ -91,6 +91,27 @@ public sealed class RunnerSupervisorTests
             await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
             Assert.Equal(RunnerStatus.Stopped, supervisor.State.Status);
             Assert.Equal(2, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Stop_after_listener_fault_transitions_to_stopped()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(7, ["Listening for Jobs"]);
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(paths) with { Processes = new Processes(child) });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await child.Completion.WaitAsync(TestContext.Current.CancellationToken);
+            for (int i = 0; i < 100 && supervisor.State.Status != RunnerStatus.Faulted; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Faulted, supervisor.State.Status);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Stopped, supervisor.State.Status);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

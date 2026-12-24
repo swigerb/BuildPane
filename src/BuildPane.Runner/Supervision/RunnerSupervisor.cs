@@ -56,7 +56,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             else if (state.Status == RunnerStatus.Draining && mode == StopMode.CancelJobs) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (state.Status is RunnerStatus.Starting or RunnerStatus.Recycling or RunnerStatus.BackingOff or RunnerStatus.Updating) lifetime?.Cancel();
-            if (state.Status == RunnerStatus.Stopped || state.Status == RunnerStatus.Faulted || state.Status == RunnerStatus.NeedsRegistration) return;
+            if (state.Status == RunnerStatus.Stopped) return;
+            if (state.Status is RunnerStatus.Faulted or RunnerStatus.NeedsRegistration)
+            {
+                Set(RunnerStatus.Stopped);
+            }
         }
         Task? running;
         lock (gate) running = loop;

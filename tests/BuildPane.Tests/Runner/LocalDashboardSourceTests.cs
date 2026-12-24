@@ -22,23 +22,33 @@ public sealed class LocalDashboardSourceTests
             var log = new LogHub(redactor, TimeProvider.System);
             var metrics = new Metrics();
             var fleet = new Fleet();
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
             await using var source = new LocalDashboardSource(fleet, metrics, new SqliteRunHistoryStore(paths), log,
-                new() { Settings = new() { MetricsIntervalSeconds = 1 } }, "1", TimeProvider.System);
+                new() { Settings = new() { MetricsIntervalSeconds = 1 } }, "1", time);
             await source.StartAsync(TestContext.Current.CancellationToken);
-            for (int i = 0; i < 100 && source.Current.Host is null; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+            await WaitAsync(() => source.Current.Host is not null);
             var first = source.Current.Host;
             Assert.NotNull(first);
             metrics.Fail = true;
             fleet.Change();
-            await Task.Delay(1200, TestContext.Current.CancellationToken);
+            time.Advance(TimeSpan.FromSeconds(1));
+            await WaitAsync(() => source.Current.Runners.Count != 0);
             Assert.Same(first, source.Current.Host);
             Assert.Single(source.Current.Runners);
             Assert.False(source.Completion.IsCompleted);
             metrics.Fail = false;
-            await Task.Delay(1200, TestContext.Current.CancellationToken);
+            time.Advance(TimeSpan.FromSeconds(1));
+            await WaitAsync(() => source.Current.Host is not null && !ReferenceEquals(first, source.Current.Host));
             Assert.NotSame(first, source.Current.Host);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    private static async Task WaitAsync(Func<bool> condition)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!condition()) await Task.Delay(10, deadline.Token);
     }
 
     [Fact]
@@ -124,9 +134,9 @@ public sealed class LocalDashboardSourceTests
     private sealed class Fleet : IRunnerFleet
     {
         public bool Stopped { get; private set; }
-        private bool changed;
-        public IReadOnlyList<RunnerState> States => changed ? [new() { RunnerId = "r", Name = "R", Target = "o/r", Status = RunnerStatus.Listening, ChangedAt = DateTimeOffset.UtcNow }] : [];
-        public void Change() => changed = true;
+        private int changed;
+        public IReadOnlyList<RunnerState> States => Volatile.Read(ref changed) != 0 ? [new() { RunnerId = "r", Name = "R", Target = "o/r", Status = RunnerStatus.Listening, ChangedAt = DateTimeOffset.UtcNow }] : [];
+        public void Change() => Volatile.Write(ref changed, 1);
         public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task StopAsync(StopMode mode, CancellationToken cancellationToken = default) { Stopped = true; return Task.CompletedTask; }
         public Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default) => Task.FromResult(false);
