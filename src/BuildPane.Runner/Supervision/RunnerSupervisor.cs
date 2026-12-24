@@ -21,6 +21,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private Task? diagnostics;
     private Task? hookEvents;
     private readonly List<Task> saves = [];
+    private Task lastSave = Task.CompletedTask;
+    private readonly Dictionary<Guid, JobExecution> visibilityJobs = [];
     private JobResult? workerResult;
 
     public RunnerProfile Profile => profile;
@@ -52,7 +54,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         {
             stopping = true;
             restart = false;
-            if (state.Status == RunnerStatus.Stopped) return;
+            if (state.Status == RunnerStatus.Stopped && (loop is null || loop.IsCompleted)) return;
             if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null && mode == StopMode.Drain) { Set(RunnerStatus.Draining); }
             else if (state.Status == RunnerStatus.Draining && mode == StopMode.CancelJobs) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
@@ -174,7 +176,9 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             if (jobCancellation is not null) await jobCancellation.CancelAsync();
             if (diagnostics is not null) { try { await diagnostics; } catch (Exception e) when (e is not OutOfMemoryException) { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, services.Redactor.Redact(e.Message)); } }
             if (hookEvents is not null) { try { await hookEvents; } catch (Exception e) when (e is not OutOfMemoryException) { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, services.Redactor.Redact(e.Message)); } }
-            await Task.WhenAll(saves);
+            Task[] pending;
+            lock (gate) pending = saves.ToArray();
+            await Task.WhenAll(pending);
             if (restart && !stopping) { restart = false; failures = 0; lifetime = new(); var next = lifetime.Token; loop = Task.Run(() => RunAsync(next), CancellationToken.None); }
             else
             {
@@ -236,7 +240,21 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         job = job with { Saved = services.Minutes.Estimate(job, multipliers) };
         state = state with { CurrentJob = null, LastJob = job };
         jobFinished = true;
-        saves.Add(SaveAsync(job));
+        if (visibilityJobs.ContainsKey(job.Id)) visibilityJobs[job.Id] = job;
+        QueueSave(job);
+    }
+
+    private void QueueSave(JobExecution job)
+    {
+        Task previous = lastSave;
+        lastSave = SaveAfterAsync(previous, job);
+        saves.Add(lastSave);
+    }
+
+    private async Task SaveAfterAsync(Task previous, JobExecution job)
+    {
+        await previous;
+        await SaveAsync(job);
     }
 
     private async Task ObserveHooksAsync(JobExecution job, CancellationToken token)
@@ -248,14 +266,44 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 if (value.Kind != HookEventKind.JobStarted) continue;
                 lock (gate)
                 {
-                    if (state.CurrentJob?.Id == job.Id)
-                        state = state with { CurrentJob = state.CurrentJob with { Repository = Clean(value.Repository), Workflow = Clean(value.Workflow), JobKey = Clean(value.Job),
+                    JobExecution? current = state.CurrentJob?.Id == job.Id ? state.CurrentJob : state.LastJob?.Id == job.Id ? state.LastJob : null;
+                    if (current is not null)
+                    {
+                        string? repository = Clean(value.Repository);
+                        current = current with { Repository = repository, Workflow = Clean(value.Workflow), JobKey = Clean(value.Job),
                             RunId = long.TryParse(value.RunId, out long run) ? run : null, RunNumber = long.TryParse(value.RunNumber, out long number) ? number : null,
-                            Branch = Clean(value.RefName), CommitSha = Clean(value.Sha), Actor = Clean(value.Actor) } };
+                            Branch = Clean(value.RefName), CommitSha = Clean(value.Sha), Actor = Clean(value.Actor) };
+                        if (state.CurrentJob?.Id == job.Id) state = state with { CurrentJob = current };
+                        else
+                        {
+                            state = state with { LastJob = current };
+                            QueueSave(current);
+                        }
+                        if (!string.IsNullOrWhiteSpace(repository) && visibilityJobs.TryAdd(job.Id, current))
+                            _ = ObserveVisibilityAsync(job.Id, repository);
+                    }
                 }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private async Task ObserveVisibilityAsync(Guid id, string repository)
+    {
+        RepositoryVisibility visibility = await services.GetRepositoryVisibilityAsync(repository, profile.GitHubUrl);
+        lock (gate)
+        {
+            if (!visibilityJobs.Remove(id, out JobExecution? job) || visibility == RepositoryVisibility.Unknown) return;
+            if (state.CurrentJob?.Id == id)
+                state = state with { CurrentJob = state.CurrentJob with { Visibility = visibility } };
+            if (state.LastJob?.Id == id)
+                state = state with { LastJob = state.LastJob with { Visibility = visibility, Saved = services.Minutes.Estimate(state.LastJob with { Visibility = visibility }, multipliers) } };
+            if (job.CompletedAt is not null)
+            {
+                job = job with { Visibility = visibility };
+                QueueSave(job with { Saved = services.Minutes.Estimate(job, multipliers) });
+            }
+        }
     }
 
     private async Task ObserveDiagnosticsAsync(JobExecution job, CancellationToken token)

@@ -251,7 +251,7 @@ Linux-equivalent minutes = billable minutes × multiplier for this operating sys
 | Windows, 2-core | $0.010 | 1.67 |
 | macOS | $0.062 | 10.33 |
 
-GitHub rounds each job up and measures included usage at these prices. The multipliers express them relative to Linux and can be changed in `config.json` under `settings.minuteMultipliers`. Public repositories count as 0 because standard hosted runners are free for them, as do skipped jobs. Unknown visibility counts as private. The figure is an estimate: a hosted runner would have needed a different amount of time. The estimate is stored with each run, so later changes do not rewrite history.
+GitHub rounds each job up and measures included usage at these prices. The multipliers express them relative to Linux and can be changed in `config.json` under `settings.minuteMultipliers`. Public repositories count as 0 because standard hosted runners are free for them, as do skipped jobs. BuildPane looks up visibility from the job-started hook without delaying history; unknown visibility initially counts as private, and a later result updates that run. The figure is an estimate: a hosted runner would have needed a different amount of time. The estimate is stored with each run, so later multiplier changes do not rewrite history.
 
 ## Distribution
 
