@@ -12,7 +12,7 @@ public sealed class MinutesEstimatorTests
         var estimator = new MinutesEstimator(OSPlatform.Windows);
         DateTimeOffset start = DateTimeOffset.UtcNow;
         var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "r", JobName = "j", StartedAt = start, CompletedAt = start };
-        Assert.Equal(new MinutesEstimate(1, 1.67m), estimator.Estimate(job, new()));
+        Assert.Equal(new MinutesEstimate(1, 2m), estimator.Estimate(job, new()));
     }
 
     [Fact]
@@ -21,7 +21,7 @@ public sealed class MinutesEstimatorTests
         var estimator = new MinutesEstimator(OSPlatform.Windows);
         DateTimeOffset start = DateTimeOffset.UtcNow;
         var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "r", JobName = "j", StartedAt = start, CompletedAt = start.AddSeconds(61) };
-        Assert.Equal(new MinutesEstimate(2, 3.34m), estimator.Estimate(job, new()));
+        Assert.Equal(new MinutesEstimate(2, 4m), estimator.Estimate(job, new()));
         Assert.Equal(new MinutesEstimate(0, 0), estimator.Estimate(job with { Visibility = RepositoryVisibility.Public }, new()));
         Assert.Equal(new MinutesEstimate(0, 0), estimator.Estimate(job with { Result = JobResult.Skipped }, new()));
     }

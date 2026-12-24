@@ -118,6 +118,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
         private DashboardSnapshot? snapshot;
         private int dropped;
         private bool ready;
+        private int clientRevision;
         private int commands;
         private DateTimeOffset window = time.GetUtcNow();
         private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -137,15 +138,16 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                     return;
                 }
                 if (string.IsNullOrWhiteSpace(message.AppVersion)) throw new InvalidDataException("Missing application version.");
-                await WriteAsync(new WelcomeMessage(BridgeProtocol.Version, appVersion), linked.Token);
+                await WriteAsync(new WelcomeMessage(BridgeProtocol.Version, appVersion, BridgeProtocol.Revision), linked.Token);
+                clientRevision = message.Revision;
                 lock (gate) { ready = true; }
-                output.Writer.TryWrite(new SnapshotMessage(source.Current));
+                output.Writer.TryWrite(new SnapshotMessage(ForClient(source.Current)));
                 background = [RunBackgroundAsync(WriteLoopAsync(linked.Token), linked), RunBackgroundAsync(ReadLogsAsync(linked.Token), linked)];
                 while (!linked.IsCancellationRequested)
                 {
                     var frame = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxClientFrameBytes, linked.Token);
                     if (frame is not CommandMessage command) throw new InvalidDataException("Unexpected bridge frame.");
-                    if (command.Command is null || (command.Command.Kind == DashboardCommandKind.RestartRunner &&
+                    if (command.Command is null || (command.Command.Kind is DashboardCommandKind.RestartRunner or DashboardCommandKind.PauseRunner or DashboardCommandKind.ResumeRunner &&
                         string.IsNullOrWhiteSpace(command.Command.RunnerId))) throw new InvalidDataException("Invalid command.");
                     if (time.GetUtcNow() - window >= TimeSpan.FromSeconds(1)) { window = time.GetUtcNow(); commands = 0; }
                     if (++commands > 10) throw new InvalidDataException("Command rate exceeded.");
@@ -236,6 +238,10 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
             finally { await stream.DisposeAsync(); }
         }
 
+        private DashboardSnapshot ForClient(DashboardSnapshot value) =>
+            clientRevision >= BridgeProtocol.PauseRevision || value.Runners.All(runner => runner.Status != RunnerStatus.Paused) ? value
+                : value with { Runners = [.. value.Runners.Select(runner => runner.Status == RunnerStatus.Paused ? runner with { Status = RunnerStatus.Stopped } : runner)] };
+
         internal void Snapshot(DashboardSnapshot value)
         {
             lock (gate) if (ready) snapshot = value;
@@ -270,7 +276,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                     BridgeMessage? frame = null;
                     lock (gate)
                     {
-                        if (snapshot is not null) { frame = new SnapshotMessage(snapshot); snapshot = null; }
+                        if (snapshot is not null) { frame = new SnapshotMessage(ForClient(snapshot)); snapshot = null; }
                         else if (logs.Count > 0) { frame = new LogsMessage([.. logs], dropped); logs.Clear(); dropped = 0; }
                     }
                     if (frame is not null) await WriteAsync(frame, cancellationToken);

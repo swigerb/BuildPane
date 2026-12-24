@@ -29,6 +29,11 @@ public enum RunnerStatus
 
     /// <summary>Retrying cannot help; see <see cref="RunnerState.Message"/>.</summary>
     Faulted,
+
+    /// <summary>
+    /// Stopped by a pause and kept stopped, also across restarts, until resumed; see <see cref="RunnerProfile.Paused"/>.
+    /// </summary>
+    Paused,
 }
 
 public sealed record RunnerState
@@ -38,6 +43,7 @@ public sealed record RunnerState
     public required string Target { get; init; }
     public required RunnerStatus Status { get; init; }
     public required DateTimeOffset ChangedAt { get; init; }
+    /// <summary>Custom labels only; <see cref="RunnerLabels.Effective"/> adds the ones GitHub assigns.</summary>
     public IReadOnlyList<string> Labels { get; init; } = [];
     public bool Ephemeral { get; init; }
 
