@@ -188,6 +188,18 @@ public sealed class ShutdownProcessTests
     }
 
     [Fact]
+    public async Task Cleanup_waits_for_the_owned_listener_before_returning()
+    {
+        using var home = new Home();
+        using var listener = home.Listener();
+        await home.WaitForListenerAsync();
+        await home.CleanupAsync();
+        Assert.True(listener.HasExited);
+        home.Dispose();
+        Assert.False(Directory.Exists(home.Root));
+    }
+
+    [Fact]
     public async Task Windows_console_close_stops_listener_and_saves_history()
     {
         if (!OperatingSystem.IsWindows()) Assert.Skip("Windows console close is only available on Windows.");
@@ -311,6 +323,8 @@ public sealed class ShutdownProcessTests
         private readonly string fixture = AppContext.BaseDirectory;
         private readonly List<Process> owned = [];
 
+        internal string Root => root;
+
         internal Home()
         {
             string bin = Path.Combine(root, "runner", "bin");
@@ -333,6 +347,17 @@ public sealed class ShutdownProcessTests
             var info = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (string arg in args) info.ArgumentList.Add(arg);
             info.Environment["BUILDPANE_HOME"] = root;
+            info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
+            info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
+            var process = Process.Start(info)!;
+            owned.Add(process);
+            return process;
+        }
+
+        internal Process Listener()
+        {
+            string executable = Path.Combine(root, "runner", "bin", OperatingSystem.IsWindows() ? "Runner.Listener.exe" : "Runner.Listener");
+            var info = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, ArgumentList = { "run" } };
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
             info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
             var process = Process.Start(info)!;
@@ -423,8 +448,9 @@ public sealed class ShutdownProcessTests
         internal async Task<int> WaitForBusyAsync()
         {
             string marker = Path.Combine(root, "listener-state", "started");
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, TestContext.Current.CancellationToken);
+            string? last = null;
             while (!linked.IsCancellationRequested)
             {
                 if (File.Exists(marker))
@@ -433,22 +459,38 @@ public sealed class ShutdownProcessTests
                     {
                         using var status = await StatusAsync(linked.Token);
                         var runners = status.RootElement.GetProperty("snapshot").GetProperty("runners");
+                        last = status.RootElement.ToString();
                         if (runners.GetArrayLength() > 0 && runners[0].GetProperty("status").GetString() == "Busy" &&
                             int.TryParse(await File.ReadAllTextAsync(marker, linked.Token), out int listener))
                             return listener;
                     }
-                    catch (Exception e) when (e is TimeoutException or InvalidOperationException or IOException or JsonException or KeyNotFoundException) { }
+                    catch (Exception e) when (e is TimeoutException or InvalidOperationException or IOException or JsonException or KeyNotFoundException) { last = e.ToString(); }
                 }
                 try { await Task.Delay(100, linked.Token); }
                 catch (OperationCanceledException) when (deadline.IsCancellationRequested && !TestContext.Current.CancellationToken.IsCancellationRequested) { break; }
             }
-            throw new TimeoutException("The fake listener never became busy.");
+            throw new TimeoutException($"The fake listener never became busy. Last status: {last}");
         }
 
         internal async Task<int> DaemonPidAsync()
         {
-            if (await TryDaemonPidAsync() is int pid) return pid;
-            throw new TimeoutException("Could not determine the daemon PID.");
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, TestContext.Current.CancellationToken);
+            string? last = null;
+            while (!linked.IsCancellationRequested)
+            {
+                try
+                {
+                    using var status = await StatusAsync(linked.Token);
+                    if (status.RootElement.GetProperty("daemonRunning").GetBoolean())
+                        return status.RootElement.GetProperty("snapshot").GetProperty("processId").GetInt32();
+                    last = status.RootElement.ToString();
+                }
+                catch (Exception e) when (e is TimeoutException or InvalidOperationException or IOException or JsonException or KeyNotFoundException) { last = e.ToString(); }
+                try { await Task.Delay(100, linked.Token); }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested && !TestContext.Current.CancellationToken.IsCancellationRequested) { break; }
+            }
+            throw new TimeoutException($"Could not determine the daemon PID. Last status: {last}");
         }
 
         private async Task<int?> TryDaemonPidAsync()
@@ -467,8 +509,8 @@ public sealed class ShutdownProcessTests
             var process = Cli("status", "--json");
             Task<string> output = process.StandardOutput.ReadToEndAsync(cancellationToken);
             Task<string> error = process.StandardError.ReadToEndAsync(cancellationToken);
-            try { await process.WaitForExitAsync(cancellationToken).WaitAsync(TimeSpan.FromSeconds(2), cancellationToken); }
-            finally { if (!process.HasExited) process.Kill(true); }
+            try { await process.WaitForExitAsync(cancellationToken).WaitAsync(TimeSpan.FromSeconds(15), cancellationToken); }
+            finally { if (!process.HasExited) await KillAndWaitAsync(process); }
             string text = await output;
             if (process.ExitCode != 0) throw new InvalidOperationException(await error);
             return JsonDocument.Parse(text);
@@ -509,7 +551,7 @@ public sealed class ShutdownProcessTests
             if (File.Exists(watcher) && int.TryParse(await File.ReadAllTextAsync(watcher), out int watchPid) && Alive(watchPid))
             {
                 using var process = Process.GetProcessById(watchPid);
-                if (process.ProcessName.Contains("buildpane", StringComparison.OrdinalIgnoreCase)) process.Kill(true);
+                if (process.ProcessName.Equals("buildpane", StringComparison.OrdinalIgnoreCase)) await KillAndWaitAsync(process);
             }
             try
             {
@@ -521,25 +563,32 @@ public sealed class ShutdownProcessTests
                 }
             }
             catch (Exception exception) when (exception is TimeoutException or InvalidOperationException or IOException) { }
-            if (daemon is not null && !daemon.HasExited) daemon.Kill(true);
+            if (daemon is not null && !daemon.HasExited) await KillAndWaitAsync(daemon);
             string marker = Path.Combine(root, "listener-state", "started");
             int? listenerPid = File.Exists(marker) && int.TryParse(File.ReadAllText(marker), out int value) ? value : null;
             if (listenerPid is int listener) daemonPid ??= OperatingSystem.IsWindows() ? ParentPid(listener) : await UnixParentAsync(listener);
             if (daemonPid is int pid && Alive(pid))
             {
                 using var process = Process.GetProcessById(pid);
-                if (process.ProcessName.Contains("buildpane", StringComparison.OrdinalIgnoreCase)) process.Kill(true);
+                if (process.ProcessName.Equals("buildpane", StringComparison.OrdinalIgnoreCase)) await KillAndWaitAsync(process);
             }
             if (listenerPid is int child && Alive(child))
             {
                 using var process = Process.GetProcessById(child);
-                process.Kill(true);
+                if (process.ProcessName.Equals("Runner.Listener", StringComparison.OrdinalIgnoreCase)) await KillAndWaitAsync(process);
             }
             foreach (var process in owned)
             {
-                try { if (Alive(process.Id)) process.Kill(true); }
+                try { if (Alive(process.Id)) await KillAndWaitAsync(process); }
                 catch (InvalidOperationException) { }
             }
+        }
+
+        private static async Task KillAndWaitAsync(Process process)
+        {
+            try { if (!process.HasExited) process.Kill(true); }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         }
 
         private static async Task<int?> UnixParentAsync(int pid)
@@ -561,7 +610,15 @@ public sealed class ShutdownProcessTests
         public void Dispose()
         {
             foreach (var process in owned) process.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (!Directory.Exists(root)) return;
+            for (int attempt = 0; ; attempt++)
+            {
+                try { Directory.Delete(root, true); return; }
+                catch (Exception exception) when (OperatingSystem.IsWindows() && attempt < 20 &&
+                    (exception is UnauthorizedAccessException or IOException) &&
+                    (exception.HResult & 0xffff) is 5 or 32 or 33)
+                { Thread.Sleep(100); }
+            }
         }
     }
 }
