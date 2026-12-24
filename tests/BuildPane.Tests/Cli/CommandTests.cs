@@ -25,7 +25,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Root_and_watch_support_plain_output_and_cancellation()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.Bridge.Source.Complete();
         var root = await setup.Tester.RunAsync(["--no-tui"], TestContext.Current.CancellationToken);
         Assert.Equal(0, root.ExitCode);
@@ -81,7 +81,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Runner_commands_and_startup_are_wired_to_fakes()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.GitHub.Visibility = RepositoryVisibility.Private;
         var add = await setup.Tester.RunAsync(["runner", "add", "--name", "demo", "--repo", "owner/repo", "--labels", "one,two", "--ephemeral"], TestContext.Current.CancellationToken);
         Assert.Equal(0, add.ExitCode);
@@ -106,7 +106,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Public_repositories_require_confirmation_and_tokens_never_use_arguments()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.GitHub.Visibility = RepositoryVisibility.Public;
         var refused = await setup.Tester.RunAsync(["runner", "add", "--repo", "owner/public"], TestContext.Current.CancellationToken);
         Assert.Equal(1, refused.ExitCode);
@@ -125,7 +125,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Init_wizard_uses_interactive_prompts_and_optional_startup()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.Console.Interactive();
         setup.GitHub.Visibility = RepositoryVisibility.Private;
         setup.Console.Input.PushTextWithEnter("n");
@@ -145,7 +145,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Init_validates_startup_before_contacting_github_or_registering()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         var result = await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--startup", "invalid"], TestContext.Current.CancellationToken);
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Invalid value 'invalid'. Expected Interactive, Background.", setup.Errors.ToString());
@@ -157,7 +157,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Init_rejects_platform_unsupported_startup_before_contacting_github_or_registering()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.Startup.Modes = [StartupMode.Background];
         var result = await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--startup", "INTERACTIVE"], TestContext.Current.CancellationToken);
         Assert.Equal(1, result.ExitCode);
@@ -172,7 +172,7 @@ public sealed class CommandTests
     [InlineData(true)]
     public async Task Init_prompt_offers_only_platform_supported_modes(bool windows)
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.Startup.Modes = windows ? [StartupMode.Background, StartupMode.Interactive] : [StartupMode.Background];
         setup.Console.Interactive();
         setup.Console.Input.PushTextWithEnter("n");
@@ -193,7 +193,7 @@ public sealed class CommandTests
     [InlineData(" \r\n\t")]
     public async Task Init_rejects_empty_token_stdin_before_contacting_github_or_registering(string token)
     {
-        var setup = new Setup(input: token);
+        using var setup = new Setup(input: token);
         var result = await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--token-stdin"], TestContext.Current.CancellationToken);
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Registration token from standard input is empty.", setup.Errors.ToString());
@@ -204,7 +204,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Init_accepts_valid_startup_and_trimmed_token_before_enabling_startup()
     {
-        var setup = new Setup(input: "  token-value\n");
+        using var setup = new Setup(input: "  token-value\n");
         var result = await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--token-stdin", "--startup", "interactive"], TestContext.Current.CancellationToken);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("token-value", setup.Manager.Request!.RegistrationToken!.Reveal());
@@ -215,7 +215,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Status_history_and_stats_json_is_clean()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         var status = await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken);
         Assert.Equal(0, status.ExitCode);
         using var parsed = JsonDocument.Parse(setup.Console.Output);
@@ -237,7 +237,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Empty_status_and_runner_list_show_the_same_hint_and_default_disk()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.Config.Configuration = new();
         setup.Bridge.Connected = false;
         setup.Metrics.Snapshot = new() { SampledAt = DateTimeOffset.UtcNow, CpuPercent = 12.5,
@@ -263,7 +263,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Status_json_takes_two_cpu_samples_for_local_and_attached_empty_metrics()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.Config.Configuration = new();
         setup.Bridge.Connected = false;
         setup.Metrics.CpuOnSecondSample = true;
@@ -287,7 +287,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Stats_shows_run_counts_and_rates_without_repository_metadata()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.History.Summary = new() { TotalRuns = 4, Succeeded = 3, Failed = 1 };
         Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
         string output = setup.Console.Output;
@@ -304,7 +304,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Stats_passes_limit_and_filters_to_history()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         var result = await setup.Tester.RunAsync(["stats", "--limit", "2", "--repo", "octo/api", "--json"], TestContext.Current.CancellationToken);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(2, setup.History.SummaryQuery!.Limit);
@@ -327,7 +327,7 @@ public sealed class CommandTests
                 await history.SaveAsync(new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "build", StartedAt = start,
                     CompletedAt = start.AddMinutes(1), Result = JobResult.Succeeded, Saved = new(1, 1) }, TestContext.Current.CancellationToken);
             }
-            var setup = new Setup(history: history);
+            using var setup = new Setup(history: history);
             Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
             string table = setup.Console.Output;
             Assert.Contains("75", table);
@@ -354,7 +354,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Runner_help_describes_every_subcommand_and_add_has_a_description()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "--help"], TestContext.Current.CancellationToken)).ExitCode);
         string output = setup.Console.Output;
         Assert.Contains("Download and register", output);
@@ -371,7 +371,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Start_stop_and_daemon_use_bridge_and_report_failures()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         Assert.Equal(0, (await setup.Tester.RunAsync(["start"], TestContext.Current.CancellationToken)).ExitCode);
         Assert.Equal(0, (await setup.Tester.RunAsync(["stop", "--force"], TestContext.Current.CancellationToken)).ExitCode);
         Assert.Equal(StopMode.CancelJobs, setup.Bridge.Source.Command!.StopMode);
@@ -387,7 +387,7 @@ public sealed class CommandTests
     {
         if (OperatingSystem.IsWindows()) Assert.Skip("Named pipes do not have a Unix socket path limit.");
         var paths = new AppPaths(Path.Combine(Path.GetTempPath(), new string('a', 120)));
-        var setup = new Setup(paths: paths, realBridge: true);
+        using var setup = new Setup(paths: paths, realBridge: true);
         setup.Config.Configuration = new();
         var status = await setup.Tester.RunAsync(["status"], TestContext.Current.CancellationToken);
         Assert.Equal(0, status.ExitCode);
@@ -410,7 +410,7 @@ public sealed class CommandTests
     {
         if (OperatingSystem.IsWindows()) Assert.Skip("Named pipes do not have a Unix socket path limit.");
         var paths = new AppPaths(Path.Combine(Path.GetTempPath(), new string('a', 120)));
-        var setup = new Setup(paths: paths, realBridge: true);
+        using var setup = new Setup(paths: paths, realBridge: true);
         var start = await setup.Tester.RunAsync(["start"], TestContext.Current.CancellationToken);
         Assert.Equal(1, start.ExitCode);
         Assert.Contains("Unix daemon socket path is too long", setup.Errors.ToString());
@@ -428,7 +428,7 @@ public sealed class CommandTests
     [InlineData(true, true)]
     public async Task Stop_only_claims_to_wait_or_cancel_when_a_job_is_active(bool active, bool force)
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         if (active)
         {
             setup.Bridge.Source.Current = setup.Bridge.Source.Current with { Runners = [new() { RunnerId = "r", Name = "r", Target = "o/r",
@@ -458,7 +458,7 @@ public sealed class CommandTests
     public async Task Commands_retry_an_unresponsive_daemon(string command)
     {
         var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
-        var setup = new Setup(time);
+        using var setup = new Setup(time);
         setup.Bridge.Source.Complete();
         setup.Bridge.UnresponsiveAttempts = 1;
         string[] arguments = command == "watch" ? [command, "--no-tui"] : [command];
@@ -495,7 +495,7 @@ public sealed class CommandTests
     [Fact]
     public async Task Doctor_returns_nonzero_for_failed_checks_without_polluting_json()
     {
-        var setup = new Setup();
+        using var setup = new Setup();
         setup.Check.Severity = DoctorSeverity.Failed;
         var result = await setup.Tester.RunAsync(["doctor", "--json"], TestContext.Current.CancellationToken);
         Assert.Equal(1, result.ExitCode);
@@ -504,7 +504,7 @@ public sealed class CommandTests
         Assert.Equal("", setup.Errors.ToString());
     }
 
-    private sealed class Setup
+    private sealed class Setup : IDisposable
     {
         internal TestConsole Console { get; } = new();
         internal StringWriter Errors { get; } = new();
@@ -520,10 +520,16 @@ public sealed class CommandTests
         internal FakeProcesses Processes { get; } = new();
         internal AppPaths Paths { get; }
         internal CommandAppTester Tester { get; }
+        private readonly string? ownedRoot;
 
         internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false)
         {
-            Paths = paths ?? new(Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")));
+            if (paths is null)
+            {
+                ownedRoot = Path.Combine(OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp", "bp-" + Guid.NewGuid().ToString("N")[..10]);
+                paths = new(ownedRoot);
+            }
+            Paths = paths;
             var services = new ServiceCollection().AddBuildPane();
             if (time is not null) services.AddSingleton(time);
             services.AddSingleton<IAnsiConsole>(Console);
@@ -544,6 +550,11 @@ public sealed class CommandTests
             Tester = new CommandAppTester(new TypeRegistrar(services), console: Console);
             Tester.SetDefaultCommand<WatchCommand>();
             Tester.Configure(config => { CommandConfiguration.Configure(config); config.PropagateExceptions(); });
+        }
+
+        public void Dispose()
+        {
+            if (ownedRoot is not null && Directory.Exists(ownedRoot)) Directory.Delete(ownedRoot, true);
         }
     }
 
