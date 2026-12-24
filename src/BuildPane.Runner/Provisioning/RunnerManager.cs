@@ -57,12 +57,12 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
                 if (removalToken is not null && failures.Count != 0)
                     failures.Add("Remote removal did not complete.");
             }
-            if (extracted && Directory.Exists(directory))
+            if (extracted)
             {
-                try { Directory.Delete(directory, true); }
-                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+                try { await DeleteAsync(directory); }
+                catch (BuildPaneException failure)
                 {
-                    failures.Add("Could not remove the incomplete installation directory: " + directory);
+                    failures.Add(failure.Message);
                 }
             }
             if (failures.Count != 0)
@@ -81,11 +81,23 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         BuildPaneConfig current = await config.LoadAsync(cancellationToken);
         RunnerProfile profile = current.Runners.FirstOrDefault(runner => runner.Id == runnerId) ?? throw new BuildPaneException("Unknown runner.");
         using IDisposable lease = supervisorLock.TryAcquireRunner(profile) ?? throw new BuildPaneException("The runner is running.");
-        if (localOnly) await registrar.UnregisterAsync(profile, null, cancellationToken);
-        else await registrar.UnregisterAsync(profile, removalToken ?? await github.CreateRunnerTokenAsync(RunnerTokenKind.Removal, profile.Scope, profile.Target, profile.GitHubUrl, cancellationToken), cancellationToken);
+        if (registrar.IsRegistered(profile) && (!localOnly || Directory.Exists(profile.InstallDirectory)))
+        {
+            try
+            {
+                if (localOnly) await registrar.UnregisterAsync(profile, null, cancellationToken);
+                else await registrar.UnregisterAsync(profile, removalToken ?? await github.CreateRunnerTokenAsync(RunnerTokenKind.Removal, profile.Scope, profile.Target, profile.GitHubUrl, cancellationToken), cancellationToken);
+            }
+            catch (Exception error) when (localOnly && (error is FileNotFoundException or DirectoryNotFoundException ||
+                error is System.ComponentModel.Win32Exception native && native.NativeErrorCode is 2 or 3)) { }
+        }
         await hooks.UninstallAsync(profile, cancellationToken);
-        if (Directory.Exists(profile.InstallDirectory) && File.Exists(Path.Combine(paths.StateDirectory, runnerId + ".owned"))) Directory.Delete(profile.InstallDirectory, true);
-        if (File.Exists(Path.Combine(paths.StateDirectory, runnerId + ".owned"))) File.Delete(Path.Combine(paths.StateDirectory, runnerId + ".owned"));
+        string owned = Path.Combine(paths.StateDirectory, runnerId + ".owned");
+        if (File.Exists(owned))
+        {
+            await DeleteAsync(profile.InstallDirectory);
+            File.Delete(owned);
+        }
         await config.UpdateAsync(value => value with { Runners = value.Runners.Where(runner => runner.Id != runnerId).ToArray() }, cancellationToken);
     }
 
@@ -102,11 +114,11 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         string backup = profile.InstallDirectory + ".backup-" + Guid.NewGuid().ToString("N");
         progress?.Report(new(ProvisioningStage.Verifying));
         progress?.Report(new(ProvisioningStage.Extracting));
-        await downloader.ExtractAsync(archive, temporary, cancellationToken);
         bool installed = false, workMoved = false;
         string? workSource = null, workDestination = null;
         try
         {
+            await downloader.ExtractAsync(archive, temporary, cancellationToken);
             await MoveAsync(profile.InstallDirectory, backup, cancellationToken);
             foreach (string name in new[] { ".runner", ".credentials", ".credentials_rsaparams", ".env", ".path" })
             {
@@ -142,13 +154,44 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         }
         finally
         {
-            if (Directory.Exists(temporary)) await DeleteAsync(temporary);
-            if (installed && Directory.Exists(backup)) await DeleteAsync(backup);
+            await DeleteAsync(temporary);
+            if (installed) await DeleteAsync(backup);
         }
     }
 
     private static Task MoveAsync(string source, string destination, CancellationToken cancellationToken) =>
         WindowsFileRetry.RunAsync(() => Directory.Move(source, destination), cancellationToken);
 
-    private static Task DeleteAsync(string directory) => WindowsFileRetry.RunAsync(() => Directory.Delete(directory, true), CancellationToken.None);
+    private static async Task DeleteAsync(string directory)
+    {
+        try { await WindowsFileRetry.RunAsync(() => Delete(directory), CancellationToken.None); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new BuildPaneException($"Could not remove runner folder '{directory}'. Close anything using it and retry; if it remains, remove it manually when safe.", error);
+        }
+    }
+
+    private static void Delete(string path)
+    {
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return; }
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            if (OperatingSystem.IsWindows() && (attributes & FileAttributes.Directory) != 0) Directory.Delete(path);
+            else File.Delete(path);
+            return;
+        }
+        if ((attributes & FileAttributes.Directory) != 0)
+        {
+            foreach (string child in Directory.EnumerateFileSystemEntries(path)) Delete(child);
+            if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            Directory.Delete(path);
+        }
+        else
+        {
+            if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            File.Delete(path);
+        }
+    }
 }
