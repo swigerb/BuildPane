@@ -62,7 +62,7 @@ wait_for() {
 }
 ready() { guest probe 'test -f /var/lib/buildpane-ready'; }
 wait_for cloud-init ready
-scp "${ssh_options[@]}" publish/buildpane probe@127.0.0.1:/tmp/buildpane
+scp -P 2222 -i "$work/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR publish/buildpane probe@127.0.0.1:/tmp/buildpane
 guest probe 'sudo install -m 0755 /tmp/buildpane /opt/buildpane'
 boot() { guest probe 'cat /proc/sys/kernel/random/boot_id'; }
 running() { guest probe 'pgrep -u bpuser -f "^/opt/buildpane daemon$" >/dev/null'; }

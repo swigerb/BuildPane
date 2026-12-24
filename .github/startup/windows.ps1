@@ -43,6 +43,8 @@ function UserRun([string[]] $arguments) {
     $start.Domain = $env:COMPUTERNAME
     $start.Password = $credential.Password
     $start.Environment['BUILDPANE_HOME'] = $probeHome
+    $start.Environment['TEMP'] = $probeHome
+    $start.Environment['TMP'] = $probeHome
     foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::Start($start)
     $output = $process.StandardOutput.ReadToEndAsync()
