@@ -2,6 +2,7 @@ using System.Reflection;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Configuration;
 using BuildPane.Core.Models;
+using BuildPane.Runner.Hooks;
 using BuildPane.Runner.Provisioning;
 using BuildPane.Runner.Supervision;
 
@@ -313,13 +314,18 @@ public sealed class RunnerManagerTests
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
         try
         {
-            var (manager, config, profile, _, registrar, github) = await RemovalAsync(root);
+            var (_, config, profile, paths, registrar, github) = await RemovalAsync(root);
+            var hooks = new HookManager(paths, new Policies());
+            Assert.Equal(HookInstallState.Installed, (await hooks.InstallAsync(profile, TestContext.Current.CancellationToken)).State);
+            var manager = new RunnerManager(config, new Downloader(), registrar, github, hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
             if (registrationFileExists) registrar.MissingExecutable = true;
             else Directory.Delete(profile.InstallDirectory, true);
             await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
             Assert.Equal(registrationFileExists ? 1 : 0, registrar.UnregisterCalls);
             Assert.False(github.RemovalRequested);
             Assert.Empty((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
+            Assert.False(File.Exists(Path.Combine(paths.StateDirectory, "r.hooks.json")));
+            Assert.False(Directory.Exists(Path.Combine(paths.HooksDirectory, "r")));
         }
         finally { Cleanup(root); }
     }
@@ -403,6 +409,13 @@ public sealed class RunnerManagerTests
             else File.Delete(entry.FullName);
         }
         Directory.Delete(path);
+    }
+
+    private sealed class Policies : IProcessRunner
+    {
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(new ProcessResult(0, "RemoteSigned", ""));
+        public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
 
     private sealed class Downloader : IRunnerDownloader
