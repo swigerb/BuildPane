@@ -35,6 +35,25 @@ public sealed class StopSettings : CommandSettings
     public bool Force { get; init; }
 }
 
+public sealed class CleanSettings : OutputSettings
+{
+    [CommandOption("--runner")]
+    [Description("Configured runner ID; defaults to all runners.")]
+    public string? Runner { get; init; }
+
+    [CommandOption("--older-than")]
+    [Description("Minimum age in days based on the newest entry (default: 7).")]
+    public int OlderThan { get; init; } = 7;
+
+    [CommandOption("--diag-only")]
+    [Description("Clean only old diagnostic logs, not work folders.")]
+    public bool DiagOnly { get; init; }
+
+    [CommandOption("--dry-run")]
+    [Description("Show what would be removed without changing files.")]
+    public bool DryRun { get; init; }
+}
+
 public class AddSettings : CommandSettings
 {
     [CommandOption("--name")]
@@ -132,6 +151,24 @@ public sealed class HistorySettings : OutputSettings
 
     [CommandOption("--since")]
     public string? Since { get; init; }
+}
+
+public sealed class LogsSettings : OutputSettings
+{
+    [CommandArgument(0, "[run-id]")]
+    [Description("GitHub workflow run ID (all matching jobs are shown).")]
+    public string? RunId { get; init; }
+
+    [CommandOption("--last-failed")]
+    [Description("Show the latest failed job.")]
+    public bool LastFailed { get; init; }
+}
+
+public sealed class RerunSettings : CommandSettings
+{
+    [CommandArgument(0, "<run-id>")]
+    [Description("GitHub workflow run ID.")]
+    public required string RunId { get; init; }
 }
 
 public sealed class StartupEnableSettings : CommandSettings

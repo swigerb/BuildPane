@@ -126,8 +126,6 @@ public sealed class LocalDashboardSourceTests
     }
 
     [Theory]
-    [InlineData(DashboardCommandKind.PauseRunner)]
-    [InlineData(DashboardCommandKind.ResumeRunner)]
     [InlineData((DashboardCommandKind)999)]
     public async Task Commands_that_are_not_supported_never_stop_the_fleet(DashboardCommandKind kind)
     {
@@ -138,6 +136,22 @@ public sealed class LocalDashboardSourceTests
         Assert.False(result.Accepted);
         Assert.NotNull(result.Message);
         Assert.False(source.Completion.IsCompleted);
+        Assert.False(fleet.Stopped);
+    }
+
+    [Theory]
+    [InlineData(DashboardCommandKind.PauseRunner, true)]
+    [InlineData(DashboardCommandKind.ResumeRunner, false)]
+    public async Task Pause_commands_forward_the_runner_and_report_missing_ids(DashboardCommandKind kind, bool paused)
+    {
+        var fleet = new Fleet { PauseResult = true };
+        await using var source = new LocalDashboardSource(fleet, Fake<IHostMetricsProvider>(), new FailingHistory(),
+            new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+        Assert.True((await source.SendAsync(new(kind, "r"), TestContext.Current.CancellationToken)).Accepted);
+        Assert.Equal(("r", paused), fleet.Pause);
+        Assert.Equal("A runner id is required.", (await source.SendAsync(new(kind), TestContext.Current.CancellationToken)).Message);
+        fleet.PauseResult = false;
+        Assert.Equal("Unknown runner.", (await source.SendAsync(new(kind, "r"), TestContext.Current.CancellationToken)).Message);
         Assert.False(fleet.Stopped);
     }
 
@@ -349,6 +363,8 @@ public sealed class LocalDashboardSourceTests
     private sealed class Fleet : IRunnerFleet
     {
         public bool Stopped { get; private set; }
+        internal bool PauseResult { get; set; }
+        internal (string, bool)? Pause { get; private set; }
         public JobExecution? Job { get; set; }
         internal TaskCompletionSource? Drain { get; init; }
         internal TaskCompletionSource DrainEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -365,6 +381,7 @@ public sealed class LocalDashboardSourceTests
             Stopped = true;
         }
         public Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<bool> SetPausedAsync(string runnerId, bool paused, CancellationToken cancellationToken = default) { Pause = (runnerId, paused); return Task.FromResult(PauseResult); }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
