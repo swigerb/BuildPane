@@ -34,15 +34,16 @@ public sealed class RunnerBridgeTests
     }
 
     [Fact]
-    public async Task Overlong_unix_socket_fails_before_connecting_or_starting_a_server()
+    public async Task Overlong_unix_socket_is_not_running_but_fails_before_starting_a_server()
     {
         if (OperatingSystem.IsWindows()) Assert.Skip("Named pipes do not have a Unix socket path limit.");
         var paths = new AppPaths(Path.Combine(Path.GetTempPath(), new string('a', 120)));
         var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
-        var connect = await Assert.ThrowsAsync<BuildPaneException>(() => bridge.ConnectAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+        var connect = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
         var serve = await Assert.ThrowsAsync<BuildPaneException>(() => bridge.ServeAsync(new TestSource(), TestContext.Current.CancellationToken));
-        Assert.Equal(connect.Message, serve.Message);
-        Assert.Contains("BUILDPANE_HOME", connect.Message);
+        Assert.Equal(BridgeConnectStatus.NotRunning, connect.Status);
+        Assert.Null(connect.Source);
+        Assert.Contains("BUILDPANE_HOME", serve.Message);
     }
 
     [Fact]

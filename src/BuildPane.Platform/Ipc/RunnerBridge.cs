@@ -34,7 +34,8 @@ public sealed class RunnerBridge(IAppPaths paths, string appVersion, TimeProvide
 
     public async Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
     {
-        if (SocketPathProblem(paths.RuntimeDirectory) is { } problem) throw new BuildPaneException(problem);
+        if (SocketPathProblem(paths.RuntimeDirectory) is not null)
+            return new BridgeConnection(BridgeConnectStatus.NotRunning, Message: "No daemon is running.");
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timer.CancelAfter(timeout);
         try

@@ -10,6 +10,7 @@ using BuildPane.Core.History;
 using BuildPane.Core.Logging;
 using BuildPane.Core.Models;
 using BuildPane.Core.Redaction;
+using BuildPane.Platform.Ipc;
 using BuildPane.Runner.Supervision;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
@@ -381,6 +382,44 @@ public sealed class CommandTests
         Assert.Contains("already running", setup.Errors.ToString());
     }
 
+    [Fact]
+    public async Task Watch_status_and_stop_still_work_with_an_overlong_unix_socket_path()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Skip("Named pipes do not have a Unix socket path limit.");
+        var paths = new AppPaths(Path.Combine(Path.GetTempPath(), new string('a', 120)));
+        var setup = new Setup(paths: paths, realBridge: true);
+        setup.Config.Configuration = new();
+        var status = await setup.Tester.RunAsync(["status"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, status.ExitCode);
+        Assert.Contains("Daemon: not running", setup.Console.Output);
+        var stop = await setup.Tester.RunAsync(["stop"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, stop.ExitCode);
+        Assert.Contains("No daemon is running.", setup.Console.Output);
+        using var cancellation = new CancellationTokenSource();
+        Task<CommandAppResult> watch = setup.Tester.RunAsync(["watch", "--no-tui"], cancellation.Token);
+        await setup.Fleet.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await cancellation.CancelAsync();
+        Assert.Equal(0, (await watch.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("No runners configured.", setup.Console.Output);
+        Assert.Empty(setup.Errors.ToString());
+    }
+
+    [Fact]
+    public async Task Start_and_daemon_refuse_an_overlong_unix_socket_path_before_starting_anything()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Skip("Named pipes do not have a Unix socket path limit.");
+        var paths = new AppPaths(Path.Combine(Path.GetTempPath(), new string('a', 120)));
+        var setup = new Setup(paths: paths, realBridge: true);
+        var start = await setup.Tester.RunAsync(["start"], TestContext.Current.CancellationToken);
+        Assert.Equal(1, start.ExitCode);
+        Assert.Contains("Unix daemon socket path is too long", setup.Errors.ToString());
+        Assert.False(setup.Processes.Started);
+        var daemon = await setup.Tester.RunAsync(["daemon"], TestContext.Current.CancellationToken);
+        Assert.Equal(1, daemon.ExitCode);
+        Assert.Contains("Unix daemon socket path is too long", setup.Errors.ToString());
+        Assert.False(setup.Fleet.Started.Task.IsCompleted);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -476,11 +515,14 @@ public sealed class CommandTests
         internal FakeCheck Check { get; } = new();
         internal FakeConfig Config { get; } = new();
         internal FakeMetrics Metrics { get; } = new();
-        internal AppPaths Paths { get; } = new(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
+        internal FakeFleet Fleet { get; } = new();
+        internal FakeProcesses Processes { get; } = new();
+        internal AppPaths Paths { get; }
         internal CommandAppTester Tester { get; }
 
-        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null)
+        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false)
         {
+            Paths = paths ?? new(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
             var services = new ServiceCollection().AddBuildPane();
             if (time is not null) services.AddSingleton(time);
             services.AddSingleton<IAnsiConsole>(Console);
@@ -488,13 +530,15 @@ public sealed class CommandTests
             services.AddSingleton<IConfigStore>(Config);
             services.AddSingleton<IRunnerManager>(Manager);
             services.AddSingleton<IGitHubClient>(GitHub);
-            services.AddSingleton<IRunnerBridge>(Bridge);
+            if (realBridge) services.AddSingleton<IRunnerBridge>(new RunnerBridge(Paths, "1", time ?? TimeProvider.System));
+            else services.AddSingleton<IRunnerBridge>(Bridge);
             services.AddSingleton<IStartupManager>(Startup);
             services.AddSingleton<IRunHistoryStore>(history ?? History);
             services.AddSingleton<IHostMetricsProvider>(Metrics);
             services.AddSingleton<IAppPaths>(Paths);
-            services.AddSingleton<IRunnerFleet>(new FakeFleet());
-            services.AddSingleton<ISupervisorLock>(new FakeLock());
+            services.AddSingleton<IProcessRunner>(Processes);
+            services.AddSingleton<IRunnerFleet>(Fleet);
+            services.AddSingleton<ISupervisorLock>(new FakeLock { Available = realBridge });
             services.AddSingleton(new DoctorRunner([Check]));
             Tester = new CommandAppTester(new TypeRegistrar(services), console: Console);
             Tester.SetDefaultCommand<WatchCommand>();
@@ -608,12 +652,13 @@ public sealed class CommandTests
     private sealed class FakeFleet : IRunnerFleet
     {
         internal bool HoldDrain { get; init; }
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource DrainEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource DrainRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource ForceEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal System.Collections.Concurrent.ConcurrentQueue<StopMode> Stops { get; } = new();
         public IReadOnlyList<RunnerState> States => [];
-        public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task StartAsync(CancellationToken cancellationToken = default) { Started.TrySetResult(); return Task.CompletedTask; }
         public async Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)
         {
             Stops.Enqueue(mode);
@@ -639,6 +684,14 @@ public sealed class CommandTests
         public IDisposable? TryAcquireRunner(RunnerProfile profile) => null;
         public bool IsHeld() => false;
         private sealed class Lease : IDisposable { public void Dispose() { } }
+    }
+
+    private sealed class FakeProcesses : IProcessRunner
+    {
+        internal bool Started { get; private set; }
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) { Started = true; return 1; }
     }
 
     private sealed class FakeCheck : IDoctorCheck
