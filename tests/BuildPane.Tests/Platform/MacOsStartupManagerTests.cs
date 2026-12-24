@@ -40,16 +40,20 @@ public sealed class MacOsStartupManagerTests
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
             string file = Path.Combine(paths.Root, "Library", "LaunchAgents", "com.swigerb.buildpane.plist");
             Assert.Equal(plist, File.ReadAllText(file));
-            Assert.Equal("bootstrap", fake.Calls[1].Arguments[0]);
+            Assert.Equal(["enable", "print", "bootstrap"], fake.Calls.Select(call => call.Arguments[0]));
             registered = true;
             var status = await manager.GetStatusAsync(TestContext.Current.CancellationToken);
             Assert.True(status.IsHealthy);
             fake.Calls.Clear();
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
-            Assert.Equal("print", Assert.Single(fake.Calls).Arguments[0]);
+            Assert.Equal(["enable", "print"], fake.Calls.Select(call => call.Arguments[0]));
             fake.Calls.Clear();
             await manager.DisableAsync(TestContext.Current.CancellationToken);
             Assert.False(File.Exists(file));
+            Assert.Equal(["disable"], fake.Calls.Select(call => call.Arguments[0]));
+            Assert.Contains("com.swigerb.buildpane", fake.Calls[0].Arguments[1]);
+            fake.Calls.Clear();
+            await manager.DisableAsync(TestContext.Current.CancellationToken);
             Assert.Empty(fake.Calls);
         }
         finally { paths.Delete(); }
@@ -64,7 +68,7 @@ public sealed class MacOsStartupManagerTests
             var fake = new FakeProcesses { Result = spec => spec.Arguments.Contains("print") ? new(0, "state = waiting\n", "") : new(0, "", "") };
             var manager = new MacOsStartupManager(fake, paths, new LaunchCommand("buildpane", []), paths.Root);
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
-            Assert.Equal(["print", "bootout", "bootstrap"], fake.Calls.Select(x => x.Arguments[0]));
+            Assert.Equal(["enable", "print", "bootout", "bootstrap"], fake.Calls.Select(x => x.Arguments[0]));
         }
         finally { paths.Delete(); }
     }

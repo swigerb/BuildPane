@@ -22,6 +22,7 @@ public sealed class MacOsStartupManager(IProcessRunner processes, IAppPaths path
         {
             await File.WriteAllTextAsync(file, BuildPlist(launch), cancellationToken);
             File.Move(file, PlistPath, true);
+            await StartupHelpers.RunAsync(processes, "launchctl", ["enable", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
             var current = await StartupHelpers.RunAsync(processes, "launchctl", ["print", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
             if (current.ExitCode == 0 && current.StandardOutput.Contains("state = running", StringComparison.Ordinal))
                 return;
@@ -32,14 +33,14 @@ public sealed class MacOsStartupManager(IProcessRunner processes, IAppPaths path
         finally { if (File.Exists(file)) File.Delete(file); }
     }
 
-    public Task DisableAsync(CancellationToken cancellationToken = default)
+    public async Task DisableAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (File.Exists(PlistPath))
         {
+            await StartupHelpers.RunAsync(processes, "launchctl", ["disable", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
             File.Delete(PlistPath);
         }
-        return Task.CompletedTask;
     }
 
     public async Task<StartupStatus> GetStatusAsync(CancellationToken cancellationToken = default)
