@@ -69,7 +69,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                 try
                 {
                     string reason = source.Completion.IsCompletedSuccessfully ? source.Completion.Result ?? BridgeProtocol.ShutdownReason : BridgeProtocol.FailureReason;
-                    await Task.WhenAll(current.Select(x => x.CloseAsync(reason)));
+                    await Task.WhenAll(current.Select(x => x.CloseAsync(reason, source.Current)));
                 }
                 finally
                 {
@@ -116,8 +116,11 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
         private readonly object gate = new();
         private readonly Queue<LogEntry> logs = new();
         private DashboardSnapshot? snapshot;
+        private DashboardSnapshot? sentSnapshot;
         private int dropped;
         private bool ready;
+        private bool closing;
+        private int clientRevision;
         private int commands;
         private DateTimeOffset window = time.GetUtcNow();
         private readonly TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -137,15 +140,20 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                     return;
                 }
                 if (string.IsNullOrWhiteSpace(message.AppVersion)) throw new InvalidDataException("Missing application version.");
-                await WriteAsync(new WelcomeMessage(BridgeProtocol.Version, appVersion), linked.Token);
-                lock (gate) { ready = true; }
-                output.Writer.TryWrite(new SnapshotMessage(source.Current));
+                await WriteAsync(new WelcomeMessage(BridgeProtocol.Version, appVersion, BridgeProtocol.Revision), linked.Token);
+                clientRevision = message.Revision;
+                lock (gate)
+                {
+                    ready = true;
+                    sentSnapshot = source.Current;
+                    output.Writer.TryWrite(new SnapshotMessage(ForClient(sentSnapshot)));
+                }
                 background = [RunBackgroundAsync(WriteLoopAsync(linked.Token), linked), RunBackgroundAsync(ReadLogsAsync(linked.Token), linked)];
                 while (!linked.IsCancellationRequested)
                 {
                     var frame = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxClientFrameBytes, linked.Token);
                     if (frame is not CommandMessage command) throw new InvalidDataException("Unexpected bridge frame.");
-                    if (command.Command is null || (command.Command.Kind == DashboardCommandKind.RestartRunner &&
+                    if (command.Command is null || (command.Command.Kind is DashboardCommandKind.RestartRunner or DashboardCommandKind.PauseRunner or DashboardCommandKind.ResumeRunner &&
                         string.IsNullOrWhiteSpace(command.Command.RunnerId))) throw new InvalidDataException("Invalid command.");
                     if (time.GetUtcNow() - window >= TimeSpan.FromSeconds(1)) { window = time.GetUtcNow(); commands = 0; }
                     if (++commands > 10) throw new InvalidDataException("Command rate exceeded.");
@@ -209,11 +217,16 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
             finally { await stream.DisposeAsync(); }
         }
 
-        internal async Task CloseAsync(string reason)
+        internal async Task CloseAsync(string reason, DashboardSnapshot final)
         {
             bool connected;
+            bool sendSnapshot;
             Task? command;
-            lock (gate) { connected = ready; command = activeCommand?.Task; }
+            lock (gate)
+            {
+                connected = ready; command = activeCommand?.Task; sendSnapshot = connected && !ReferenceEquals(sentSnapshot, final);
+                if (connected) { closing = true; snapshot = null; if (sendSnapshot) sentSnapshot = final; }
+            }
             if (!connected)
             {
                 await stream.DisposeAsync();
@@ -228,6 +241,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                 }
                 if (stream.CanWrite)
                 {
+                    if (sendSnapshot) output.Writer.TryWrite(new SnapshotMessage(ForClient(final)));
                     output.Writer.TryWrite(new GoodbyeMessage(reason));
                     await closed.Task.WaitAsync(TimeSpan.FromSeconds(1), time);
                 }
@@ -236,9 +250,13 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
             finally { await stream.DisposeAsync(); }
         }
 
+        private DashboardSnapshot ForClient(DashboardSnapshot value) =>
+            clientRevision >= BridgeProtocol.PauseRevision || value.Runners.All(runner => runner.Status != RunnerStatus.Paused) ? value
+                : value with { Runners = [.. value.Runners.Select(runner => runner.Status == RunnerStatus.Paused ? runner with { Status = RunnerStatus.Stopped } : runner)] };
+
         internal void Snapshot(DashboardSnapshot value)
         {
-            lock (gate) if (ready) snapshot = value;
+            lock (gate) if (ready && !closing) snapshot = value;
         }
 
         internal void Log(LogEntry entry)
@@ -270,7 +288,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                     BridgeMessage? frame = null;
                     lock (gate)
                     {
-                        if (snapshot is not null) { frame = new SnapshotMessage(snapshot); snapshot = null; }
+                        if (snapshot is not null) { sentSnapshot = snapshot; frame = new SnapshotMessage(ForClient(snapshot)); snapshot = null; }
                         else if (logs.Count > 0) { frame = new LogsMessage([.. logs], dropped); logs.Clear(); dropped = 0; }
                     }
                     if (frame is not null) await WriteAsync(frame, cancellationToken);

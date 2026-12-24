@@ -28,13 +28,14 @@ public sealed class HookChecks(IConfigStore config, IHookManager hooks) : IDocto
             {
                 warnings.Add($"{runner.Name}: hooks not installed");
             }
+            else if (status.State == HookInstallState.Outdated) warnings.Add($"{runner.Name}: {status.Message}");
             else if (status.ChainsExistingHooks)
             {
-                warnings.Add($"{runner.Name}: chained hooks can no longer block jobs");
+                warnings.Add($"{runner.Name}: {status.Message}");
             }
         }
         return failures.Count > 0 ? new(Name, DoctorSeverity.Failed, string.Join("; ", failures))
             : warnings.Count > 0 ? new(Name, DoctorSeverity.Warning, string.Join("; ", warnings))
-            : new(Name, DoctorSeverity.Passed, "Hooks are intact.");
+            : new(Name, DoctorSeverity.Passed, "Hooks are intact. " + (configuration.Hooks.IgnoreChainedHookExitCode ? "Chained hook failures are ignored." : "Chained hook failures block jobs."));
     }
 }

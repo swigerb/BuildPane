@@ -279,6 +279,7 @@ public sealed class StageTwoRevisionTests
         public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<JobExecution>>([]);
         public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult(RunHistorySummary.Empty);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default)
         { PrunedAt = olderThan; Pruned.TrySetResult(); return Task.FromResult(0); }
     }

@@ -15,6 +15,357 @@ namespace BuildPane.Tests.Runner;
 public sealed class RunnerSupervisorTests
 {
     [Fact]
+    public async Task Pause_drains_active_job_and_resume_cancels_the_pending_pause()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(paths) with { Processes = new Processes(child) });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Draining, supervisor.State.Status);
+            Assert.Equal(0, child.Interrupts);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Busy, supervisor.State.Status);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            child.Publish("Job build completed with result: Succeeded");
+            child.Finish(0);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused);
+            Assert.Equal(1, child.Interrupts);
+            await supervisor.RestartAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Paused, supervisor.State.Status);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Paused_idle_runner_releases_lock_and_resumes_without_reloading()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r"), Paused = true };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Listening for Jobs"], hold: true);
+            var processes = new Processes(child);
+            var services = Services(paths) with { Processes = processes };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Paused, supervisor.State.Status);
+            Assert.Equal(0, processes.Count);
+            using (IDisposable? lease = services.Lock.TryAcquireRunner(profile)) Assert.NotNull(lease);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused && processes.Count == 1);
+            using (IDisposable? lease = services.Lock.TryAcquireRunner(profile)) Assert.NotNull(lease);
+            await supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Resume_pause_resume_during_cleaning_reacquires_the_runner_lock_before_listening()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r",
+                InstallDirectory = Path.Combine(root, "r"), Paused = true };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var processes = new Processes(new Child(0, ["Listening for Jobs"], hold: true));
+            var services = Services(paths) with { Processes = processes };
+            var other = new SupervisorLock(paths, Path.Combine(paths.DataDirectory, "locks"));
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            using (IDisposable? cleaning = other.TryAcquireCleaning(profile))
+            {
+                Assert.NotNull(cleaning);
+                await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+                Assert.Equal(RunnerStatus.Starting, supervisor.State.Status);
+                await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+                Assert.Equal(RunnerStatus.Stopping, supervisor.State.Status);
+                await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+                Assert.Equal(RunnerStatus.Stopping, supervisor.State.Status);
+                Assert.Equal(0, processes.Count);
+            }
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(1, processes.Count);
+            using (IDisposable? lease = other.TryAcquireRunner(profile)) Assert.Null(lease);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Repeated_resume_retries_a_failed_start_but_leaves_a_running_listener_alone()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r"), Paused = true };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Listening for Jobs"], hold: true);
+            var processes = new Processes(child);
+            var services = Services(paths) with { Processes = processes };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            using (IDisposable? other = services.Lock.TryAcquireRunner(profile))
+            {
+                Assert.NotNull(other);
+                await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+                Assert.Equal(RunnerStatus.Faulted, supervisor.State.Status);
+            }
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Listening, supervisor.State.Status);
+            Assert.Equal(0, child.Interrupts);
+            Assert.Equal(1, processes.Count);
+            await supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Stopped, supervisor.State.Status);
+            Assert.Equal(1, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Resume_arriving_while_faulted_runner_finishes_shutdown_restarts_it()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var tailer = new HeldTailer();
+            var processes = new Processes(new Child(7, ["Running job: build"]), new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(paths) with { Processes = processes, Tailer = tailer });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await tailer.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Faulted);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            Assert.Equal(1, processes.Count);
+            tailer.Release.SetResult();
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, processes.Count);
+            await supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Pause_interrupts_backoff_releases_the_lock_and_resume_restarts()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var processes = new Processes(new Child(2, ["Listening for Jobs"]), new Child(0, ["Listening for Jobs"], hold: true));
+            var services = Services(paths) with { Processes = processes };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.BackingOff);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused);
+            using (IDisposable? lease = services.Lock.TryAcquireRunner(profile)) Assert.NotNull(lease);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Pause_during_registration_finishes_it_without_launching_and_resume_starts()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r"), Ephemeral = true };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var registrar = new Registrar { Block = true };
+            var processes = new Processes(new Child(0, ["Listening for Jobs"], hold: true));
+            var services = Services(paths) with { Processes = processes, Registrar = registrar, GitHub = new GitHub() };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await registrar.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            Assert.Equal(0, processes.Count);
+            registrar.Release.TrySetResult();
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused);
+            Assert.True(registrar.Registered);
+            Assert.Equal(0, processes.Count);
+            using (IDisposable? lease = services.Lock.TryAcquireRunner(profile)) Assert.NotNull(lease);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(1, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Failed_job_persists_redacted_late_diagnostics_step_and_live_run_url()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var hooks = new Hooks();
+            var tail = new ChannelTailer();
+            var redactor = new SecretRedactor(2);
+            var services = Services(paths) with { Processes = new Processes(child), HookEvents = hooks, Tailer = tail,
+                Redactor = redactor, Log = new LogHub(redactor, TimeProvider.System) };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            hooks.Publish("o/r", "123");
+            await UntilAsync(() => supervisor.State.CurrentJob?.RunUrl is not null);
+            Assert.Equal("https://github.com/o/r/actions/runs/123", supervisor.State.CurrentJob!.RunUrl);
+            tail.Publish(new StepStartedSignal(null, 1, "test"));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Info, "visible secret-value"));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Error, "##[error] failure"));
+            child.Publish("Job build completed with result: Failed");
+            await UntilAsync(() => supervisor.State.LastJob?.Result == JobResult.Failed);
+            tail.Publish(new StepCompletedSignal(null, 1, "test", StepStatus.Failed));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Warning, "::add-mask::secret-value"));
+            await UntilAsync(() => supervisor.State.LastJob?.LogExcerpt?.Contains("::add-mask::***", StringComparison.Ordinal) == true);
+            redactor.Redact("::add-mask::other-job-one");
+            redactor.Redact("::add-mask::other-job-two");
+            Assert.Equal("secret-value", redactor.Redact("secret-value"));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Warning, "late warning"));
+            await UntilAsync(async () => (await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken)).SingleOrDefault()?.LogExcerpt?.Contains("late warning", StringComparison.Ordinal) == true);
+            JobExecution saved = Assert.Single(await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken));
+            Assert.Equal("test", saved.FailingStep);
+            Assert.Equal("https://github.com/o/r/actions/runs/123", saved.RunUrl);
+            Assert.Contains("visible ***", saved.LogExcerpt);
+            Assert.Contains("##[error] failure", saved.LogExcerpt);
+            Assert.DoesNotContain("secret-value", saved.LogExcerpt);
+            Assert.InRange(saved.LogExcerpt!.Split('\n').Length, 1, JobExecution.MaxExcerptLines);
+            Assert.True(System.Text.Encoding.UTF8.GetByteCount(saved.LogExcerpt) <= JobExecution.MaxExcerptBytes);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_visibility_keeps_late_masks_and_errors(bool nextJobStarted)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var tail = new ChannelTailer();
+            var hooks = new Hooks();
+            var github = new GitHub { Visibility = RepositoryVisibility.Public, HoldVisibility = true };
+            var services = Services(paths) with { Processes = new Processes(child), GitHub = github, HookEvents = hooks, Tailer = tail };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            Guid id = supervisor.State.CurrentJob!.Id;
+            hooks.Publish("o/r", "123");
+            await github.VisibilityEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            child.Publish("value hunter2-value");
+            child.Publish("Job build completed with result: Failed");
+            await UntilAsync(() => supervisor.State.LastJob is not null);
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Warning, "::add-mask::hunter2-value"));
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Error, "late real error"));
+            await UntilAsync(() => supervisor.State.LastJob?.LogExcerpt?.Contains("late real error", StringComparison.Ordinal) == true);
+            async Task<JobExecution?> Stored() => (await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken)).SingleOrDefault(job => job.Id == id);
+            if (nextJobStarted)
+            {
+                child.Publish("Running job: next");
+                await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            }
+            else await UntilAsync(async () => (await Stored())?.LogExcerpt?.Contains("late real error", StringComparison.Ordinal) == true);
+            github.ReleaseVisibility.TrySetResult();
+            await UntilAsync(async () => (await Stored())?.Visibility == RepositoryVisibility.Public);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            JobExecution saved = (await Stored())!;
+            Assert.Equal(RepositoryVisibility.Public, saved.Visibility);
+            Assert.Equal(0, saved.Saved!.BillableMinutes);
+            Assert.Contains("value ***", saved.LogExcerpt);
+            Assert.Contains("late real error", saved.LogExcerpt);
+            Assert.DoesNotContain("hunter2", saved.LogExcerpt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Stop_waits_for_the_last_excerpt_to_be_saved()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var tail = new ChannelTailer();
+            var services = Services(paths) with { Processes = new Processes(child), HookEvents = new Hooks(), Tailer = tail };
+            services = services with { History = new SlowHistory(services.History) };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            child.Publish("Job build completed with result: Failed");
+            await UntilAsync(() => supervisor.State.LastJob is not null);
+            tail.Publish(new StepOutputSignal(null, LogSeverity.Error, "late real error"));
+            await UntilAsync(() => supervisor.State.LastJob?.LogExcerpt?.Contains("late real error", StringComparison.Ordinal) == true);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            JobExecution saved = Assert.Single(await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken));
+            Assert.Contains("late real error", saved.LogExcerpt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("Canceled", JobResult.Canceled)]
+    [InlineData("Abandoned", JobResult.Abandoned)]
+    public async Task Non_success_without_a_known_step_still_persists_an_excerpt(string text, JobResult result)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var services = Services(paths) with { Processes = new Processes(child) };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            child.Publish("Job build completed with result: " + text);
+            child.Finish(0);
+            await UntilAsync(() => supervisor.State.LastJob?.Result == result);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            JobExecution saved = Assert.Single(await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken));
+            Assert.Equal(result, saved.Result);
+            Assert.Null(saved.FailingStep);
+            Assert.Contains(text, saved.LogExcerpt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Self_update_uses_root_marker_and_restarts_after_timeout()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -362,7 +713,7 @@ public sealed class RunnerSupervisorTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    private static async Task UntilAsync(Func<bool> condition)
+    internal static async Task UntilAsync(Func<bool> condition)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (!condition()) await Task.Delay(10, deadline.Token);
@@ -602,7 +953,7 @@ public sealed class RunnerSupervisorTests
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => throw new NotSupportedException();
     }
 
-    private sealed class Processes(params Child[] children) : IProcessRunner
+    internal sealed class Processes(params Child[] children) : IProcessRunner
     {
         public ProcessSpec? Spec { get; private set; }
         public Child Process => children.Length == 0 ? defaultChild.Value : children[0];
@@ -613,7 +964,7 @@ public sealed class RunnerSupervisorTests
         public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
 
-    private sealed class Child(int code, string[] lines, Action<string>? observe = null, bool hold = false, int delay = 0) : IManagedProcess
+    internal sealed class Child(int code, string[] lines, Action<string>? observe = null, bool hold = false, int delay = 0) : IManagedProcess
     {
         private readonly TaskCompletionSource<int> exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Channel<ProcessOutputLine> output = Channel.CreateUnbounded<ProcessOutputLine>();
@@ -659,8 +1010,16 @@ public sealed class RunnerSupervisorTests
     private sealed class Registrar : IRunnerRegistrar
     {
         public bool Registered { get; private set; }
+        internal bool Block { get; init; }
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool IsRegistered(RunnerProfile profile) => Registered;
-        public Task RegisterAsync(RunnerProfile profile, SecretValue registrationToken, bool replace, CancellationToken cancellationToken = default) { Registered = true; return Task.CompletedTask; }
+        public async Task RegisterAsync(RunnerProfile profile, SecretValue registrationToken, bool replace, CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            if (Block) await Release.Task.WaitAsync(cancellationToken);
+            Registered = true;
+        }
         public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
@@ -671,6 +1030,19 @@ public sealed class RunnerSupervisorTests
         {
             yield return new WorkerJobResultSignal(null, JobResult.Failed);
             await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+    }
+
+    private sealed class HeldTailer : IDiagnosticsTailer
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async IAsyncEnumerable<RunnerSignal> TailAsync(string runnerDirectory, DateTimeOffset jobStartedAt,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            yield return new WorkerJobResultSignal(null, JobResult.Failed);
+            await Release.Task;
         }
     }
 
@@ -722,11 +1094,34 @@ public sealed class RunnerSupervisorTests
     {
         private readonly Channel<HookEvent> events = Channel.CreateUnbounded<HookEvent>();
         internal TaskCompletionSource Subscribed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal void Publish(string repository) => events.Writer.TryWrite(new() { Kind = HookEventKind.JobStarted, RunnerId = "r", Repository = repository, Timestamp = DateTimeOffset.UtcNow });
+        internal void Publish(string repository, string? run = null) => events.Writer.TryWrite(new() { Kind = HookEventKind.JobStarted, RunnerId = "r", Repository = repository, RunId = run, Timestamp = DateTimeOffset.UtcNow });
         public async IAsyncEnumerable<HookEvent> ReadAllAsync(string runnerId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Subscribed.TrySetResult();
             await foreach (HookEvent value in events.Reader.ReadAllAsync(cancellationToken)) yield return value;
+        }
+    }
+
+    private sealed class SlowHistory(IRunHistoryStore inner) : IRunHistoryStore
+    {
+        public async Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(300, cancellationToken);
+            await inner.SaveAsync(job, cancellationToken);
+        }
+        public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => inner.QueryAsync(query, cancellationToken);
+        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => inner.SummarizeAsync(query, cancellationToken);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => inner.AverageDurationAsync(repository, workflow, jobKey, cancellationToken);
+        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => inner.PruneAsync(olderThan, cancellationToken);
+    }
+
+    private sealed class ChannelTailer : IDiagnosticsTailer
+    {
+        private readonly Channel<RunnerSignal> signals = Channel.CreateUnbounded<RunnerSignal>();
+        internal void Publish(RunnerSignal signal) => signals.Writer.TryWrite(signal);
+        public async IAsyncEnumerable<RunnerSignal> TailAsync(string runnerDirectory, DateTimeOffset jobStartedAt, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await foreach (RunnerSignal signal in signals.Reader.ReadAllAsync(cancellationToken)) yield return signal;
         }
     }
 }

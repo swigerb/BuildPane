@@ -37,7 +37,7 @@ Everything marked *source* was read in `actions/runner` v2.339.1; *tested* was r
 1. **Launch `bin/Runner.Listener run` directly**, not `run.cmd`/`run.sh`; the wrappers turn exit codes 1, 5 and unknown into 0. Restart rules are in the architecture doc. (source)
 2. **Drain means wait, then interrupt.** Any signal makes the listener cancel its job. (source) Windows: `CreateNewProcessGroup` plus `GenerateConsoleCtrlEvent(CTRL_BREAK)`; this works with redirected output, with an inherited console and with a hidden one, and the parent does not receive it. (tested) `Process.Signal` supports only SIGKILL on Windows. Unix: `StartDetached` plus SIGINT to the listener pid.
 3. **A Windows daemon needs a console.** Start it with `CreateNoWindow` (hidden console), never `StartDetached`.
-4. **Hooks go in each runner's `.env`**, which overrides process env. `.ps1` on Windows, `.sh` elsewhere. The generated script ALWAYS exits 0, including when a chained user hook fails (PRD: hooks MUST always exit 0). Chained failures are printed to the job log, and `HookStatus.Message` warns that chained hooks can no longer block jobs. (source for `.env` and extensions)
+4. **Hooks go in each runner's `.env`**, which overrides process env. `.ps1` on Windows, `.sh` elsewhere. BuildPane's own telemetry is fail-open, but chained user hooks preserve their exit codes by default (including missing hooks); `hooks.ignoreChainedHookExitCode` defaults to false and can opt out. Chained failures are printed to the job log, and `HookStatus.Message` reports the effective policy. Supervision start and runner update refresh only exact BuildPane-owned scripts, preserving originals and external edits. (source for `.env` and extensions)
 5. **No whitespace in runner or hook paths.** The runner formats `bash -e {0}` without quotes. (source) So macOS uses `~/.buildpane/{runners,hooks}`, not Application Support.
 6. **PowerShell execution policy:** the runner does not override it for hooks. (source) If `pwsh` is absent and the effective policy is Restricted or AllSigned, report `Unsupported` and do not install, since a blocked hook fails the job.
 7. **SHA-256** comes from the asset `digest`, else the release-notes marker. Mismatch or absence stops installation. Both exist and agree for all six RIDs today.
@@ -48,7 +48,7 @@ Everything marked *source* was read in `actions/runner` v2.339.1; *tested* was r
 12. **Ephemeral recycling without `gh`** ends in `NeedsRegistration` with no retry loop.
 13. **One supervisor per home** through an OS file lock, plus one per runner directory. `watch` attaches or supervises locally. `start` makes sure a daemon runs; `start --watch` then attaches.
 14. **`buildpane stop [--force]` is added.** The PRD does not list it, but `start` launches a daemon that needs an off switch.
-15. **Minutes saved** use price ratios (1 / 1.67 / 10.33), configurable. GitHub's current docs give dollar rates; the older 1x/2x/10x multipliers were not in the pages checked. Public repositories count 0.
+15. **Minutes saved** use configurable 1 / 2 / 10 multipliers (Linux / Windows / macOS); the published GitHub prices give slightly different ratios. Public repositories and skipped jobs count 0.
 16. **Single-file, untrimmed, no AOT**, because Spectre.Console.Cli needs reflection. Win-x64 publish, `dotnet pack` and tool install ran. (tested)
 17. **Tests use xUnit v3 on Microsoft.Testing.Platform**, selected in `global.json`. No VSTest packages.
 18. **No DI in libraries.** Only `BuildPane.Cli` uses the container.

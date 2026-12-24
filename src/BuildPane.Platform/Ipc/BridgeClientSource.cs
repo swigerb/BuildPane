@@ -16,10 +16,12 @@ internal sealed class BridgeClientSource : IDashboardSource
     private readonly Channel<LogEntry> logs = Channel.CreateUnbounded<LogEntry>(new UnboundedChannelOptions { SingleReader = true });
     private readonly ConcurrentDictionary<int, TaskCompletionSource<DashboardCommandResult>> commands = new();
     private readonly SemaphoreSlim writer = new(1, 1);
+    private readonly int daemonRevision;
     private int nextId;
 
-    private BridgeClientSource(Stream stream, TimeProvider time, DashboardSnapshot initial)
+    private BridgeClientSource(Stream stream, TimeProvider time, DashboardSnapshot initial, int daemonRevision)
     {
+        this.daemonRevision = daemonRevision;
         this.stream = stream;
         this.time = time;
         Current = initial;
@@ -33,7 +35,7 @@ internal sealed class BridgeClientSource : IDashboardSource
     {
         try
         {
-            await FrameCodec.WriteAsync(stream, new HelloMessage(BridgeProtocol.Version, appVersion), BridgeProtocol.MaxClientFrameBytes, cancellationToken);
+            await FrameCodec.WriteAsync(stream, new HelloMessage(BridgeProtocol.Version, appVersion, BridgeProtocol.Revision), BridgeProtocol.MaxClientFrameBytes, cancellationToken);
             var answer = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxServerFrameBytes, cancellationToken);
             if (answer is RejectedMessage rejected)
             {
@@ -44,7 +46,7 @@ internal sealed class BridgeClientSource : IDashboardSource
                 throw new InvalidDataException("The daemon did not send a compatible welcome.");
             var first = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxServerFrameBytes, cancellationToken);
             if (first is not SnapshotMessage snapshot) throw new InvalidDataException("The daemon did not send an initial snapshot.");
-            var client = new BridgeClientSource(stream, time, snapshot.Snapshot);
+            var client = new BridgeClientSource(stream, time, snapshot.Snapshot, welcome.Revision);
             _ = client.ReadAsync();
             return new BridgeConnection(BridgeConnectStatus.Connected, client);
         }
@@ -66,6 +68,8 @@ internal sealed class BridgeClientSource : IDashboardSource
     public async Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default)
     {
         if (completion.Task.IsCompleted) return new DashboardCommandResult(false, "The daemon connection is closed.");
+        if (command.Kind is DashboardCommandKind.PauseRunner or DashboardCommandKind.ResumeRunner && daemonRevision < BridgeProtocol.PauseRevision)
+            return new DashboardCommandResult(false, "The running daemon is too old to pause or resume runners. Restart the daemon and try again.");
         int id = Interlocked.Increment(ref nextId);
         var result = new TaskCompletionSource<DashboardCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         commands[id] = result;

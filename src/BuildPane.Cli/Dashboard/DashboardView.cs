@@ -14,8 +14,9 @@ public static class DashboardView
         snapshot = snapshot with { CapturedAt = now };
         view.StampNotice(now);
         view.ExpireNotice(now);
-        int headerHeight = Math.Min(3, height);
-        int footerHeight = height > 3 ? 1 : 0;
+        view.SyncHistory(snapshot);
+        int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
+        int footerHeight = height > headerHeight ? 1 : 0;
         int remaining = height - headerHeight - footerHeight;
         int logHeight = remaining >= 8
             ? width < 75 ? Math.Min(7, remaining - 5) : width < 120 ? Math.Min(11, remaining - 5)
@@ -33,24 +34,24 @@ public static class DashboardView
             }
             else if (view.HistoryOpen)
             {
-                main.Update(HistoryPane.Render(snapshot, mainHeight));
+                main.Update(HistoryPane.Render(snapshot, view, mainHeight, width));
             }
             else if (width >= 100)
             {
                 int left = (int)Math.Round(width * 0.6);
                 main.SplitColumns(
                     new Layout("job", JobPane.Render(snapshot, view, mainHeight, false, width)).Size(left),
-                    new Layout("fleet", FleetPane.Render(snapshot, view, mainHeight)).Size(width - left));
+                    new Layout("fleet", FleetPane.Render(snapshot, view, mainHeight, width - left)).Size(width - left));
             }
             else
             {
-                main.Update(JobPane.Render(snapshot, view, mainHeight, true));
+                main.Update(JobPane.Render(snapshot, view, mainHeight, true, width));
             }
             rows.Add(main.Size(mainHeight));
         }
         if (logHeight > 0)
         {
-            rows.Add(new Layout("logs", LogPane.Render(view, logHeight)).Size(logHeight));
+            rows.Add(new Layout("logs", LogPane.Render(view, logHeight, view.LogRunner(snapshot), width)).Size(logHeight));
         }
         if (footerHeight > 0)
         {

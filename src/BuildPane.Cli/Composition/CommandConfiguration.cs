@@ -27,10 +27,15 @@ public static class CommandConfiguration
             branch.AddCommand<RunnerListCommand>("list").WithDescription("List configured runners and their registration targets.");
             branch.AddCommand<RunnerRemoveCommand>("remove").WithDescription("Unregister and remove a configured runner.");
             branch.AddCommand<RunnerUpdateCommand>("update").WithDescription("Update a configured runner to the latest release.");
+            branch.AddCommand<RunnerPauseCommand>("pause").WithDescription("Drain a runner and keep it paused until resumed.");
+            branch.AddCommand<RunnerResumeCommand>("resume").WithDescription("Resume a paused runner or cancel a pending pause.");
         });
         config.AddCommand<DaemonCommand>("daemon").WithDescription("Run the supervisor headlessly.");
         config.AddCommand<StatusCommand>("status").WithDescription("Show daemon, runner and disk status.");
+        config.AddCommand<CleanCommand>("clean").WithDescription("Remove stale runner work and diagnostics; tool caches are preserved and supervised runners are skipped.");
         config.AddCommand<HistoryCommand>("history").WithDescription("Show recent runs.");
+        config.AddCommand<LogsCommand>("logs").WithDescription("Show the failed step and redacted logs for a GitHub workflow run.");
+        config.AddCommand<RerunCommand>("rerun").WithDescription("Rerun failed jobs in a GitHub workflow run.");
         config.AddCommand<StatsCommand>("stats").WithDescription("Show run statistics and saved minutes.");
         config.AddBranch("startup", branch =>
         {

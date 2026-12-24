@@ -140,6 +140,7 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             }
             await MoveAsync(temporary, profile.InstallDirectory, cancellationToken);
             installed = true;
+            await hooks.RefreshAsync(profile, cancellationToken);
             return release.Version;
         }
         catch
@@ -148,6 +149,11 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(workSource)!);
                 await MoveAsync(workDestination, workSource, CancellationToken.None);
+            }
+            if (installed && Directory.Exists(backup) && Directory.Exists(profile.InstallDirectory))
+            {
+                await DeleteAsync(profile.InstallDirectory);
+                installed = false;
             }
             if (Directory.Exists(backup) && !Directory.Exists(profile.InstallDirectory)) await MoveAsync(backup, profile.InstallDirectory, CancellationToken.None);
             throw;
@@ -161,6 +167,18 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
 
     private static Task MoveAsync(string source, string destination, CancellationToken cancellationToken) =>
         WindowsFileRetry.RunAsync(() => Directory.Move(source, destination), cancellationToken);
+
+    internal static Task DeleteEntryAsync(string path, CancellationToken cancellationToken) =>
+        WindowsFileRetry.RunAsync(() => Delete(path), cancellationToken);
+
+    internal static Task DeleteEmptyDirectoryAsync(string path, CancellationToken cancellationToken) =>
+        WindowsFileRetry.RunAsync(() =>
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReparsePoint) == 0 && (attributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(path, false);
+        }, cancellationToken);
 
     private static async Task DeleteAsync(string directory)
     {
