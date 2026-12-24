@@ -43,6 +43,8 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane daemon` | Supervise runners in the background | Yes (streams log entries) |
 | `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
+| `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts; a run ID shows all matching jobs | Yes |
+| `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | No |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
@@ -76,7 +78,7 @@ BuildPane supervises GitHub's unmodified runner and combines listener output, wo
 
 Use self-hosted runners only with private repositories you trust. Workflows execute with your account's permissions; public repositories can let pull-request contributors run code on your machine. See [Security](https://github.com/swigerb/BuildPane/blob/main/SECURITY.md) for warnings, credentials and redaction limits.
 
-Existing job hooks still run but can no longer block a job, because BuildPane's hooks always exit 0.
+Existing job hooks still run and their nonzero exit codes block jobs by default. BuildPane's own telemetry failures never block jobs. To ignore failures from chained hooks, set `"hooks": { "ignoreChainedHookExitCode": true }` in `config.json` (default: `false`). Changes apply when supervision starts or you run `buildpane runner update <runner>`.
 
 ## Real GitHub job tests
 
