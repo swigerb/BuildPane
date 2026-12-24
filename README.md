@@ -38,6 +38,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane init` | Set up a runner interactively | No |
 | `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | No |
 | `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | No |
+| `buildpane watch` (`H` history) | Select recent runs with arrows and Enter; Esc returns, X confirms rerunning failed jobs | No |
 | `buildpane runner list` | List configured runners | Yes |
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |

@@ -8,6 +8,24 @@ namespace BuildPane.Tests.Core;
 public sealed class SqliteRunHistoryStoreTests
 {
     [Fact]
+    public async Task Exact_id_query_loads_only_the_selected_excerpt()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-history-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var store = new SqliteRunHistoryStore(new AppPaths(root));
+            var first = new JobExecution { Id = Guid.NewGuid(), RunnerId = "r", JobName = "first", StartedAt = DateTimeOffset.UtcNow, Result = JobResult.Failed, RunId = 42, LogExcerpt = "selected" };
+            var second = first with { Id = Guid.NewGuid(), JobName = "second", LogExcerpt = "not selected" };
+            await store.SaveAsync(first, TestContext.Current.CancellationToken);
+            await store.SaveAsync(second, TestContext.Current.CancellationToken);
+            var job = Assert.Single(await store.QueryAsync(new() { Id = first.Id, IncludeExcerpt = true }, TestContext.Current.CancellationToken));
+            Assert.Equal("selected", job.LogExcerpt);
+            Assert.Null(Assert.Single(await store.QueryAsync(new() { Id = first.Id }, TestContext.Current.CancellationToken)).LogExcerpt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Failed_initialization_releases_the_connection()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));

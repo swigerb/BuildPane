@@ -5,10 +5,42 @@ namespace BuildPane.Cli.Dashboard;
 public sealed class HotkeyController(IKeyReader keys)
 {
     public bool QuitRequested { get; private set; }
+    public bool HistoryRequested => historyRequests.Count > 0;
+    public bool RerunRequested => rerunRequests.Count > 0;
+    public IReadOnlyList<Guid> HistoryRequests => historyRequests;
+    public IReadOnlyList<Guid> RerunRequests => rerunRequests;
+    private readonly List<Guid> historyRequests = [];
+    private readonly List<Guid> rerunRequests = [];
     public void ResetQuit() { QuitRequested = false; }
+    public void ResetHistoryRequests() { historyRequests.Clear(); rerunRequests.Clear(); }
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
     {
+        if (view.HistoryOpen)
+        {
+            view.SyncHistory(snapshot);
+            switch (key.Key)
+            {
+                case ConsoleKey.Escape: view.EscapeHistory(); return null;
+                case ConsoleKey.UpArrow: if (!view.HistoryConfirm) view.MoveHistory(snapshot, -1); return null;
+                case ConsoleKey.DownArrow: if (!view.HistoryConfirm) view.MoveHistory(snapshot, 1); return null;
+                case ConsoleKey.PageUp: if (view.HistorySelection is not null && !view.HistoryConfirm) view.MoveHistory(snapshot, -8); return null;
+                case ConsoleKey.PageDown: if (view.HistorySelection is not null && !view.HistoryConfirm) view.MoveHistory(snapshot, 8); return null;
+                case ConsoleKey.Enter:
+                    if (view.HistoryConfirm && view.HistorySelection is { } confirmed) { rerunRequests.Add(confirmed); view.SetHistoryConfirmation(false); return null; }
+                    if (view.SelectHistory(snapshot) is { } selected) historyRequests.Add(selected.Id);
+                    return null;
+            }
+            if (char.ToUpperInvariant(key.KeyChar) == 'H') { view.ToggleHistory(); return null; }
+            if (char.ToUpperInvariant(key.KeyChar) == 'X' && view.HistorySelection is not null && !view.HistoryConfirm)
+            {
+                view.SetHistoryConfirmation(true);
+                return null;
+            }
+            if (char.ToUpperInvariant(key.KeyChar) == 'Y' && view.HistoryConfirm && view.HistorySelection is { } selection)
+            { rerunRequests.Add(selection); view.SetHistoryConfirmation(false); return null; }
+            if (char.ToUpperInvariant(key.KeyChar) == 'N' && view.HistoryConfirm) { view.SetHistoryConfirmation(false); return null; }
+        }
         switch (key.Key)
         {
             case ConsoleKey.UpArrow:
