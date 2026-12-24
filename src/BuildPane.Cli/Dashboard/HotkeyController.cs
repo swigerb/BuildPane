@@ -9,6 +9,24 @@ public sealed class HotkeyController(IKeyReader keys)
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
     {
+        switch (key.Key)
+        {
+            case ConsoleKey.UpArrow:
+                if (view.Paused) view.Logs.Scroll(1);
+                return null;
+            case ConsoleKey.DownArrow:
+                if (view.Paused) view.Logs.Scroll(-1);
+                return null;
+            case ConsoleKey.PageUp:
+                if (view.Paused) view.Logs.ScrollPage(1);
+                return null;
+            case ConsoleKey.PageDown:
+                if (view.Paused) view.Logs.ScrollPage(-1);
+                return null;
+            case ConsoleKey.End:
+                view.GoLive();
+                return null;
+        }
         switch (char.ToUpperInvariant(key.KeyChar))
         {
             case 'Q':
@@ -31,6 +49,11 @@ public sealed class HotkeyController(IKeyReader keys)
                 return null;
             case 'R':
                 RunnerState? runner = view.FocusedRunner(snapshot);
+                if (snapshot.Runners.Count > 1 && view.LogRunner(snapshot) is null)
+                {
+                    view.SetNotice("Select a runner with N before restarting.");
+                    return null;
+                }
                 if (runner is null)
                 {
                     view.SetNotice("No runner selected.");

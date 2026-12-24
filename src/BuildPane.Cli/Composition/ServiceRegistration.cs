@@ -55,7 +55,8 @@ public static class ServiceRegistration
         services.AddSingleton<IStartupManager>(sp => StartupManagerFactory.Create(sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<LaunchCommand>()));
         services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
-            sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
+            sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>()));
         services.AddSingleton<SupervisionHost>();
         services.AddSingleton<ShutdownSignals>();
         services.AddSingleton<DaemonLauncher>();

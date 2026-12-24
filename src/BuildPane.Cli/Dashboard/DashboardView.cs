@@ -14,8 +14,8 @@ public static class DashboardView
         snapshot = snapshot with { CapturedAt = now };
         view.StampNotice(now);
         view.ExpireNotice(now);
-        int headerHeight = Math.Min(3, height);
-        int footerHeight = height > 3 ? 1 : 0;
+        int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
+        int footerHeight = height > headerHeight ? 1 : 0;
         int remaining = height - headerHeight - footerHeight;
         int logHeight = remaining >= 8
             ? width < 75 ? Math.Min(7, remaining - 5) : width < 120 ? Math.Min(11, remaining - 5)
@@ -44,13 +44,13 @@ public static class DashboardView
             }
             else
             {
-                main.Update(JobPane.Render(snapshot, view, mainHeight, true));
+                main.Update(JobPane.Render(snapshot, view, mainHeight, true, width));
             }
             rows.Add(main.Size(mainHeight));
         }
         if (logHeight > 0)
         {
-            rows.Add(new Layout("logs", LogPane.Render(view, logHeight)).Size(logHeight));
+            rows.Add(new Layout("logs", LogPane.Render(view, logHeight, view.LogRunner(snapshot), width)).Size(logHeight));
         }
         if (footerHeight > 0)
         {
