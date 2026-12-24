@@ -17,9 +17,18 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public void ExpireNotice(DateTimeOffset now) { if (noticeUntil is not null && now >= noticeUntil) { Notice = null; noticeUntil = null; } }
     public LogBuffer Logs { get; } = new(logBufferLines);
 
+    public RunnerState? LogRunner(DashboardSnapshot snapshot)
+    {
+        if (snapshot.Runners.Count == 1) return snapshot.Runners[0];
+        if (FocusedRunnerId is not null) return snapshot.Runners.FirstOrDefault(runner => runner.RunnerId == FocusedRunnerId);
+        return null;
+    }
+
     public RunnerState? FocusedRunner(DashboardSnapshot snapshot)
     {
         return snapshot.Runners.FirstOrDefault(runner => runner.RunnerId == FocusedRunnerId)
+            ?? snapshot.Runners.FirstOrDefault(runner => runner.Status is RunnerStatus.Busy or RunnerStatus.Draining && runner.CurrentJob is not null)
+            ?? snapshot.Runners.FirstOrDefault(runner => runner.Status is RunnerStatus.Busy or RunnerStatus.Draining)
             ?? (snapshot.Runners.Count > 0 ? snapshot.Runners[0] : null);
     }
 
@@ -34,6 +43,12 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         Logs.SetPaused(Paused);
     }
 
+    public void GoLive()
+    {
+        Paused = false;
+        Logs.GoLive();
+    }
+
     public void ToggleFilter()
     {
         WarningsOnly = !WarningsOnly;
@@ -45,12 +60,20 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
 
     public void CycleRunner(DashboardSnapshot snapshot)
     {
-        if (snapshot.Runners.Count == 0)
+        if (snapshot.Runners.Count <= 1)
         {
+            FocusedRunnerId = null;
+            Logs.SetRunner(null);
             return;
         }
 
-        int index = FocusedRunnerId is null ? 0 : -1;
+        if (FocusedRunnerId is null)
+        {
+            FocusedRunnerId = snapshot.Runners[0].RunnerId;
+            Logs.SetRunner(FocusedRunnerId);
+            return;
+        }
+        int index = -1;
         for (int i = 0; i < snapshot.Runners.Count; i++)
         {
             if (snapshot.Runners[i].RunnerId == FocusedRunnerId)
@@ -60,6 +83,8 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
             }
         }
 
-        FocusedRunnerId = snapshot.Runners[(index + 1) % snapshot.Runners.Count].RunnerId;
+        FocusedRunnerId = index < 0 ? snapshot.Runners[0].RunnerId
+            : index + 1 == snapshot.Runners.Count ? null : snapshot.Runners[index + 1].RunnerId;
+        Logs.SetRunner(FocusedRunnerId);
     }
 }

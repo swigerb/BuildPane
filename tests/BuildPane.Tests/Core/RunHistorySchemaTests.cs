@@ -20,12 +20,13 @@ public sealed class RunHistorySchemaTests : IDisposable
 
     public void Dispose() => Directory.Delete(root, true);
 
-    [Fact]
-    public async Task Version_1_is_migrated_with_its_runs_by_several_stores_at_once()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Version_1_is_migrated_with_its_runs_by_several_stores_at_once(bool wal)
     {
         // The schema exactly as version 1 created it.
-        await ExecuteAsync("""
-            PRAGMA journal_mode=WAL;
+        await ExecuteAsync((wal ? "PRAGMA journal_mode=WAL;" : "PRAGMA journal_mode=DELETE;") + """
             CREATE TABLE runs (id TEXT PRIMARY KEY, runner TEXT NOT NULL, name TEXT NOT NULL, started INTEGER NOT NULL,
             completed INTEGER, result INTEGER NOT NULL, repository TEXT, workflow TEXT, jobkey TEXT, runid INTEGER, runnumber INTEGER,
             branch TEXT, sha TEXT, actor TEXT, visibility INTEGER NOT NULL, billable INTEGER, equivalent TEXT);
@@ -36,10 +37,16 @@ public sealed class RunHistorySchemaTests : IDisposable
             INSERT INTO runs VALUES ('{Guid.NewGuid()}','r','build',{Start.UtcTicks},{Start.AddMinutes(2).UtcTicks},{(int)JobResult.Failed},
             'o/r','ci','build',7,1,'main','abc','me',{(int)RepositoryVisibility.Private},2,'3.34');
             """);
+        Assert.Equal(wal ? "wal" : "delete", await ExecuteAsync("PRAGMA journal_mode"));
         SqliteRunHistoryStore[] stores = [.. Enumerable.Range(0, 6).Select(_ => new SqliteRunHistoryStore(paths))];
         try
         {
-            var results = await Task.WhenAll(stores.Select(store => Task.Run(() => store.QueryAsync(new() { RunId = 7, IncludeExcerpt = true }, cancel), cancel)));
+            using var start = new Barrier(stores.Length);
+            var results = await Task.WhenAll(stores.Select(store => Task.Run(() =>
+            {
+                start.SignalAndWait(cancel);
+                return store.QueryAsync(new() { RunId = 7, IncludeExcerpt = true }, cancel);
+            }, cancel)));
             foreach (var result in results)
             {
                 JobExecution job = Assert.Single(result);
@@ -54,6 +61,36 @@ public sealed class RunHistorySchemaTests : IDisposable
             }
         }
         finally { foreach (var store in stores) store.Dispose(); }
+        Assert.Equal(2L, await ExecuteAsync("PRAGMA user_version"));
+        Assert.Equal("wal", await ExecuteAsync("PRAGMA journal_mode"));
+    }
+
+    [Fact]
+    public async Task A_reader_blocking_the_journal_change_can_be_released_or_cancelled()
+    {
+        await ExecuteAsync("""
+            CREATE TABLE runs (id TEXT PRIMARY KEY, runner TEXT NOT NULL, name TEXT NOT NULL, started INTEGER NOT NULL,
+            completed INTEGER, result INTEGER NOT NULL, repository TEXT, workflow TEXT, jobkey TEXT, runid INTEGER, runnumber INTEGER,
+            branch TEXT, sha TEXT, actor TEXT, visibility INTEGER NOT NULL, billable INTEGER, equivalent TEXT);
+            PRAGMA user_version=1;
+            """);
+        await using var reader = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = paths.DatabaseFile, Pooling = false }.ToString());
+        await reader.OpenAsync(cancel);
+        await using var transaction = reader.BeginTransaction();
+        await using var read = reader.CreateCommand();
+        read.Transaction = transaction;
+        read.CommandText = "SELECT COUNT(*) FROM runs";
+        await read.ExecuteScalarAsync(cancel);
+        using var store = new SqliteRunHistoryStore(paths);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        Task<IReadOnlyList<JobExecution>> migration = store.QueryAsync(new(), cancellation.Token);
+        await Task.Delay(TimeSpan.FromMilliseconds(1400), cancel);
+        Assert.False(migration.IsCompleted);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => migration.WaitAsync(TimeSpan.FromSeconds(5), cancel));
+        Assert.Equal(1L, await ExecuteAsync("PRAGMA user_version"));
+        await transaction.RollbackAsync(cancel);
+        Assert.Empty(await store.QueryAsync(new(), cancel));
         Assert.Equal(2L, await ExecuteAsync("PRAGMA user_version"));
     }
 
