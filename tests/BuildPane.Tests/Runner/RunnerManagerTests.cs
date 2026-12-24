@@ -32,8 +32,10 @@ public sealed class RunnerManagerTests
                 Assert.NotNull(lease);
                 Assert.Null(other.TryAcquireRunner(profile));
             }
-            var manager = new RunnerManager(config, downloader, new Registrar(), new GitHub(), new Hooks(), lockService, paths);
+            var hooks = new Hooks();
+            var manager = new RunnerManager(config, downloader, new Registrar(), new GitHub(), hooks, lockService, paths);
             Assert.Equal("2.0.0", await manager.UpdateAsync("r", cancellationToken: TestContext.Current.CancellationToken));
+            Assert.True(hooks.Refreshed);
             Assert.Equal("registered", File.ReadAllText(Path.Combine(profile.InstallDirectory, ".runner")));
             Assert.True(File.Exists(Path.Combine(profile.InstallDirectory, "new")));
             await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
@@ -116,6 +118,26 @@ public sealed class RunnerManagerTests
                 Assert.Equal(file, File.ReadAllText(Path.Combine(profile.InstallDirectory, file)));
             Assert.Equal("work", File.ReadAllText(Path.Combine(profile.InstallDirectory, work, "keep")));
             Assert.DoesNotContain(Directory.GetDirectories(root), path => path.Contains(".backup-", StringComparison.Ordinal) || path.Contains(".temp-", StringComparison.Ordinal));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Failed_hook_refresh_rolls_back_the_updated_runner()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            File.WriteAllText(Path.Combine(profile.InstallDirectory, "original"), "keep");
+            await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
+            var manager = new RunnerManager(config, new Downloader(), new Registrar(), new GitHub(), new Hooks { FailRefresh = true }, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+            await Assert.ThrowsAsync<BuildPaneException>(() => manager.UpdateAsync("r", cancellationToken: TestContext.Current.CancellationToken));
+            Assert.True(File.Exists(Path.Combine(profile.InstallDirectory, "original")));
+            Assert.False(File.Exists(Path.Combine(profile.InstallDirectory, "new")));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
@@ -494,6 +516,8 @@ public sealed class RunnerManagerTests
     {
         public bool Cancel { get; init; }
         public bool Fail { get; init; }
+        public bool FailRefresh { get; init; }
+        public bool Refreshed { get; private set; }
         public HookInstallState State { get; private set; } = HookInstallState.Installed;
         public Action? OnUninstall { get; set; }
         public CancellationTokenSource Cancellation { get; } = new();
@@ -510,6 +534,12 @@ public sealed class RunnerManagerTests
             return Task.CompletedTask;
         }
         public Task<HookStatus> GetStatusAsync(RunnerProfile profile, CancellationToken cancellationToken = default) => Task.FromResult(new HookStatus(State));
+        public Task<HookStatus> RefreshAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
+        {
+            Refreshed = true;
+            if (FailRefresh) throw new BuildPaneException("hook refresh failed");
+            return GetStatusAsync(profile, cancellationToken);
+        }
     }
 
     [Fact]

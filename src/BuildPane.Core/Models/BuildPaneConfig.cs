@@ -7,6 +7,12 @@ public sealed record BuildPaneConfig
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public IReadOnlyList<RunnerProfile> Runners { get; init; } = [];
     public BuildPaneSettings Settings { get; init; } = new();
+    public HookSettings Hooks { get; init; } = new();
+}
+
+public sealed record HookSettings
+{
+    public bool IgnoreChainedHookExitCode { get; init; }
 }
 
 public sealed record BuildPaneSettings

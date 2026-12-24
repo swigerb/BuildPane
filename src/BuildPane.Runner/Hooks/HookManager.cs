@@ -4,14 +4,16 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Runner.Hooks;
 
-public sealed class HookManager(IAppPaths paths, IProcessRunner processes) : IHookManager
+public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConfigStore? config = null) : IHookManager
 {
     public async Task<HookStatus> InstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
     {
+        bool ignore = await IgnoreAsync(cancellationToken);
         HookStatus current = await GetStatusAsync(profile, cancellationToken);
         if (current.State == HookInstallState.Installed) return current;
         if (current.State == HookInstallState.Overridden) return current;
         if (current.State == HookInstallState.Unsupported) return current;
+        if (current.State is HookInstallState.Outdated or HookInstallState.Damaged) return await RefreshAsync(profile, cancellationToken);
         string directory = Path.Combine(paths.HooksDirectory, profile.Id);
         string queue = Path.Combine(paths.EventsDirectory, profile.Id);
         if (directory.Any(char.IsWhiteSpace) || directory.Contains('\'') || directory.Contains('"') || queue.Any(char.IsWhiteSpace) || queue.Contains('\'') || queue.Contains('"'))
@@ -44,8 +46,8 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes) : IHo
         else WriteSaved(saved, started, completed);
         string startScript = Path.Combine(directory, "job-started" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
         string endScript = Path.Combine(directory, "job-completed" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
-        File.WriteAllText(startScript, HookScripts.Script(profile, queue, HookEventKind.JobStarted, started));
-        File.WriteAllText(endScript, HookScripts.Script(profile, queue, HookEventKind.JobCompleted, completed));
+        await WriteScriptAsync(startScript, HookScripts.Script(profile, queue, HookEventKind.JobStarted, started, ignore), cancellationToken);
+        await WriteScriptAsync(endScript, HookScripts.Script(profile, queue, HookEventKind.JobCompleted, completed, ignore), cancellationToken);
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(startScript, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -54,15 +56,39 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes) : IHo
         lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Started, startScript);
         lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Completed, endScript);
         await RunnerEnvFile.WriteAsync(profile.InstallDirectory, lines, cancellationToken);
-        return new(HookInstallState.Installed, started is not null || completed is not null, started is not null || completed is not null ? "Existing hooks are chained; their failures no longer block jobs." : null);
+        return new(HookInstallState.Installed, started is not null || completed is not null, Policy(started is not null || completed is not null, ignore));
+    }
+
+    public async Task<HookStatus> RefreshAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
+    {
+        HookStatus current = await GetStatusAsync(profile, cancellationToken);
+        string saved = State(profile);
+        if (current.State is HookInstallState.NotInstalled or HookInstallState.Unsupported or HookInstallState.Installed || !File.Exists(saved)) return current;
+        (string? started, string? completed) = ReadSaved(saved);
+        string queue = Path.Combine(paths.EventsDirectory, profile.Id);
+        string[] lines = RunnerEnvFile.Read(profile.InstallDirectory);
+        bool ignore = await IgnoreAsync(cancellationToken);
+        foreach ((HookEventKind kind, string key, string? original) in new[] { (HookEventKind.JobStarted, RunnerEnvFile.Started, started), (HookEventKind.JobCompleted, RunnerEnvFile.Completed, completed) })
+        {
+            string script = Path.Combine(paths.HooksDirectory, profile.Id, kind == HookEventKind.JobStarted ? "job-started" : "job-completed");
+            script += OperatingSystem.IsWindows() ? ".ps1" : ".sh";
+            if (RunnerEnvFile.Get(lines, key) != script || !File.Exists(script)) continue;
+            string contents = File.ReadAllText(script);
+            if (!IsOwned(contents, profile, queue, kind, original)) continue;
+            if (contents == HookScripts.Script(profile, queue, kind, original, ignore)) continue;
+            await WriteScriptAsync(script, HookScripts.Script(profile, queue, kind, original, ignore), cancellationToken);
+        }
+        return await GetStatusAsync(profile, cancellationToken);
     }
 
     public async Task UninstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
     {
         string saved = State(profile);
+        string? oldStart = null, oldEnd = null;
         if (File.Exists(saved))
         {
             (string? started, string? completed) = ReadSaved(saved);
+            oldStart = started; oldEnd = completed;
             string[] lines = RunnerEnvFile.Read(profile.InstallDirectory);
             string startScript = Path.Combine(paths.HooksDirectory, profile.Id, "job-started" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
             string endScript = Path.Combine(paths.HooksDirectory, profile.Id, "job-completed" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
@@ -72,27 +98,64 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes) : IHo
             File.Delete(saved);
         }
         string directory = Path.Combine(paths.HooksDirectory, profile.Id);
-        if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        if (Directory.Exists(directory))
+        {
+            string queue = Path.Combine(paths.EventsDirectory, profile.Id);
+            foreach ((string name, HookEventKind kind, string? original) in new[] { ("job-started", HookEventKind.JobStarted, oldStart), ("job-completed", HookEventKind.JobCompleted, oldEnd) })
+            {
+                string script = Path.Combine(directory, name + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
+                if (File.Exists(script) && IsOwned(File.ReadAllText(script), profile, queue, kind, original)) File.Delete(script);
+            }
+            if (!Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory);
+        }
     }
 
-    public Task<HookStatus> GetStatusAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
+    public async Task<HookStatus> GetStatusAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
     {
         string[] lines = RunnerEnvFile.Read(profile.InstallDirectory);
         string startScript = Path.Combine(paths.HooksDirectory, profile.Id, "job-started" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
         string endScript = Path.Combine(paths.HooksDirectory, profile.Id, "job-completed" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
         string? started = RunnerEnvFile.Get(lines, RunnerEnvFile.Started), completed = RunnerEnvFile.Get(lines, RunnerEnvFile.Completed);
         string saved = State(profile);
-        if (started is null && completed is null) return Task.FromResult(new HookStatus(HookInstallState.NotInstalled));
+        if (started is null && completed is null) return new(HookInstallState.NotInstalled);
         if (started != startScript || completed != endScript)
-            return Task.FromResult(new HookStatus(File.Exists(saved) ? HookInstallState.Overridden : HookInstallState.NotInstalled));
-        if (!File.Exists(startScript) || !File.Exists(endScript)) return Task.FromResult(new HookStatus(HookInstallState.Damaged));
+            return new(File.Exists(saved) ? HookInstallState.Overridden : HookInstallState.NotInstalled);
         (string? oldStart, string? oldEnd) = File.Exists(saved) ? ReadSaved(saved) : (null, null);
         bool chained = oldStart is not null || oldEnd is not null;
+        if (!File.Exists(startScript) || !File.Exists(endScript)) return new(HookInstallState.Damaged, chained);
         string queue = Path.Combine(paths.EventsDirectory, profile.Id);
-        if (File.ReadAllText(startScript) != HookScripts.Script(profile, queue, HookEventKind.JobStarted, oldStart) ||
-            File.ReadAllText(endScript) != HookScripts.Script(profile, queue, HookEventKind.JobCompleted, oldEnd))
-            return Task.FromResult(new HookStatus(HookInstallState.Damaged, chained));
-        return Task.FromResult(new HookStatus(HookInstallState.Installed, chained, chained ? "Existing hooks are chained; their failures no longer block jobs." : null));
+        bool ignore = await IgnoreAsync(cancellationToken);
+        string start = File.ReadAllText(startScript), end = File.ReadAllText(endScript);
+        if (!IsOwned(start, profile, queue, HookEventKind.JobStarted, oldStart) || !IsOwned(end, profile, queue, HookEventKind.JobCompleted, oldEnd))
+            return new(HookInstallState.Damaged, chained);
+        if (start != HookScripts.Script(profile, queue, HookEventKind.JobStarted, oldStart, ignore) ||
+            end != HookScripts.Script(profile, queue, HookEventKind.JobCompleted, oldEnd, ignore))
+            return new(HookInstallState.Outdated, chained, ("BuildPane-owned hook scripts are outdated and will be refreshed before supervision starts. " + Policy(chained, ignore)).TrimEnd());
+        return new(HookInstallState.Installed, chained, Policy(chained, ignore));
+    }
+
+    private async Task<bool> IgnoreAsync(CancellationToken cancellationToken) =>
+        config is not null && (await config.LoadAsync(cancellationToken)).Hooks.IgnoreChainedHookExitCode;
+
+    private static bool IsOwned(string contents, RunnerProfile profile, string queue, HookEventKind kind, string? original) =>
+        contents == HookScripts.Script(profile, queue, kind, original, legacy: true) ||
+        contents == HookScripts.Script(profile, queue, kind, original) ||
+        contents == HookScripts.Script(profile, queue, kind, original, true);
+
+    private static string? Policy(bool chained, bool ignore) => chained
+        ? ignore ? "Existing hooks are chained; their failures are ignored (hooks.ignoreChainedHookExitCode=true)." : "Existing hooks are chained; their failures block jobs (hooks.ignoreChainedHookExitCode=false)."
+        : null;
+
+    private static async Task WriteScriptAsync(string script, string contents, CancellationToken cancellationToken)
+    {
+        string temporary = script + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temporary, contents, cancellationToken);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            await BuildPane.Runner.Provisioning.WindowsFileRetry.RunAsync(() => File.Move(temporary, script, true), cancellationToken);
+        }
+        finally { if (File.Exists(temporary)) await BuildPane.Runner.Provisioning.WindowsFileRetry.RunAsync(() => File.Delete(temporary), CancellationToken.None); }
     }
 
     private string State(RunnerProfile profile) => Path.Combine(paths.StateDirectory, profile.Id + ".hooks.json");
