@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 string? scenario = Environment.GetEnvironmentVariable("FAKE_LISTENER_SCENARIO");
@@ -11,6 +12,34 @@ bool secondJob = false;
 string? secondFile = Environment.GetEnvironmentVariable("FAKE_LISTENER_SECOND_FILE");
 hold = Environment.GetEnvironmentVariable("FAKE_LISTENER_HOLD") == "1";
 if (int.TryParse(Environment.GetEnvironmentVariable("FAKE_LISTENER_EXIT_CODE"), CultureInfo.InvariantCulture, out int environmentExit)) exitOverride = environmentExit;
+
+if (args is ["--terminal"])
+{
+    Console.WriteLine("TERMINAL READY");
+    Console.Out.Flush();
+    while (true)
+    {
+        ConsoleKeyInfo key = Console.ReadKey(true);
+        int width = Console.WindowWidth, height = Console.WindowHeight;
+        if (!OperatingSystem.IsWindows())
+        {
+            var start = new ProcessStartInfo("stty") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add("size");
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start stty.");
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new InvalidOperationException($"stty size exited {process.ExitCode}: {await error}");
+            string[] dimensions = (await output).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (dimensions.Length != 2 || !int.TryParse(dimensions[0], CultureInfo.InvariantCulture, out height) ||
+                !int.TryParse(dimensions[1], CultureInfo.InvariantCulture, out width)) throw new InvalidOperationException("Invalid stty size output.");
+        }
+        Console.WriteLine($"KEY:{key.KeyChar}:{width}x{height}");
+        Console.Out.Flush();
+        if (key.KeyChar == 'q') return 0;
+    }
+
+}
 
 if (args.Length == 0 || args[0] != "run")
 {
@@ -80,7 +109,10 @@ void Mark(string name)
 {
     if (stateDirectory is not null)
     {
-        File.WriteAllText(Path.Combine(stateDirectory, name), Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        using var file = new FileStream(Path.Combine(stateDirectory, name), FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        byte[] value = System.Text.Encoding.UTF8.GetBytes(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        file.Write(value);
+        file.SetLength(value.Length);
     }
 }
 
@@ -106,6 +138,7 @@ void Complete(string result)
 }
 
 Emit("Current runner version: '2.339.1'", timestamp: false);
+Mark("pid-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
 if (scenario != "registration-create-failed")
 {
     Emit("Listening for Jobs");
