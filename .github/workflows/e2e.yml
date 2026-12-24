@@ -1,0 +1,48 @@
+name: Real GitHub jobs
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 8 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Real jobs (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Check opt-in configuration
+        id: configuration
+        env:
+          E2E_TOKEN: ${{ secrets.E2E_TOKEN }}
+          E2E_REPOSITORY: ${{ vars.E2E_REPOSITORY }}
+        shell: bash
+        run: |
+          if [[ -z "$E2E_TOKEN" || -z "$E2E_REPOSITORY" ]]; then
+            echo "::warning::Real GitHub jobs did not run: configure the E2E_TOKEN secret and E2E_REPOSITORY variable."
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.configuration.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: steps.configuration.outputs.enabled == 'true'
+        with:
+          global-json-file: global.json
+      - name: Build
+        if: steps.configuration.outputs.enabled == 'true'
+        run: dotnet build BuildPane.slnx --configuration Release --warnaserror
+      - name: Run real jobs
+        if: steps.configuration.outputs.enabled == 'true'
+        env:
+          BUILDPANE_E2E_REPOSITORY: ${{ vars.E2E_REPOSITORY }}
+          BUILDPANE_E2E_TOKEN: ${{ secrets.E2E_TOKEN }}
+        run: dotnet test --project tests/BuildPane.Tests --configuration Release --no-build --filter-class BuildPane.Tests.EndToEnd.RealGitHubJobsTests
