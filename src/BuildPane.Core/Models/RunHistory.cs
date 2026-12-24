@@ -2,6 +2,7 @@ namespace BuildPane.Core.Models;
 
 public sealed record RunHistoryQuery
 {
+    public Guid? Id { get; init; }
     public DateTimeOffset? Since { get; init; }
     public string? Repository { get; init; }
     public string? RunnerId { get; init; }

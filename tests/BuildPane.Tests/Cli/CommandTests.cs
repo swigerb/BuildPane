@@ -92,6 +92,7 @@ public sealed class CommandTests
         Assert.Equal(0, root.ExitCode);
         var watch = await setup.Tester.RunAsync(["watch", "--no-tui"], TestContext.Current.CancellationToken);
         Assert.Equal(0, watch.ExitCode);
+        Assert.Null(setup.History.Query);
         var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
         var canceled = await setup.Tester.RunAsync(["watch", "--no-tui"], cancellation.Token);

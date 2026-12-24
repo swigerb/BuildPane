@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using BuildPane.Cli.Commands;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using Spectre.Console;
@@ -6,7 +7,8 @@ using Spectre.Console.Rendering;
 
 namespace BuildPane.Cli.Dashboard;
 
-public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000)
+public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000,
+    IRunHistoryStore? history = null, RerunService? rerun = null)
 {
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
@@ -17,6 +19,8 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         var logs = Channel.CreateBounded<LogEntry>(new BoundedChannelOptions(logBufferLines) { FullMode = BoundedChannelFullMode.DropOldest });
         Task reader = ReadLogsAsync(logs.Writer, linked.Token);
         var commands = new List<(DashboardCommand Request, Task<DashboardCommandResult> Task)>();
+        Task? historyTask = null;
+        Task? rerunTask = null;
         bool quitSent = false;
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
@@ -33,6 +37,33 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     {
                         commands.Add(Send(command, linked.Token));
                     }
+                    if (hotkeys.HistoryRequested)
+                    {
+                        JobExecution? selected = source.Current.RecentRuns.ElementAtOrDefault(view.HistoryIndex);
+                        if (selected is not null)
+                        {
+                            if (history is null) view.SetHistoryDetail(selected.Id, selected);
+                            else
+                            {
+                                historyTask = LoadHistoryAsync(selected, linked.Token);
+                            }
+                        }
+                    }
+                    if (hotkeys.RerunRequested)
+                    {
+                        view.SetHistoryConfirmation(false);
+                        JobExecution? selected = view.HistoryDetail ?? source.Current.RecentRuns.ElementAtOrDefault(view.HistoryIndex);
+                        if (selected?.RunId is not long run) view.SetHistoryAction("This run has no GitHub run ID.");
+                        else if (rerun is null) view.SetHistoryAction("Rerun is unavailable.");
+                        else if (rerunTask is null || rerunTask.IsCompleted)
+                        {
+                            view.SetHistoryAction("Requesting rerun of failed jobs...");
+                            rerunTask = RerunAsync(run, linked.Token);
+                        }
+                    }
+                    hotkeys.ResetHistoryRequests();
+                    if (historyTask is { IsCompleted: true }) { await historyTask; historyTask = null; }
+                    if (rerunTask is { IsCompleted: true }) { await rerunTask; rerunTask = null; }
                     while (logs.Reader.TryRead(out LogEntry? entry))
                     {
                         view.Logs.Add(entry);
@@ -110,6 +141,34 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             catch (Exception) when (reader.IsFaulted) { }
         }
         return completion.IsCompleted ? await completion : null;
+
+        async Task LoadHistoryAsync(JobExecution selected, CancellationToken token)
+        {
+            try
+            {
+                var jobs = await Task.Run(() => history!.QueryAsync(new() { Id = selected.Id, Limit = 1, IncludeExcerpt = true }, token), token);
+                view.SetHistoryDetail(selected.Id, jobs.Count == 0 ? null : jobs[0], jobs.Count == 0 ? "No history is available for this run." : null);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
+            {
+                view.SetHistoryDetail(selected.Id, null, "Could not load run history: " + exception.Message);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        async Task RerunAsync(long run, CancellationToken token)
+        {
+            try
+            {
+                await Task.Run(() => rerun!.RerunAsync(run, token), token);
+                view.SetHistoryAction("Requested rerun of failed jobs.");
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
+            {
+                view.SetHistoryAction(exception.Message);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
 
         (DashboardCommand, Task<DashboardCommandResult>) Send(DashboardCommand command, CancellationToken token)
         {

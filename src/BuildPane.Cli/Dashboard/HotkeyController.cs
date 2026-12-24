@@ -5,10 +5,36 @@ namespace BuildPane.Cli.Dashboard;
 public sealed class HotkeyController(IKeyReader keys)
 {
     public bool QuitRequested { get; private set; }
+    public bool HistoryRequested { get; private set; }
+    public bool RerunRequested { get; private set; }
     public void ResetQuit() { QuitRequested = false; }
+    public void ResetHistoryRequests() { HistoryRequested = false; RerunRequested = false; }
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
     {
+        if (view.HistoryOpen)
+        {
+            switch (key.Key)
+            {
+                case ConsoleKey.Escape: view.EscapeHistory(); return null;
+                case ConsoleKey.UpArrow: if (!view.HistoryConfirm) view.MoveHistory(snapshot, -1); return null;
+                case ConsoleKey.DownArrow: if (!view.HistoryConfirm) view.MoveHistory(snapshot, 1); return null;
+                case ConsoleKey.PageUp: if (view.HistorySelection is not null && !view.HistoryConfirm) view.MoveHistory(snapshot, -8); return null;
+                case ConsoleKey.PageDown: if (view.HistorySelection is not null && !view.HistoryConfirm) view.MoveHistory(snapshot, 8); return null;
+                case ConsoleKey.Enter:
+                    if (view.HistoryConfirm) { RerunRequested = true; return null; }
+                    if (view.SelectHistory(snapshot) is not null) HistoryRequested = true;
+                    return null;
+            }
+            if (char.ToUpperInvariant(key.KeyChar) == 'H') { view.ToggleHistory(); return null; }
+            if (char.ToUpperInvariant(key.KeyChar) == 'X' && view.HistorySelection is not null && !view.HistoryConfirm)
+            {
+                view.SetHistoryConfirmation(true);
+                return null;
+            }
+            if (char.ToUpperInvariant(key.KeyChar) == 'Y' && view.HistoryConfirm) { RerunRequested = true; return null; }
+            if (char.ToUpperInvariant(key.KeyChar) == 'N' && view.HistoryConfirm) { view.SetHistoryConfirmation(false); return null; }
+        }
         switch (key.Key)
         {
             case ConsoleKey.UpArrow:
@@ -70,7 +96,7 @@ public sealed class HotkeyController(IKeyReader keys)
                 return null;
             case 'D':
                 RunnerState? target = view.FocusedRunner(snapshot);
-                if (snapshot.Runners.Count > 1 && view.FocusedRunnerId is null)
+                if (snapshot.Runners.Count > 1 && view.LogRunner(snapshot) is null)
                 {
                     view.SetNotice("Select a runner with N before pausing or resuming.");
                     return null;
