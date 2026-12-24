@@ -6,15 +6,15 @@ using Spectre.Console.Rendering;
 
 namespace BuildPane.Cli.Dashboard;
 
-public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time)
+public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000)
 {
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
-        var view = new DashboardViewState { Mode = source.Mode };
+        var view = new DashboardViewState(logBufferLines) { Mode = source.Mode };
         var hotkeys = new HotkeyController(keys);
         using var frameTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(200), time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var logs = Channel.CreateBounded<LogEntry>(new BoundedChannelOptions(2000) { FullMode = BoundedChannelFullMode.DropOldest });
+        var logs = Channel.CreateBounded<LogEntry>(new BoundedChannelOptions(logBufferLines) { FullMode = BoundedChannelFullMode.DropOldest });
         Task reader = ReadLogsAsync(logs.Writer, linked.Token);
         var commands = new List<(DashboardCommand Request, Task<DashboardCommandResult> Task)>();
         bool quitSent = false;

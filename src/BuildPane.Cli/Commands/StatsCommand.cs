@@ -10,7 +10,7 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
 {
     protected override async Task<int> RunAsync(HistorySettings settings, CancellationToken cancellationToken)
     {
-        var summary = await history.SummarizeAsync(HistoryCommand.Query(settings), cancellationToken);
+        var summary = await history.SummarizeAsync(HistoryCommand.Query(settings, int.MaxValue), cancellationToken);
         if (settings.Json) Output.Json(summary);
         else
         {
@@ -19,7 +19,7 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
                 CommandHelpers.Duration(summary.AverageDuration), summary.LinuxEquivalentMinutesSaved.ToString("0.##") }]);
             if (summary.TotalRuns > 0)
             {
-                Output.Line("Run results (percent of all runs):");
+                Output.Line(settings.Limit is null ? "Run results (percent of all runs):" : "Run results (percent of selected runs):");
                 var chart = new BarChart().Width(Math.Max(10, Math.Min(60, Output.Console.Profile.Width - 4)));
                 chart.AddItem($"Succeeded ({Rate(summary.Succeeded, summary.TotalRuns)})", summary.Succeeded, Color.Green);
                 chart.AddItem($"Failed ({Rate(summary.Failed, summary.TotalRuns)})", summary.Failed, Color.Red);

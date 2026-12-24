@@ -6,6 +6,7 @@ using BuildPane.Cli.Composition;
 using BuildPane.Cli.Doctor;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Configuration;
+using BuildPane.Core.History;
 using BuildPane.Core.Logging;
 using BuildPane.Core.Models;
 using BuildPane.Core.Redaction;
@@ -300,6 +301,56 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Stats_passes_limit_and_filters_to_history()
+    {
+        var setup = new Setup();
+        var result = await setup.Tester.RunAsync(["stats", "--limit", "2", "--repo", "octo/api", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(2, setup.History.SummaryQuery!.Limit);
+        Assert.Equal("octo/api", setup.History.SummaryQuery.Repository);
+        using var json = JsonDocument.Parse(setup.Console.Output);
+        Assert.Equal(1, json.RootElement.GetProperty("totalRuns").GetInt32());
+    }
+
+    [Fact]
+    public async Task Plain_stats_counts_more_than_fifty_saved_runs_in_table_and_json_but_history_defaults_to_fifty()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            using var history = new SqliteRunHistoryStore(paths);
+            for (int index = 0; index < 75; index++)
+            {
+                DateTimeOffset start = DateTimeOffset.UtcNow.AddMinutes(-index);
+                await history.SaveAsync(new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "build", StartedAt = start,
+                    CompletedAt = start.AddMinutes(1), Result = JobResult.Succeeded, Saved = new(1, 1) }, TestContext.Current.CancellationToken);
+            }
+            var setup = new Setup(history: history);
+            Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+            string table = setup.Console.Output;
+            Assert.Contains("75", table);
+            Assert.Contains("Run results (percent of all runs):", table);
+            Assert.Contains("Succeeded (100.0%)", table);
+            int startIndex = setup.Console.Output.Length;
+            Assert.Equal(0, (await setup.Tester.RunAsync(["stats", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+            using var stats = JsonDocument.Parse(setup.Console.Output[startIndex..]);
+            Assert.Equal(75, stats.RootElement.GetProperty("totalRuns").GetInt32());
+            Assert.Equal(75, stats.RootElement.GetProperty("billableMinutesSaved").GetInt32());
+            startIndex = setup.Console.Output.Length;
+            Assert.Equal(0, (await setup.Tester.RunAsync(["history", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+            using var recent = JsonDocument.Parse(setup.Console.Output[startIndex..]);
+            Assert.Equal(50, recent.RootElement.GetArrayLength());
+            startIndex = setup.Console.Output.Length;
+            Assert.Equal(0, (await setup.Tester.RunAsync(["stats", "--limit", "2"], TestContext.Current.CancellationToken)).ExitCode);
+            table = setup.Console.Output[startIndex..];
+            Assert.Contains("Run results (percent of selected runs):", table);
+            Assert.DoesNotContain("all runs", table);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Runner_help_describes_every_subcommand_and_add_has_a_description()
     {
         var setup = new Setup();
@@ -428,7 +479,7 @@ public sealed class CommandTests
         internal AppPaths Paths { get; } = new(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
         internal CommandAppTester Tester { get; }
 
-        internal Setup(TimeProvider? time = null, string input = "private-token\n")
+        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null)
         {
             var services = new ServiceCollection().AddBuildPane();
             if (time is not null) services.AddSingleton(time);
@@ -439,7 +490,7 @@ public sealed class CommandTests
             services.AddSingleton<IGitHubClient>(GitHub);
             services.AddSingleton<IRunnerBridge>(Bridge);
             services.AddSingleton<IStartupManager>(Startup);
-            services.AddSingleton<IRunHistoryStore>(History);
+            services.AddSingleton<IRunHistoryStore>(history ?? History);
             services.AddSingleton<IHostMetricsProvider>(Metrics);
             services.AddSingleton<IAppPaths>(Paths);
             services.AddSingleton<IRunnerFleet>(new FakeFleet());
@@ -529,12 +580,13 @@ public sealed class CommandTests
     private sealed class FakeHistory : IRunHistoryStore
     {
         internal RunHistoryQuery? Query { get; private set; }
+        internal RunHistoryQuery? SummaryQuery { get; private set; }
         internal RunHistorySummary Summary { get; set; } = new() { TotalRuns = 1, Succeeded = 1 };
         public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
         { Query = query; return Task.FromResult<IReadOnlyList<JobExecution>>([new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow }]); }
-        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Summary);
+        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
+        { SummaryQuery = query; return Task.FromResult(Summary); }
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
     }
 
