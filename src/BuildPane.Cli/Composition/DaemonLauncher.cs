@@ -3,11 +3,13 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Composition;
 
-public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridge, ISupervisorLock supervisorLock, LaunchCommand launch)
+public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridge, ISupervisorLock supervisorLock, LaunchCommand launch, TimeProvider? time = null)
 {
+    private readonly TimeProvider time = time ?? TimeProvider.System;
+
     public async Task<BridgeConnection> EnsureAsync(CancellationToken cancellationToken)
     {
-        var current = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), cancellationToken);
+        var current = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (current.Status == BridgeConnectStatus.Connected) return current;
         if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
             throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
@@ -16,11 +18,12 @@ public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridg
         processes.StartDetached(Detached(launch));
         for (int attempt = 0; attempt < 30; attempt++)
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
-            current = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), cancellationToken);
+            await Task.Delay(TimeSpan.FromMilliseconds(200), time, cancellationToken);
+            current = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
             if (current.Status == BridgeConnectStatus.Connected) return current;
             if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
                 throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
+            if (current.Status == BridgeConnectStatus.Unresponsive) break;
         }
         throw new BuildPaneException("The daemon did not start. Run 'buildpane daemon' to see the error.");
     }
