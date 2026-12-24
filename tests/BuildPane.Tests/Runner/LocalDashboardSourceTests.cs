@@ -59,6 +59,44 @@ public sealed class LocalDashboardSourceTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task Initial_snapshot_contains_configured_runners_before_metrics_return()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var fleet = new Fleet();
+            fleet.Change();
+            var metrics = new WaitingMetrics();
+            await using var source = new LocalDashboardSource(fleet, metrics, new SqliteRunHistoryStore(new AppPaths(root)),
+                new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+            await source.StartAsync(TestContext.Current.CancellationToken);
+            await metrics.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.Equal("r", Assert.Single(source.Current.Runners).RunnerId);
+            Assert.Null(source.Current.Host);
+            metrics.Release.TrySetResult();
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Shutdown_completes_request_before_signaling_completion()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var fleet = new Fleet();
+            await using var source = new LocalDashboardSource(fleet, new Metrics(), new SqliteRunHistoryStore(new AppPaths(root)),
+                new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+            Task<DashboardCommandResult> request = source.SendAsync(new(DashboardCommandKind.Shutdown), TestContext.Current.CancellationToken);
+            _ = source.Completion.ContinueWith(_ => Assert.True(request.IsCompleted), CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            Assert.True((await request.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Accepted);
+            await source.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private static T Fake<T>() where T : class => DispatchProxy.Create<T, EmptyProxy>();
     public class EmptyProxy : DispatchProxy
     {
@@ -84,6 +122,18 @@ public sealed class LocalDashboardSourceTests
         {
             if (Fail) throw new IOException("sample failed");
             return ValueTask.FromResult(new HostMetricsSnapshot { SampledAt = DateTimeOffset.UtcNow });
+        }
+    }
+
+    private sealed class WaitingMetrics : IHostMetricsProvider
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async ValueTask<HostMetricsSnapshot> SampleAsync(IReadOnlyList<string> diskPaths, long lowDiskThresholdBytes, CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            return new() { SampledAt = DateTimeOffset.UtcNow };
         }
     }
 }

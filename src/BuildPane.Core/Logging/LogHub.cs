@@ -13,6 +13,7 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
     private readonly List<Channel<LogEntry>> subscribers = [];
     private long sequence;
     private int capacity = capacity;
+    private bool writeWarning;
     private static readonly Regex Escapes = new(
         @"(?:\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|\x9d[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|\x1b[P^_X][^\x1b\x9c]*(?:\x1b\\|\x9c)|[\x90\x98\x9e\x9f][^\x1b\x9c]*(?:\x1b\\|\x9c)|\x1b[ -/]*[0-~])",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -84,7 +85,8 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
                 if (OperatingSystem.IsWindows()) Directory.CreateDirectory(parent);
                 else Directory.CreateDirectory(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
-            string line = FormattableString.Invariant($"{entry.Timestamp:O} [{entry.Severity}] {entry.Text}") + Environment.NewLine;
+            string runner = entry.RunnerId is null ? "" : $" [{entry.RunnerId}]";
+            string line = FormattableString.Invariant($"{entry.Timestamp:O}{runner} [{entry.Severity}] {entry.Text}") + Environment.NewLine;
             byte[] bytes = Encoding.UTF8.GetBytes(line);
             if (bytes.Length > maxLogBytes)
             {
@@ -104,10 +106,15 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
             using var file = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(logPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             file.Write(bytes);
+            writeWarning = false;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine("Could not write the daemon log: " + error.Message);
+            if (!writeWarning)
+            {
+                writeWarning = true;
+                Console.Error.WriteLine("Could not write the daemon log: " + error.Message);
+            }
         }
     }
 

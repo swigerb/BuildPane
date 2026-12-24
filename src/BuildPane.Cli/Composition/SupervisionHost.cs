@@ -25,7 +25,7 @@ public sealed class SupervisionHost(ISupervisorLock supervisorLock, IRunnerFleet
             lock (gate) shutdown = request;
             _ = request.ContinueWith(task => { if (task.IsFaulted) lifetime.Cancel(); }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         });
-        using var force = signals?.Token.Register(() => { forced = fleet.StopAsync(StopMode.CancelJobs, CancellationToken.None); });
+        using var force = signals?.Actions.Register(() => { forced = fleet.StopAsync(StopMode.CancelJobs, CancellationToken.None); });
         try
         {
             if (config is not null && log is LogHub hub)

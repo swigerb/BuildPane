@@ -108,6 +108,28 @@ public sealed class StageTwoRevisionTests
     }
 
     [Fact]
+    public async Task First_plain_watch_cancellation_reports_drain_and_second_signal_reports_cancel()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var signals = new ShutdownSignals();
+        var fleet = new DrainingFleet();
+        var source = new LocalDashboardSource(fleet, new Metrics(), new History(), new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+        var host = new SupervisionHost(new Lock(), fleet, source, signals);
+        var console = new TestConsole();
+        var errors = new StringWriter();
+        var command = new WatchCommand(new CommandOutput(console, errors), new Bridge(), host, new Keys(), TimeProvider.System, signals);
+        Task<int> running = command.ExecuteAsync(null!, new() { NoTui = true }, cancellation.Token);
+        await fleet.StartEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await cancellation.CancelAsync();
+        await fleet.DrainEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Contains("Draining; waiting for active jobs. Press Ctrl+C again to cancel them.", errors.ToString());
+        Assert.DoesNotContain("Canceling active jobs.", errors.ToString());
+        signals.Force();
+        Assert.Equal(0, await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Contains("Canceling active jobs.", errors.ToString());
+    }
+
+    [Fact]
     public async Task Second_stop_waits_for_the_same_drain_and_force_can_cancel_it()
     {
         var fleet = new DrainingFleet();
@@ -208,12 +230,13 @@ public sealed class StageTwoRevisionTests
 
     private sealed class DrainingFleet : IRunnerFleet
     {
+        internal TaskCompletionSource StartEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource DrainEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal List<StopMode> Stops { get; } = [];
         private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal void Release() => release.TrySetResult();
         public IReadOnlyList<RunnerState> States => [];
-        public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task StartAsync(CancellationToken cancellationToken = default) { StartEntered.TrySetResult(); return Task.CompletedTask; }
         public async Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)
         {
             Stops.Add(mode);
@@ -230,6 +253,11 @@ public sealed class StageTwoRevisionTests
         public IDisposable? TryAcquireRunner(RunnerProfile profile) => null;
         public bool IsHeld() => false;
         private sealed class Lease : IDisposable { public void Dispose() { } }
+    }
+
+    private sealed class Keys : BuildPane.Cli.Dashboard.IKeyReader
+    {
+        public bool TryReadKey(out ConsoleKeyInfo key) { key = default; return false; }
     }
 
     private sealed class Metrics : IHostMetricsProvider

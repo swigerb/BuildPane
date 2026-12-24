@@ -176,7 +176,7 @@ public sealed class CommandTests
         Assert.Contains("No runners configured. Run 'buildpane init' to add one.", status);
         Assert.Contains("12.5%", status);
         Assert.Contains("1.5/8.0 GB", status);
-        Assert.Contains("7 GiB", status);
+        Assert.Contains("7.5 GB", status);
         Assert.Equal([setup.Paths.RunnersDirectory], setup.Metrics.DiskPaths);
         int start = setup.Console.Output.Length;
         Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "list"], TestContext.Current.CancellationToken)).ExitCode);

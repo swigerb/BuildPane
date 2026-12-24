@@ -5,16 +5,18 @@ namespace BuildPane.Cli.Composition;
 public sealed class ShutdownSignals : IDisposable
 {
     private readonly CancellationTokenSource force = new();
+    private readonly CancellationTokenSource actions = new();
     private readonly TaskCompletionSource completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ConsoleHandler? handler;
     private int disposed;
     private bool ownsConsole;
 
     internal CancellationToken Token => force.Token;
+    internal CancellationToken Actions => actions.Token;
 
     internal void Force()
     {
-        try { force.Cancel(); }
+        try { force.Cancel(); actions.Cancel(); }
         catch (ObjectDisposedException) when (Volatile.Read(ref disposed) != 0) { }
     }
 
@@ -23,8 +25,8 @@ public sealed class ShutdownSignals : IDisposable
         if (!OperatingSystem.IsWindows()) return;
         if (GetConsoleWindow() == IntPtr.Zero)
         {
-            if (!AllocConsole() && Marshal.GetLastPInvokeError() != 5) throw new System.ComponentModel.Win32Exception();
-            ownsConsole = true;
+            if (AllocConsole()) ownsConsole = true;
+            else if (Marshal.GetLastPInvokeError() != 5) throw new System.ComponentModel.Win32Exception();
             IntPtr window = GetConsoleWindow();
             if (window != IntPtr.Zero) ShowWindow(window, 0);
         }
@@ -47,6 +49,7 @@ public sealed class ShutdownSignals : IDisposable
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         if (handler is not null && OperatingSystem.IsWindows()) SetConsoleCtrlHandler(handler, false);
         force.Dispose();
+        actions.Dispose();
         if (ownsConsole && OperatingSystem.IsWindows()) FreeConsole();
     }
 

@@ -49,6 +49,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     {
         if (Interlocked.Exchange(ref started, 1) != 0) return;
         BuildPaneConfig settings = config ?? await configStore!.LoadAsync(cancellationToken);
+        Volatile.Write(ref current, Current with { Runners = fleet.States });
         linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, cancellationToken);
         loop = Task.Run(() => UpdateAsync(settings, linked.Token), CancellationToken.None);
     }
@@ -96,7 +97,6 @@ public sealed class LocalDashboardSource : IDashboardSource
         try
         {
             await fleet.StopAsync(mode, CancellationToken.None);
-            completion.TrySetResult(null);
             request.TrySetResult(new(true));
             if (mode == StopMode.CancelJobs)
             {
@@ -104,6 +104,7 @@ public sealed class LocalDashboardSource : IDashboardSource
                 lock (shutdownGate) pending = drain;
                 pending?.TrySetResult(new(true));
             }
+            completion.TrySetResult(null);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

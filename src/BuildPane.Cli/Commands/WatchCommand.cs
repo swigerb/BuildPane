@@ -2,12 +2,12 @@ using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
-using BuildPane.Runner.Supervision;
 using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, IKeyReader keys, TimeProvider time) : BuildPaneCommand<WatchSettings>(outputService)
+public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, IKeyReader keys, TimeProvider time,
+    ShutdownSignals signals) : BuildPaneCommand<WatchSettings>(outputService)
 {
     protected override async Task<int> RunAsync(WatchSettings settings, CancellationToken cancellationToken)
     {
@@ -20,14 +20,16 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         }
         if (connection.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
             throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.");
-        IDashboardSource? active = null;
         using var notice = cancellationToken.Register(() =>
         {
             if (settings.NoTui && !settings.Json)
-                Output.ErrorLine(active is LocalDashboardSource { DrainRequested: true } ? "Canceling active jobs." :
-                    "Draining; waiting for active jobs. Press Ctrl+C again to cancel them.");
+                Output.ErrorLine("Draining; waiting for active jobs. Press Ctrl+C again to cancel them.");
         });
-        await host.RunAsync((source, token) => { active = source; return DisplayAsync(Output, source, settings, keys, time, token); }, cancellationToken);
+        using var force = signals.Token.Register(() =>
+        {
+            if (settings.NoTui && !settings.Json) Output.ErrorLine("Canceling active jobs.");
+        });
+        await host.RunAsync((source, token) => DisplayAsync(Output, source, settings, keys, time, token), cancellationToken);
         return 0;
     }
 
