@@ -13,6 +13,7 @@ public sealed class RunnerAddCommand(CommandOutput outputService, IRunnerManager
         Output.Line($"Added {result.Profile.Name} ({result.Profile.Id}), runner {result.RunnerVersion}.");
         Output.Line("If a daemon is already running, restart it to load the new runner.");
         if (result.Hooks.Message is not null) Output.ErrorLine(result.Hooks.Message);
+        RegistrationInput.WorkflowHint(Output, result.Profile);
         return 0;
     }
 }

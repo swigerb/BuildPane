@@ -104,6 +104,22 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Init_and_runner_add_end_with_yaml_for_exact_labels_and_group()
+    {
+        using var setup = new Setup();
+        setup.GitHub.Visibility = RepositoryVisibility.Private;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "add", "--name", "demo", "--repo", "owner/repo", "--labels", "gpu,true,has: colon,it's"], TestContext.Current.CancellationToken)).ExitCode);
+        string output = setup.Console.Output;
+        string os = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
+        string architecture = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "ARM64" : "X64";
+        Assert.EndsWith($"runs-on: [self-hosted, {os}, {architecture}, gpu, 'true', 'has: colon', 'it''s']\n", output.Replace("\r\n", "\n", StringComparison.Ordinal));
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--name", "demo", "--group", "team: dev"], TestContext.Current.CancellationToken)).ExitCode);
+        output = setup.Console.Output[start..].Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.EndsWith($"runs-on:\n  group: 'team: dev'\n  labels: [self-hosted, {os}, {architecture}]\n", output);
+    }
+
+    [Fact]
     public async Task Public_repositories_require_confirmation_and_tokens_never_use_arguments()
     {
         using var setup = new Setup();
@@ -616,7 +632,8 @@ public sealed class CommandTests
         public Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             Request = request;
-            return Task.FromResult(new ProvisioningResult(new() { Id = request.Name, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = Path.GetTempPath() },
+            return Task.FromResult(new ProvisioningResult(new() { Id = request.Name, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = Path.GetTempPath(),
+                Labels = request.Labels, RunnerGroup = request.RunnerGroup },
                 "1.0", new(HookInstallState.Installed)));
         }
         public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, CancellationToken cancellationToken = default)

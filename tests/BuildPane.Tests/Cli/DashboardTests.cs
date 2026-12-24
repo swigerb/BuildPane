@@ -708,6 +708,33 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public async Task Watch_notify_emits_osc9_once_and_plain_modes_never_emit_it()
+    {
+        var source = new FakeSource(DashboardMode.Attached);
+        JobExecution job = Snapshot("building").Runners[0].CurrentJob!;
+        source.Snapshot = Snapshot("building");
+        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var time = new FakeTimeProvider(Now);
+        Task display = WatchCommand.DisplayAsync(new CommandOutput(console), source, new() { Notify = true }, new FakeKeys(), time, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("BuildPane", StringComparison.Ordinal); });
+        source.Snapshot = source.Snapshot with { Runners = [source.Snapshot.Runners[0] with { CurrentJob = null, LastJob = job with { JobName = "notify-test", CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed } }] };
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("\e]9;BuildPane: notify-test failed\a", StringComparison.Ordinal); });
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        source.Complete(null, false);
+        await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(1, console.Output.Split("\e]9;", StringSplitOptions.None).Length - 1);
+
+        foreach (WatchSettings settings in new[] { new WatchSettings { NoTui = true, Notify = true }, new WatchSettings { Json = true, Notify = true } })
+        {
+            var plain = new FakeSource(DashboardMode.Attached);
+            var output = new TestConsole().Width(80).Height(24);
+            plain.Complete(null, false);
+            await WatchCommand.DisplayAsync(new CommandOutput(output), plain, settings, new FakeKeys(), time, TestContext.Current.CancellationToken);
+            Assert.DoesNotContain("\e]9;", output.Output);
+        }
+    }
+
+    [Fact]
     public async Task Watch_attaches_with_invalid_config_but_local_watch_reports_it()
     {
         var source = new FakeSource(DashboardMode.Attached);
@@ -1102,7 +1129,8 @@ public sealed class DashboardTests
         public bool RejectShutdown { get; set; }
         public bool RejectForceShutdown { get; set; }
         public DashboardMode Mode => mode;
-        public DashboardSnapshot Current => Snapshot("idle");
+        public DashboardSnapshot Snapshot { get; set; } = DashboardTests.Snapshot("idle");
+        public DashboardSnapshot Current => Snapshot;
         public Task<string?> Completion => completion.Task;
         public void Add(LogEntry entry) => logs.Writer.TryWrite(entry);
         public void Complete(string? reason, bool closeLogs = true)
