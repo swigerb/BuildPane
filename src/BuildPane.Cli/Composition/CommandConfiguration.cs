@@ -13,7 +13,8 @@ public static class CommandConfiguration
         config.UseStrictParsing();
         config.SetExceptionHandler((error, _) =>
         {
-            Console.Error.WriteLine(error.Message);
+            try { Console.Error.WriteLine(error.Message); }
+            catch (IOException) { }
             return 1;
         });
         config.AddCommand<WatchCommand>("watch").WithDescription("Watch runners locally or attach to the daemon.");

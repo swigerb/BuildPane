@@ -21,7 +21,9 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
         IRenderable Render() => DashboardView.Render(source.Current, view, console.Profile.Width, console.Profile.Height, time.GetUtcNow());
-        await console.Live(Render()).AutoClear(false).Overflow(VerticalOverflow.Ellipsis).StartAsync(async context =>
+        try
+        {
+            await console.Live(Render()).AutoClear(false).Overflow(VerticalOverflow.Ellipsis).StartAsync(async context =>
         {
             while (!linked.IsCancellationRequested)
             {
@@ -99,16 +101,13 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 }
             }
         });
-        await linked.CancelAsync();
-        try
-        {
-            await reader;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        finally
         {
-        }
-        catch (Exception) when (reader.IsFaulted)
-        {
+            await linked.CancelAsync();
+            try { await reader; }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+            catch (Exception) when (reader.IsFaulted) { }
         }
         return completion.IsCompleted ? await completion : null;
 

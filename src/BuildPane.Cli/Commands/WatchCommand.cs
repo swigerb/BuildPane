@@ -43,7 +43,14 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
             reason = await new PlainTextStreamer(output.Writer, source, settings.Json).RunAsync(cancellationToken);
         }
         else
-            reason = await new DashboardApp(output.Console, source, keys, time).RunAsync(cancellationToken);
+        {
+            try { reason = await new DashboardApp(output.Console, source, keys, time).RunAsync(cancellationToken); }
+            catch (IOException)
+            {
+                if (source.Mode == DashboardMode.Attached) return;
+                reason = await source.Completion.WaitAsync(cancellationToken);
+            }
+        }
         if (reason is not null) output.ErrorLine(reason);
     }
 }

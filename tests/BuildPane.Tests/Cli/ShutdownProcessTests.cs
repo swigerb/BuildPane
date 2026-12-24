@@ -83,7 +83,7 @@ public sealed class ShutdownProcessTests
         try
         {
             int listener = await home.WaitForListenerAsync();
-            await Task.Delay(300, TestContext.Current.CancellationToken);
+            await home.WaitForDashboardAsync(tui);
             await python.StandardInput.WriteLineAsync("close".AsMemory(), TestContext.Current.CancellationToken);
             await python.StandardInput.FlushAsync(TestContext.Current.CancellationToken);
             await python.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
@@ -95,6 +95,36 @@ public sealed class ShutdownProcessTests
             Assert.Equal("Canceled", job.GetProperty("result").GetString());
         }
         finally { await home.CleanupAsync(python); }
+    }
+
+    [Fact]
+    public async Task Unix_attached_terminal_close_detaches_without_stopping_daemon_listener_or_job()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Skip("Pseudo-terminals are only available on Unix.");
+        using var home = new Home();
+        using var daemon = home.Cli("daemon");
+        Task<string> daemonOutput = daemon.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Task<string> daemonError = daemon.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            int listener = await home.WaitForBusyAsync();
+            int daemonPid = await home.DaemonPidAsync();
+            using var python = home.Terminal(true);
+            Task<string> output = python.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            Task<string> error = python.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await home.WaitForDashboardAsync(true);
+            await python.StandardInput.WriteLineAsync("close".AsMemory(), TestContext.Current.CancellationToken);
+            await python.StandardInput.FlushAsync(TestContext.Current.CancellationToken);
+            await python.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            Assert.True(python.ExitCode == 0, await error);
+            Assert.Contains("exit=0", await output);
+            Assert.True(Home.Alive(daemonPid));
+            Assert.True(Home.Alive(listener));
+            Assert.Equal(listener, await home.WaitForBusyAsync());
+            using var history = await home.HistoryAsync();
+            Assert.Empty(history.RootElement.EnumerateArray());
+        }
+        finally { await home.CleanupAsync(daemon); }
     }
 
     [Fact]
@@ -323,13 +353,18 @@ public sealed class ShutdownProcessTests
                     os.execv(exe, [exe, 'watch'] + (['--no-tui'] if mode == 'plain' else []))
                 with open(os.path.join(root, 'watcher.pid'), 'w') as marker:
                     marker.write(str(pid))
+                captured = b''
                 while True:
                     ready, _, _ = select.select([sys.stdin, master], [], [])
-                    if sys.stdin in ready and not sys.stdin.readline(): break
                     if sys.stdin in ready: break
                     if master in ready:
                         try:
-                            if not os.read(master, 4096): break
+                            data = os.read(master, 4096)
+                            if not data: break
+                            captured += data
+                            if b'BuildPane' in captured and (b'Local' in captured or b'Attached to Daemon' in captured):
+                                with open(os.path.join(root, 'dashboard.drawn'), 'w') as marker:
+                                    marker.write('drawn')
                         except OSError: break
                 os.close(master)
                 _, status = os.waitpid(pid, 0)
@@ -338,12 +373,23 @@ public sealed class ShutdownProcessTests
             var info = new ProcessStartInfo("python3") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
             foreach (string arg in new[] { script, Path.Combine(fixture, "buildpane"), tui ? "tui" : "plain", root }) info.ArgumentList.Add(arg);
             info.Environment["TERM"] = "xterm";
+            info.Environment.Remove("GITHUB_ACTIONS");
+            info.Environment.Remove("CI");
             info.Environment["BUILDPANE_HOME"] = root;
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
             info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
             var process = Process.Start(info)!;
             owned.Add(process);
             return process;
+        }
+
+        internal async Task WaitForDashboardAsync(bool tui)
+        {
+            if (!tui) { await Task.Delay(300, TestContext.Current.CancellationToken); return; }
+            string marker = Path.Combine(root, "dashboard.drawn");
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, TestContext.Current.CancellationToken);
+            while (!File.Exists(marker)) await Task.Delay(50, linked.Token);
         }
 
         internal async Task<int> WaitForListenerAsync()

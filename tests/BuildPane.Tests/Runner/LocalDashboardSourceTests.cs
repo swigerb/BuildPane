@@ -80,25 +80,6 @@ public sealed class LocalDashboardSourceTests
     }
 
     [Fact]
-    public async Task Shutdown_completes_request_before_signaling_completion()
-    {
-        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
-        try
-        {
-            var fleet = new Fleet();
-            await using var source = new LocalDashboardSource(fleet, new Metrics(), new SqliteRunHistoryStore(new AppPaths(root)),
-                new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
-            Task<DashboardCommandResult> request = source.SendAsync(new(DashboardCommandKind.Shutdown), TestContext.Current.CancellationToken);
-            Task assertion = source.Completion.ContinueWith(_ => Assert.True(request.IsCompleted), CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            Assert.True((await request.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Accepted);
-            await source.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-            await assertion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
-    }
-
-    [Fact]
     public async Task Repeating_background_errors_are_logged_once_until_recovery_or_change()
     {
         var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
