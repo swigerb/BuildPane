@@ -4,6 +4,8 @@
 
 *Take the pain out of local GitHub builds—one pane at a time.*
 
+![BuildPane dashboard with a running job and live output](docs/images/dashboard-running.svg)
+
 BuildPane manages GitHub's official `actions/runner` on Windows, macOS and Linux. It gives local runners a live terminal dashboard with job steps, host metrics and redacted output.
 
 ## Quickstart
@@ -29,19 +31,22 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `buildpane` / `buildpane watch` | Open the dashboard; attach to a daemon if one is running |
-| `buildpane init` | Set up a runner interactively |
-| `buildpane runner add`, `buildpane runner list`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Manage local runners by configured ID |
-| `buildpane start`, `buildpane stop` | Start or stop the daemon; `buildpane start --watch` opens the dashboard and `buildpane stop --force` cancels jobs |
-| `buildpane daemon` | Supervise runners in the background |
-| `buildpane status` | Show runners, daemon status, active jobs and disk health; use `--json` for machine-readable output |
-| `buildpane history`, `buildpane stats` | Show recent runs and build statistics |
-| `buildpane startup enable`, `buildpane startup disable`, `buildpane startup status` | Configure or inspect startup with the operating system |
-| `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup |
+| Command | What it does | `--json` |
+| --- | --- | --- |
+| `buildpane` / `buildpane watch` | Open the dashboard; attach to a daemon if one is running | Yes (`watch`; the default command also accepts it) |
+| `buildpane init` | Set up a runner interactively | No |
+| `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | No |
+| `buildpane runner list` | List configured runners | Yes |
+| `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
+| `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
+| `buildpane daemon` | Supervise runners in the background | Yes (streams log entries) |
+| `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
+| `buildpane history`, `buildpane stats` | Show recent runs and build statistics | Yes |
+| `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
+| `buildpane startup status` | Inspect startup registration and health | Yes |
+| `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
-Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically.
+Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
 
 ## Start with your operating system
 
@@ -61,6 +66,8 @@ Use self-hosted runners only with private repositories you trust. Workflows exec
 
 Existing job hooks still run but can no longer block a job, because BuildPane's hooks always exit 0.
 
-## Screenshots
+## History and stats
 
-Terminal screenshots and GIFs coming soon.
+Press `H` in the dashboard to open recent runs and repository statistics.
+
+![BuildPane history and statistics view](docs/images/dashboard-history.svg)
