@@ -67,6 +67,7 @@ public sealed class MacOsStartupManager(IProcessRunner processes, IAppPaths path
             new XElement("key", "RunAtLoad"), new XElement("true"),
             new XElement("key", "KeepAlive"), new XElement("dict", new XElement("key", "SuccessfulExit"), new XElement("false")),
             new XElement("key", "ExitTimeOut"), new XElement("integer", "45"),
+            new XElement("key", "ThrottleInterval"), new XElement("integer", "10"),
             new XElement("key", "ProcessType"), new XElement("string", "Standard"),
             new XElement("key", "EnvironmentVariables"), environment);
         var xml = new XDocument(new XDeclaration("1.0", "UTF-8", "yes"),

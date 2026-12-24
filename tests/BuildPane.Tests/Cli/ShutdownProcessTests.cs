@@ -70,6 +70,52 @@ public sealed class ShutdownProcessTests
         finally { await home.CleanupAsync(daemon); }
     }
 
+    [Fact]
+    public async Task Linux_managed_daemon_can_retry_after_local_watch_releases_supervision()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Skip("This is the Linux systemd takeover scenario.");
+        using var home = new Home();
+        using var watch = home.Cli("watch", "--no-tui");
+        Task<string> watchOutput = watch.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Task<string> watchError = watch.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Process? daemon = null;
+        try
+        {
+            int first = await home.WaitForListenerAsync();
+            using var refused = home.ManagedDaemon();
+            Task<string> refusedError = refused.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await refused.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            Assert.Equal(1, refused.ExitCode);
+            Assert.Contains("Another BuildPane process is supervising this home", await refusedError);
+            Assert.True(Home.Alive(first));
+            Assert.Equal(0, Kill(watch.Id, 15));
+            await watch.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            Assert.Equal(0, watch.ExitCode);
+            Assert.Contains("Running job", await watchOutput);
+            Assert.DoesNotContain("Could not read valid configuration", await watchError);
+            Assert.True(await Home.WaitForExitAsync(first));
+            daemon = home.ManagedDaemon();
+            Task<string> daemonOutput = daemon.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            Task<string> daemonError = daemon.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            int second = await home.WaitForBusyAsync();
+            Assert.NotEqual(first, second);
+            Assert.Equal(daemon.Id, await home.DaemonPidAsync());
+            using var stop = home.Cli("stop", "--force");
+            await stop.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            Assert.Equal(0, stop.ExitCode);
+            await daemon.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            Assert.Equal(0, daemon.ExitCode);
+            Assert.Contains("Daemon started.", await daemonOutput);
+            Assert.Equal("", await daemonError);
+        }
+        finally
+        {
+            await home.CleanupAsync(daemon);
+            if (!watch.HasExited) watch.Kill(true);
+            daemon?.Dispose();
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -340,7 +386,11 @@ public sealed class ShutdownProcessTests
             File.WriteAllText(Path.Combine(root, "config.json"), JsonSerializer.Serialize(config));
         }
 
-        internal Process Cli(params string[] args)
+        internal Process Cli(params string[] args) => Cli(false, args);
+
+        internal Process ManagedDaemon() => Cli(true, ["daemon"]);
+
+        private Process Cli(bool managed, string[] args)
         {
             string name = OperatingSystem.IsWindows() ? "buildpane.exe" : "buildpane";
             string executable = Path.Combine(fixture, name);
@@ -349,6 +399,7 @@ public sealed class ShutdownProcessTests
             info.Environment["BUILDPANE_HOME"] = root;
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
             info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
+            if (managed) info.Environment["BUILDPANE_SERVICE"] = "1";
             var process = Process.Start(info)!;
             owned.Add(process);
             return process;

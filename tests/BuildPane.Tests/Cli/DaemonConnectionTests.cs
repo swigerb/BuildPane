@@ -1,8 +1,13 @@
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Commands;
+using System.Reflection;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Configuration;
 using BuildPane.Core.Ipc;
+using BuildPane.Core.Logging;
 using BuildPane.Core.Models;
+using BuildPane.Core.Redaction;
+using BuildPane.Runner.Supervision;
 using Microsoft.Extensions.Time.Testing;
 using Spectre.Console.Testing;
 
@@ -110,7 +115,7 @@ public sealed class DaemonConnectionTests
     [Theory]
     [InlineData(BridgeProtocol.ShutdownReason, 0)]
     [InlineData("The daemon connection was lost.", 1)]
-    [InlineData(null, 0)]
+    [InlineData(null, 1)]
     [InlineData("Unexpected daemon failure.", 1)]
     public async Task Managed_duplicate_waits_for_existing_daemon_and_restarts_only_on_failure(string? reason, int exit)
     {
@@ -123,7 +128,7 @@ public sealed class DaemonConnectionTests
         Assert.False(running.IsCompleted);
         source.Complete(reason);
         Assert.Equal(exit, await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-        if (exit == 1) Assert.Contains(reason!, errors.ToString());
+        if (exit == 1) Assert.Contains(reason ?? BridgeProtocol.FailureReason, errors.ToString());
         else Assert.Equal("", errors.ToString());
     }
 
@@ -157,6 +162,34 @@ public sealed class DaemonConnectionTests
         Assert.Equal(0, await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Invalid_configuration_reports_error_and_stops_managed_restarts(bool managed)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            paths.EnsureCreated();
+            File.WriteAllText(paths.ConfigFile, "{");
+            var config = new JsonConfigStore(paths);
+            var log = new LogHub(new SecretRedactor(), TimeProvider.System);
+            var fleet = new Fleet();
+            var source = new LocalDashboardSource(fleet, DispatchProxy.Create<IHostMetricsProvider, UnusedProxy>(),
+                DispatchProxy.Create<IRunHistoryStore, UnusedProxy>(), log, new(), "1", TimeProvider.System);
+            var host = new SupervisionHost(new Lock { Available = true }, fleet, source, config: config, log: log);
+            var errors = new StringWriter();
+            var bridge = new Bridge(new FakeTimeProvider());
+            var command = new DaemonCommand(new CommandOutput(new TestConsole(), errors), bridge, host, log, managed);
+            int code = await command.ExecuteAsync(null!, new(), TestContext.Current.CancellationToken);
+            Assert.Equal(managed ? OperatingSystem.IsMacOS() ? 0 : DaemonCommand.ConfigurationExitCode : 1, code);
+            Assert.Contains("Could not read valid configuration", errors.ToString());
+            Assert.False(fleet.Started);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private sealed class Bridge(FakeTimeProvider time) : IRunnerBridge
     {
         internal Func<int, BridgeConnection> Next { get; init; } = _ => new(BridgeConnectStatus.NotRunning);
@@ -183,8 +216,25 @@ public sealed class DaemonConnectionTests
 
     private sealed class Lock : ISupervisorLock
     {
-        public IDisposable? TryAcquire() => null;
+        internal bool Available { get; init; }
+        public IDisposable? TryAcquire() => Available ? new Lease() : null;
         public IDisposable? TryAcquireRunner(RunnerProfile profile) => null;
         public bool IsHeld() => false;
+        private sealed class Lease : IDisposable { public void Dispose() { } }
+    }
+
+    private sealed class Fleet : IRunnerFleet
+    {
+        internal bool Started { get; private set; }
+        public IReadOnlyList<RunnerState> States => [];
+        public Task StartAsync(CancellationToken cancellationToken = default) { Started = true; return Task.CompletedTask; }
+        public Task StopAsync(StopMode mode, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    public class UnusedProxy : DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) => throw new NotSupportedException();
     }
 }

@@ -15,7 +15,7 @@ public sealed class MacOsStartupManagerTests
         var dictionary = root.Element("dict")!;
         Assert.Equal("com.swigerb.buildpane", dictionary.Elements("string").First().Value);
         Assert.Equal(["/opt/build pane/buildpane", "a&b", "<tag>", "daemon"], dictionary.Element("array")!.Elements().Select(x => x.Value));
-        Assert.Equal("45", dictionary.Element("integer")!.Value);
+        Assert.Equal(["45", "10"], dictionary.Elements("integer").Select(value => value.Value));
         Assert.NotNull(dictionary.Element("true"));
         var keepAlive = dictionary.Element("dict")!;
         Assert.Equal("SuccessfulExit", keepAlive.Element("key")!.Value);
