@@ -273,15 +273,15 @@ public sealed class CommandTests
         Assert.Equal(42.5, local.RootElement.GetProperty("snapshot").GetProperty("host").GetProperty("cpuPercent").GetDouble());
         Assert.Equal(2, setup.Metrics.Samples);
 
-        setup = new Setup();
-        setup.Config.Configuration = new();
-        setup.Metrics.CpuOnSecondSample = true;
-        setup.Metrics.Snapshot = new() { SampledAt = DateTimeOffset.UtcNow, CpuPercent = 42.5, Disks = [new("default-drive", 1, 2, false)] };
-        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
-        using var attached = JsonDocument.Parse(setup.Console.Output);
+        using var attachedSetup = new Setup();
+        attachedSetup.Config.Configuration = new();
+        attachedSetup.Metrics.CpuOnSecondSample = true;
+        attachedSetup.Metrics.Snapshot = new() { SampledAt = DateTimeOffset.UtcNow, CpuPercent = 42.5, Disks = [new("default-drive", 1, 2, false)] };
+        Assert.Equal(0, (await attachedSetup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var attached = JsonDocument.Parse(attachedSetup.Console.Output);
         Assert.True(attached.RootElement.GetProperty("daemonRunning").GetBoolean());
         Assert.Equal(42.5, attached.RootElement.GetProperty("snapshot").GetProperty("host").GetProperty("cpuPercent").GetDouble());
-        Assert.Equal(2, setup.Metrics.Samples);
+        Assert.Equal(2, attachedSetup.Metrics.Samples);
     }
 
     [Fact]
