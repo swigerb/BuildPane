@@ -577,6 +577,9 @@ public sealed class DashboardTests
         Assert.Empty(controller.Poll(snapshot, view));
         Assert.Contains("Select a runner", view.Notice);
         view.CycleRunner(snapshot);
+        view.CycleRunner(snapshot);
+        DashboardSnapshot replaced = snapshot with { Runners = [snapshot.Runners[0], snapshot.Runners[1] with { RunnerId = "third" }] };
+        Assert.Empty(new HotkeyController(new FakeKeys('d')).Poll(replaced, view));
         DashboardCommand pause = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
         Assert.Equal(DashboardCommandKind.PauseRunner, pause.Kind);
         Assert.Equal("second", pause.RunnerId);
@@ -595,8 +598,8 @@ public sealed class DashboardTests
         foreach (int width in new[] { 80, 160 })
         {
             string[] lines = Frame(snapshot, new(), width, width == 80 ? 24 : 45).Split('\n');
-            Assert.Contains("1 draining", lines[2]);
-            Assert.Contains("1 paused", lines[2]);
+            Assert.Contains("1 draining", lines[1]);
+            Assert.Contains("1 paused", lines[1]);
         }
     }
 

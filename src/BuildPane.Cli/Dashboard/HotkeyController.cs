@@ -70,7 +70,7 @@ public sealed class HotkeyController(IKeyReader keys)
                 return null;
             case 'D':
                 RunnerState? target = view.FocusedRunner(snapshot);
-                if (snapshot.Runners.Count > 1 && view.FocusedRunnerId is null)
+                if (snapshot.Runners.Count > 1 && view.LogRunner(snapshot) is null)
                 {
                     view.SetNotice("Select a runner with N before pausing or resuming.");
                     return null;
