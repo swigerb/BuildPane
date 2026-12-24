@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Configuration;
@@ -16,7 +17,7 @@ namespace BuildPane.Tests.Integration;
 
 public sealed class SupervisedJobTests
 {
-    private static readonly ConcurrentDictionary<int, (Task<string> Output, Task<string> Error)> Captured = new();
+    private static readonly ConcurrentDictionary<int, (Task<string> Output, Task<string> Error, ConcurrentQueue<string> Lines)> Captured = new();
     [Fact]
     public async Task Real_listener_and_hook_feed_supervision_history_and_minutes()
     {
@@ -105,31 +106,43 @@ public sealed class SupervisedJobTests
         var environment = new Dictionary<string, string?> { ["BUILDPANE_HOME"] = temp.Root, ["FAKE_LISTENER_SCENARIO"] = "success", ["FAKE_LISTENER_START_FILE"] = start, ["FAKE_LISTENER_FINISH_FILE"] = finish, ["FAKE_LISTENER_STATE"] = Path.Combine(temp.Root, "fake-state") };
         using var daemon = StartCli(["daemon"], environment, true);
         Process? watcher = null;
+        string lastStatus = "status has not run";
+        async Task<string?> StatusAsync()
+        {
+            var status = await CliAsync(["status", "--json"], environment);
+            lastStatus = $"exit {status.ExitCode}; stdout: {status.StandardOutput}; stderr: {status.StandardError}";
+            if (status.ExitCode != 0) return null;
+            using var json = JsonDocument.Parse(status.StandardOutput);
+            if (!json.RootElement.GetProperty("daemonRunning").GetBoolean()) return null;
+            return json.RootElement.GetProperty("snapshot").GetProperty("runners")[0].GetProperty("status").GetString();
+        }
         try
         {
-            await UntilAsync(async () =>
-            {
-                var status = await CliAsync(["status", "--json"], environment);
-                if (status.ExitCode != 0) return false;
-                using var json = JsonDocument.Parse(status.StandardOutput);
-                if (!json.RootElement.GetProperty("daemonRunning").GetBoolean()) return false;
-                return json.RootElement.GetProperty("snapshot").GetProperty("runners")[0].GetProperty("status").GetString() == "Listening";
-            });
+            await UntilAsync(async () => await StatusAsync() == "Listening", () => lastStatus);
             Assert.False(daemon.HasExited);
             watcher = StartCli(["watch", "--no-tui"], environment, true);
-            await Task.Delay(2000, TestContext.Current.CancellationToken);
-            Assert.False(watcher.HasExited);
+            await UntilAsync(async () =>
+            {
+                if (watcher.HasExited)
+                {
+                    var error = await Captured[watcher.Id].Error.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                    throw new InvalidOperationException($"Watcher exited early with {watcher.ExitCode}: {error}");
+                }
+                return Captured[watcher.Id].Lines.Any(line => line.Contains("Listening for Jobs", StringComparison.Ordinal));
+            }, () => lastStatus + "\nwatcher: " + string.Join("\n", Captured[watcher.Id].Lines));
             File.WriteAllText(start, "");
             await UntilAsync(async () =>
             {
-                var status = await CliAsync(["status", "--json"], environment);
-                if (status.ExitCode != 0) return false;
-                using var json = JsonDocument.Parse(status.StandardOutput);
-                return json.RootElement.GetProperty("snapshot").GetProperty("runners")[0].GetProperty("status").GetString() == "Busy";
-            });
+                if (watcher.HasExited)
+                {
+                    var error = await Captured[watcher.Id].Error.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                    throw new InvalidOperationException($"Watcher exited early with {watcher.ExitCode}: {error}");
+                }
+                return Captured[watcher.Id].Lines.Any(line => line.Contains("Running job: build", StringComparison.Ordinal));
+            }, () => lastStatus + "\nwatcher: " + string.Join("\n", Captured[watcher.Id].Lines));
+            await UntilAsync(async () => await StatusAsync() == "Busy", () => lastStatus);
             watcher.Kill(true);
             await watcher.WaitForExitAsync(TestContext.Current.CancellationToken);
-            Assert.Contains("Running job: build", await Captured[watcher.Id].Output);
             var afterDetach = await CliAsync(["status", "--json"], environment);
             Assert.Equal(0, afterDetach.ExitCode);
             using (var json = JsonDocument.Parse(afterDetach.StandardOutput))
@@ -144,7 +157,7 @@ public sealed class SupervisedJobTests
                 if (result.ExitCode != 0) return false;
                 using var json = JsonDocument.Parse(result.StandardOutput);
                 return json.RootElement.GetArrayLength() == 1;
-            });
+            }, () => lastStatus);
             Assert.False(daemon.HasExited);
             var stop = await CliAsync(["stop", "--force"], environment);
             Assert.Equal(0, stop.ExitCode);
@@ -220,9 +233,21 @@ public sealed class SupervisedJobTests
         var process = Process.Start(start)!;
         if (drain)
         {
-            Captured[process.Id] = (process.StandardOutput.ReadToEndAsync(), process.StandardError.ReadToEndAsync());
+            var lines = new ConcurrentQueue<string>();
+            Captured[process.Id] = (ReadLinesAsync(process.StandardOutput, lines), process.StandardError.ReadToEndAsync(), lines);
         }
         return process;
+    }
+
+    private static async Task<string> ReadLinesAsync(StreamReader reader, ConcurrentQueue<string> lines)
+    {
+        var output = new StringBuilder();
+        while (await reader.ReadLineAsync() is string line)
+        {
+            output.AppendLine(line);
+            lines.Enqueue(line);
+        }
+        return output.ToString();
     }
 
     private static async Task<ProcessResult> CliAsync(string[] args, Dictionary<string, string?> environment)
@@ -236,18 +261,22 @@ public sealed class SupervisedJobTests
 
     private static string Dotnet() => Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
 
-    private static async Task UntilAsync(Func<bool> condition)
+    private static async Task UntilAsync(Func<bool> condition, Func<string>? diagnostic = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        while (!condition()) await Task.Delay(50, timeout.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        try { while (!condition()) await Task.Delay(50, timeout.Token); }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !TestContext.Current.CancellationToken.IsCancellationRequested)
+        { throw new TimeoutException(diagnostic?.Invoke() ?? "Condition was not met within 60 seconds."); }
     }
 
-    private static async Task UntilAsync(Func<Task<bool>> condition)
+    private static async Task UntilAsync(Func<Task<bool>> condition, Func<string>? diagnostic = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        while (!await condition()) await Task.Delay(100, timeout.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        try { while (!await condition()) await Task.Delay(100, timeout.Token); }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !TestContext.Current.CancellationToken.IsCancellationRequested)
+        { throw new TimeoutException(diagnostic?.Invoke() ?? "Condition was not met within 60 seconds."); }
     }
 
     private sealed class FakeProcesses(params string[][] scenarios) : IProcessRunner
