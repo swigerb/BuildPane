@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || { echo 'This test only runs on GitHub-hosted runners.' >&2; exit 1; }
 mkdir -p startup-logs
 home=$(mktemp -d)
 label=com.swigerb.buildpane

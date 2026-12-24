@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || { echo 'This test only runs on GitHub-hosted runners.' >&2; exit 1; }
 mkdir -p startup-logs
 work=$(mktemp -d)
 pid=
@@ -80,6 +81,14 @@ guest probe 'sudo loginctl terminate-user bpuser'
 wait "$login_pid" 2>/dev/null || true
 login_pid=
 wait_for 'daemon stops after login without linger' down
+ssh "${ssh_options[@]}" bpuser@127.0.0.1 'sleep 300' > "$work/login.log" 2>&1 &
+login_pid=$!
+wait_for 'daemon starts on a new login without linger' running
+status
+guest probe 'sudo loginctl terminate-user bpuser'
+wait "$login_pid" 2>/dev/null || true
+login_pid=
+wait_for 'daemon stops after second login without linger' down
 guest probe 'sudo loginctl enable-linger bpuser'
 guest bpuser 'true'
 guest bpuser 'BUILDPANE_HOME=/opt/buildpane-home /opt/buildpane startup status --json'
