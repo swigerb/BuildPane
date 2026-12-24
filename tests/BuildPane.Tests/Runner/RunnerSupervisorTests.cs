@@ -26,7 +26,9 @@ public sealed class RunnerSupervisorTests
             var child = new Child(0, ["Running job: build"], hold: true);
             var hooks = new Hooks();
             var tail = new ChannelTailer();
-            var services = Services(paths) with { Processes = new Processes(child), HookEvents = hooks, Tailer = tail };
+            var redactor = new SecretRedactor(2);
+            var services = Services(paths) with { Processes = new Processes(child), HookEvents = hooks, Tailer = tail,
+                Redactor = redactor, Log = new LogHub(redactor, TimeProvider.System) };
             await using var supervisor = new RunnerSupervisor(profile, new(), services);
             await supervisor.StartAsync(TestContext.Current.CancellationToken);
             await UntilAsync(() => supervisor.State.CurrentJob is not null);
@@ -40,6 +42,10 @@ public sealed class RunnerSupervisorTests
             await UntilAsync(() => supervisor.State.LastJob?.Result == JobResult.Failed);
             tail.Publish(new StepCompletedSignal(null, 1, "test", StepStatus.Failed));
             tail.Publish(new StepOutputSignal(null, LogSeverity.Warning, "::add-mask::secret-value"));
+            await UntilAsync(() => supervisor.State.LastJob?.LogExcerpt?.Contains("::add-mask::***", StringComparison.Ordinal) == true);
+            redactor.Redact("::add-mask::other-job-one");
+            redactor.Redact("::add-mask::other-job-two");
+            Assert.Equal("secret-value", redactor.Redact("secret-value"));
             tail.Publish(new StepOutputSignal(null, LogSeverity.Warning, "late warning"));
             await UntilAsync(async () => (await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken)).SingleOrDefault()?.LogExcerpt?.Contains("late warning", StringComparison.Ordinal) == true);
             JobExecution saved = Assert.Single(await services.History.QueryAsync(new() { IncludeExcerpt = true }, TestContext.Current.CancellationToken));
