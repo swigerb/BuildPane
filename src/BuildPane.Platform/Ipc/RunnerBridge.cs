@@ -6,8 +6,13 @@ namespace BuildPane.Platform.Ipc;
 
 public sealed class RunnerBridge(IAppPaths paths, string appVersion, TimeProvider time) : IRunnerBridge
 {
+    public static string? SocketPathProblem(string runtimeDirectory) =>
+        OperatingSystem.IsMacOS() ? BridgeTransport.SocketPathProblem(runtimeDirectory, true) :
+        OperatingSystem.IsLinux() ? BridgeTransport.SocketPathProblem(runtimeDirectory, false) : null;
+
     public async Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default)
     {
+        if (SocketPathProblem(paths.RuntimeDirectory) is { } problem) throw new BuildPaneException(problem);
         paths.EnsureCreated();
         if (!OperatingSystem.IsWindows())
         {
@@ -29,6 +34,7 @@ public sealed class RunnerBridge(IAppPaths paths, string appVersion, TimeProvide
 
     public async Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
     {
+        if (SocketPathProblem(paths.RuntimeDirectory) is { } problem) throw new BuildPaneException(problem);
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timer.CancelAfter(timeout);
         try

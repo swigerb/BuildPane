@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Configuration;
 using BuildPane.Core.Ipc;
 using BuildPane.Core.Models;
 using BuildPane.Platform.Ipc;
@@ -13,6 +14,37 @@ namespace BuildPane.Tests.Platform;
 
 public sealed class RunnerBridgeTests
 {
+    [Theory]
+    [InlineData(true, 103)]
+    [InlineData(false, 107)]
+    public void Unix_socket_limit_counts_utf8_bytes_and_reserves_the_terminating_nul(bool macOS, int limit)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bridge");
+        string suffix = Path.DirectorySeparatorChar + "bridge.sock";
+        int available = limit - System.Text.Encoding.UTF8.GetByteCount(root + suffix);
+        string exact = root + new string('a', available);
+        Assert.Null(BridgeTransport.SocketPathProblem(exact, macOS));
+        string unicode = root + new string('a', available - 1) + "é";
+        Assert.Equal(limit + 1, System.Text.Encoding.UTF8.GetByteCount(BridgeTransport.SocketPath(unicode)));
+        string problem = Assert.IsType<string>(BridgeTransport.SocketPathProblem(unicode, macOS));
+        Assert.Contains((limit + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + " UTF-8 bytes", problem);
+        Assert.Contains("limit " + limit.ToString(System.Globalization.CultureInfo.InvariantCulture), problem);
+        Assert.Contains("BUILDPANE_HOME", problem);
+        if (!macOS) Assert.Contains("XDG_RUNTIME_DIR", problem);
+    }
+
+    [Fact]
+    public async Task Overlong_unix_socket_fails_before_connecting_or_starting_a_server()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Skip("Named pipes do not have a Unix socket path limit.");
+        var paths = new AppPaths(Path.Combine(Path.GetTempPath(), new string('a', 120)));
+        var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+        var connect = await Assert.ThrowsAsync<BuildPaneException>(() => bridge.ConnectAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+        var serve = await Assert.ThrowsAsync<BuildPaneException>(() => bridge.ServeAsync(new TestSource(), TestContext.Current.CancellationToken));
+        Assert.Equal(connect.Message, serve.Message);
+        Assert.Contains("BUILDPANE_HOME", connect.Message);
+    }
+
     [Fact]
     public void Native_stat_layouts_match_the_supported_unix_architectures()
     {
