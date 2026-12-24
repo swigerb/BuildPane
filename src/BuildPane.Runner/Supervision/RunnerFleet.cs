@@ -3,7 +3,7 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Runner.Supervision;
 
-public sealed class RunnerFleet(IConfigStore config, SupervisorServices services) : IRunnerFleet
+public sealed class RunnerFleet(IConfigStore config, SupervisorServices services, IHookManager? hooks = null) : IRunnerFleet
 {
     private readonly List<IRunnerSupervisor> runners = [];
 
@@ -15,7 +15,11 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         if (runners.Count == 0)
             foreach (RunnerProfile profile in configuration.Runners.Where(profile => profile.Enabled))
                 runners.Add(new RunnerSupervisor(profile, configuration.Settings.MinuteMultipliers, services));
-        foreach (IRunnerSupervisor runner in runners) await runner.StartAsync(cancellationToken);
+        foreach (IRunnerSupervisor runner in runners)
+        {
+            if (hooks is not null) await hooks.RefreshAsync(runner.Profile, cancellationToken);
+            await runner.StartAsync(cancellationToken);
+        }
     }
 
     public async Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)

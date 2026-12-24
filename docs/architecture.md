@@ -204,8 +204,9 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 
 - **Scripts** are `.ps1` on Windows and `.sh` elsewhere. The runner also accepts `.js`, but not `.cmd`. On Windows it uses `pwsh`, or Windows PowerShell when that is missing, without overriding the execution policy. If the policy would block the script, hooks are not installed, because a hook that cannot run fails the job.
 - **Events** are written to a temporary file and renamed into the queue, so a reader never sees half an event.
-- **Telemetry never fails a job.** The generated code traps every error and exits 0.
-- **Existing hooks** are saved in `state/` and called by the generated script. Their failures are reported in the job log, but the generated script still exits 0, so a hook that used to block jobs no longer does. Setup and `doctor` warn about this whenever an existing hook is chained.
+- **Telemetry never fails a job.** The generated code traps every telemetry error and continues to the chained hook; without a chained hook it exits 0.
+- **Existing hooks** are saved in `state/` and called by the generated script. Their nonzero exit code is preserved, including when a configured hook is missing; failures are reported in the job log. The opt-in top-level `hooks.ignoreChainedHookExitCode` configuration setting defaults to `false`; `true` ignores chained failures, not missing telemetry. Setup and `doctor` report the effective policy.
+- **Refreshing** happens before supervision starts and after `runner update`. It recognizes the exact previous BuildPane templates and only replaces owned scripts; it leaves externally changed scripts and `.env` entries alone and preserves the originals for uninstall.
 - **Uninstalling** restores the saved lines, or removes them if there were none. Lines that someone changed in the meantime are left alone.
 - Hooks must be uninstalled before their scripts are deleted, because the runner fails every job when a configured script is missing.
 

@@ -71,7 +71,7 @@ BuildPane supervises GitHub's unmodified runner and combines listener output, wo
 
 Use self-hosted runners only with private repositories you trust. Workflows execute with your account's permissions; public repositories can let pull-request contributors run code on your machine. See [Security](https://github.com/swigerb/BuildPane/blob/main/SECURITY.md) for warnings, credentials and redaction limits.
 
-Existing job hooks still run but can no longer block a job, because BuildPane's hooks always exit 0.
+Existing job hooks still run and their nonzero exit codes block jobs by default. BuildPane's own telemetry failures never block jobs. To ignore failures from chained hooks, set `"hooks": { "ignoreChainedHookExitCode": true }` in `config.json` (default: `false`). Changes apply when supervision starts or you run `buildpane runner update <runner>`.
 
 ## Real GitHub job tests
 
