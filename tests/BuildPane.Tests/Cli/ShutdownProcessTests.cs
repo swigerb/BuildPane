@@ -27,6 +27,7 @@ public sealed class ShutdownProcessTests
         await fleet.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await cancellation.CancelAsync();
         await fleet.Drain.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(running.IsCompleted);
         signals.Force();
         await fleet.Forced.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Equal(0, await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
@@ -238,9 +239,9 @@ public sealed class ShutdownProcessTests
         public Task StartAsync(CancellationToken cancellationToken = default) { Started.TrySetResult(); return Task.CompletedTask; }
         public Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)
         {
-            if (mode == StopMode.CancelJobs) Forced.TrySetResult();
-            else Drain.TrySetResult();
-            return Task.CompletedTask;
+            if (mode == StopMode.CancelJobs) { Forced.TrySetResult(); return Task.CompletedTask; }
+            Drain.TrySetResult();
+            return Forced.Task.WaitAsync(cancellationToken);
         }
         public Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -313,24 +314,29 @@ public sealed class ShutdownProcessTests
         {
             string script = Path.Combine(root, "terminal.py");
             File.WriteAllText(script, """
-                import fcntl, os, pty, sys, termios, threading
-                exe, mode = sys.argv[1:3]
+                import fcntl, os, pty, select, sys, termios
+                exe, mode, root = sys.argv[1:4]
                 pid, master = pty.fork()
                 if pid == 0:
                     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+                    os.tcsetpgrp(0, os.getpgrp())
                     os.execv(exe, [exe, 'watch'] + (['--no-tui'] if mode == 'plain' else []))
-                def drain():
-                    try:
-                        while os.read(master, 4096): pass
-                    except OSError: pass
-                threading.Thread(target=drain, daemon=True).start()
-                sys.stdin.readline()
+                with open(os.path.join(root, 'watcher.pid'), 'w') as marker:
+                    marker.write(str(pid))
+                while True:
+                    ready, _, _ = select.select([sys.stdin, master], [], [])
+                    if sys.stdin in ready and not sys.stdin.readline(): break
+                    if sys.stdin in ready: break
+                    if master in ready:
+                        try:
+                            if not os.read(master, 4096): break
+                        except OSError: break
                 os.close(master)
                 _, status = os.waitpid(pid, 0)
                 print('exit=' + str(os.waitstatus_to_exitcode(status)), flush=True)
                 """);
             var info = new ProcessStartInfo("python3") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
-            foreach (string arg in new[] { script, Path.Combine(fixture, "buildpane"), tui ? "tui" : "plain" }) info.ArgumentList.Add(arg);
+            foreach (string arg in new[] { script, Path.Combine(fixture, "buildpane"), tui ? "tui" : "plain", root }) info.ArgumentList.Add(arg);
             info.Environment["TERM"] = "xterm";
             info.Environment["BUILDPANE_HOME"] = root;
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
@@ -453,6 +459,12 @@ public sealed class ShutdownProcessTests
         internal async Task CleanupAsync(Process? daemon = null)
         {
             int? daemonPid = null;
+            string watcher = Path.Combine(root, "watcher.pid");
+            if (File.Exists(watcher) && int.TryParse(await File.ReadAllTextAsync(watcher), out int watchPid) && Alive(watchPid))
+            {
+                using var process = Process.GetProcessById(watchPid);
+                if (process.ProcessName.Contains("buildpane", StringComparison.OrdinalIgnoreCase)) process.Kill(true);
+            }
             try
             {
                 daemonPid = await TryDaemonPidAsync();
