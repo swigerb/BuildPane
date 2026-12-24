@@ -52,9 +52,9 @@ public sealed class LinuxStartupManager(IProcessRunner processes, IAppPaths path
 
     internal static string BuildUnit(LaunchCommand launch)
     {
-        var result = new StringBuilder("[Unit]\nDescription=BuildPane\nStartLimitIntervalSec=60\nStartLimitBurst=5\n\n[Service]\nType=simple\nExecStart=");
+        var result = new StringBuilder("[Unit]\nDescription=BuildPane\nStartLimitIntervalSec=0\n\n[Service]\nType=simple\nExecStart=");
         result.AppendJoin(' ', StartupHelpers.Command(launch, "daemon").Select(value => StartupHelpers.QuoteSystemd(value)));
-        result.Append("\nKillMode=mixed\nTimeoutStopSec=45\nRestart=on-failure\nRestartSec=2\nRestartPreventExitStatus=78\n");
+        result.Append("\nKillMode=mixed\nTimeoutStopSec=45\nRestart=on-failure\nRestartSec=10\nRestartPreventExitStatus=78\n");
         foreach (var (key, value) in StartupHelpers.ServiceEnvironmentValues())
             result.Append("Environment=").Append(StartupHelpers.QuoteSystemd(key + "=" + value, expandVariables: false)).Append('\n');
         return result.Append("\n[Install]\nWantedBy=default.target\n").ToString();
