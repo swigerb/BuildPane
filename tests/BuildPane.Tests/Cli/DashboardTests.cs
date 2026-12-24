@@ -218,6 +218,81 @@ public sealed class DashboardTests
     }
 
     [Theory]
+    [InlineData(75)]
+    [InlineData(80)]
+    [InlineData(99)]
+    [InlineData(100)]
+    [InlineData(160)]
+    public void Fleet_counts_switch_to_short_form_when_all_states_do_not_fit(int width)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState runner = snapshot.Runners[0];
+        RunnerStatus[] statuses = [RunnerStatus.Listening, RunnerStatus.Busy, RunnerStatus.Recycling, RunnerStatus.Faulted, RunnerStatus.Paused, RunnerStatus.Updating];
+        snapshot = snapshot with { Runners = statuses.Select((status, index) => runner with { RunnerId = index.ToString(CultureInfo.InvariantCulture), Status = status, RunnerVersion = "2.330.0" }).ToArray(),
+            LatestRunnerVersion = "2.340.0" };
+        string[] lines = Frame(snapshot, new(), width, 24).Split('\n');
+        if (width < 100)
+        {
+            Assert.Contains("6: 1l 1b 1r 1o 1p 1t", lines[1]);
+            Assert.DoesNotContain("~", lines[1]);
+        }
+        else
+        {
+            Assert.Contains(width == 100 ? "1l" : "1 listening", lines[1]);
+            Assert.Contains(width == 100 ? "1o" : "1 offline", lines[1]);
+            Assert.Contains(width == 100 ? "1t" : "1 updating", lines[1]);
+            Assert.Contains("[runner update]", lines[1]);
+            Assert.DoesNotContain("~", lines[1]);
+        }
+        if (width < 100)
+        {
+            lines = Frame(snapshot with { Host = null }, new(), width, 24).Split('\n');
+            Assert.Contains(width == 99 ? "1 listening 1 building 1 recycling 1 offline 1 paused 1 updating" : "1l 1b 1r 1o 1p 1t", lines[1]);
+            Assert.DoesNotContain("~", lines[1]);
+        }
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Theory]
+    [InlineData(60, 20)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Header_and_history_separate_runtime_billable_minutes_and_estimates(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        snapshot = snapshot with { Totals = new()
+        {
+            TotalRuns = 4, Succeeded = 3, Failed = 1, TotalDuration = TimeSpan.FromSeconds(61),
+            BillableMinutesSaved = 2, LinuxEquivalentMinutesSaved = 20,
+            Repositories = [new("octo/api", 4, 3, 1, TimeSpan.FromSeconds(15), 20) { TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2 }],
+        } };
+        var view = new DashboardViewState { Mode = DashboardMode.Attached };
+        string[] header = Frame(snapshot, view, width, height).Split('\n');
+        Assert.Contains(width == 60 ? "20 min" : "20 min saved", header[0]);
+        if (width >= 80) Assert.Contains("Runtime 01:01", header[0]);
+        else Assert.DoesNotContain("Runtime", header[0]);
+        Assert.DoesNotContain("Uptime", header[0]);
+        view.ToggleHistory();
+        string output = Frame(snapshot, view, width, height);
+        Assert.Contains("Runtime 01:01", output);
+        Assert.Contains("Billable 2 min", output);
+        Assert.Contains("Est. saved 20 min", output);
+        Assert.Contains("Linux 1x", output);
+        Assert.Contains("Windows 2x", output);
+        Assert.Contains("macOS 10x", output);
+        Assert.Contains("octo/api", output);
+        Assert.Contains("3/4 passed", output);
+        Assert.Contains("01:01", output);
+        if (width == 160) Assert.Contains("public and skipped jobs count as 0", output);
+        view.MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m };
+        output = Frame(snapshot, view, width, height);
+        Assert.Contains("Linux 1.5x", output);
+        Assert.Contains("Windows 3x", output);
+        Assert.Contains("macOS 8x", output);
+        Assert.All(output.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Theory]
     [InlineData(69.9, "Green")]
     [InlineData(70, "Yellow")]
     [InlineData(89.9, "Yellow")]
@@ -648,7 +723,7 @@ public sealed class DashboardTests
         DashboardSnapshot snapshot = Snapshot("history");
         JobExecution selected = snapshot.RecentRuns[1] with { RunId = 42, FailingStep = "tests", LogExcerpt = "safe ***" };
         snapshot = snapshot with { RecentRuns = [selected with { LogExcerpt = null }] };
-        var source = new FakeSource(DashboardMode.Attached) { Value = snapshot };
+        var source = new FakeSource(DashboardMode.Attached) { Snapshot = snapshot };
         var history = new History { Jobs = [selected], Hold = true };
         var processes = new RerunProcesses();
         var rerun = new RerunService(history, new Config(new()), new RerunGitHub(), processes, new SecretRedactor());
@@ -715,7 +790,7 @@ public sealed class DashboardTests
         JobExecution first = snapshot.RecentRuns[1] with { JobName = "first-run", RunId = 42 };
         JobExecution second = snapshot.RecentRuns[0] with { JobName = "second-run", RunId = 43 };
         snapshot = snapshot with { RecentRuns = [first, second] };
-        var source = new FakeSource(DashboardMode.Attached) { Value = snapshot };
+        var source = new FakeSource(DashboardMode.Attached) { Snapshot = snapshot };
         var history = new History { Jobs = [first, second] };
         var processes = new RerunProcesses { Failure = "first failure" };
         var rerun = new RerunService(history, new Config(new()), new RerunGitHub(), processes, new SecretRedactor());
@@ -729,7 +804,7 @@ public sealed class DashboardTests
         keys.Add('x');
         await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("Rerun failed jobs?", StringComparison.Ordinal); });
         JobExecution newest = first with { Id = Guid.NewGuid(), JobName = "newest-run", RunId = 99 };
-        source.Value = snapshot with { RecentRuns = [newest, first, second] };
+        source.Snapshot = snapshot with { RecentRuns = [newest, first, second] };
         keys.Add('y');
         await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return processes.Calls == 1; });
         Assert.Equal(["run", "rerun", "42", "--failed", "--repo", "octo/api"], processes.Spec!.Arguments);
@@ -941,6 +1016,65 @@ public sealed class DashboardTests
         Assert.Contains("third", console.Output);
         source.Complete(null, false);
         await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Watch_notify_emits_osc9_once_and_plain_modes_never_emit_it()
+    {
+        var source = new FakeSource(DashboardMode.Attached);
+        JobExecution job = Snapshot("building").Runners[0].CurrentJob!;
+        source.Snapshot = Snapshot("building");
+        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var time = new FakeTimeProvider(Now);
+        Task display = WatchCommand.DisplayAsync(new CommandOutput(console, outputRedirected: false), source, new() { Notify = true }, new FakeKeys(), time, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("BuildPane", StringComparison.Ordinal); });
+        source.Snapshot = source.Snapshot with { Runners = [source.Snapshot.Runners[0] with { CurrentJob = null, LastJob = job with { JobName = "notify-test", CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed } }] };
+        await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("\e]9;BuildPane: notify-test failed\a", StringComparison.Ordinal); });
+        time.Advance(TimeSpan.FromMilliseconds(200));
+        source.Complete(null, false);
+        await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal(1, console.Output.Split("\e]9;", StringSplitOptions.None).Length - 1);
+
+        foreach (WatchSettings settings in new[] { new WatchSettings { NoTui = true, Notify = true }, new WatchSettings { Json = true, Notify = true } })
+        {
+            var plain = new FakeSource(DashboardMode.Attached);
+            var output = new TestConsole().Width(80).Height(24);
+            plain.Complete(null, false);
+            await WatchCommand.DisplayAsync(new CommandOutput(output), plain, settings, new FakeKeys(), time, TestContext.Current.CancellationToken);
+            Assert.DoesNotContain("\e]9;", output.Output);
+        }
+        var redirected = new FakeSource(DashboardMode.Attached);
+        var redirectedConsole = new TestConsole().Width(80).Height(24).Interactive();
+        var redirectedTime = new FakeTimeProvider(Now);
+        redirected.Snapshot = Snapshot("building");
+        Task redirectedDisplay = WatchCommand.DisplayAsync(new CommandOutput(redirectedConsole, outputRedirected: true), redirected,
+            new() { Notify = true }, new FakeKeys(), redirectedTime, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => { redirectedTime.Advance(TimeSpan.FromMilliseconds(200)); return redirectedConsole.Output.Contains("BuildPane", StringComparison.Ordinal); });
+        redirected.Snapshot = redirected.Snapshot with { Runners = [redirected.Snapshot.Runners[0] with { CurrentJob = null, LastJob = job with { JobName = "redirected-test", CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed } }] };
+        await WaitForAsync(() => { redirectedTime.Advance(TimeSpan.FromMilliseconds(200)); return redirectedConsole.Output.Contains("redirected-test", StringComparison.Ordinal); });
+        redirected.Complete(null, false);
+        await redirectedDisplay.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("\e]9;", redirectedConsole.Output);
+    }
+
+    [Fact]
+    public async Task Watch_notify_announces_the_final_job_when_it_finishes_with_source_completion()
+    {
+        var source = new FakeSource(DashboardMode.Attached) { Snapshot = Snapshot("building") };
+        JobExecution job = source.Snapshot.Runners[0].CurrentJob!;
+        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var time = new FakeTimeProvider(Now);
+        Task display = WatchCommand.DisplayAsync(new CommandOutput(console, outputRedirected: false), source, new() { Notify = true },
+            new FakeKeys(), time, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => console.Output.Contains("BuildPane", StringComparison.Ordinal));
+        source.Snapshot = source.Snapshot with { Runners = [source.Snapshot.Runners[0] with { Status = RunnerStatus.Stopped, CurrentJob = null,
+            LastJob = job with { JobName = "final-job", CompletedAt = Now, Result = JobResult.Failed } }] };
+        source.Complete(null, false);
+
+        await display.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Contains("\e]9;BuildPane: final-job failed\a", console.Output);
+        Assert.Equal(1, console.Output.Split("\e]9;", StringSplitOptions.None).Length - 1);
     }
 
     [Fact]
@@ -1270,7 +1404,7 @@ public sealed class DashboardTests
                 SampledAt = Now, CpuPercent = 91, MemoryUsedBytes = 12L * 1024 * 1024 * 1024, MemoryTotalBytes = 16L * 1024 * 1024 * 1024,
                 Disks = [new DiskMetrics("_work", 8, 100, true)],
             },
-            Totals = new RunHistorySummary { TotalRuns = 10, Succeeded = 8, Failed = 2, LinuxEquivalentMinutesSaved = 123.45m },
+            Totals = new RunHistorySummary { TotalRuns = 10, Succeeded = 8, Failed = 2, TotalDuration = TimeSpan.FromMinutes(6), BillableMinutesSaved = 6, LinuxEquivalentMinutesSaved = 123.45m },
         };
     }
 
@@ -1337,9 +1471,9 @@ public sealed class DashboardTests
         public Exception? CommandFailure { get; set; }
         public bool RejectShutdown { get; set; }
         public bool RejectForceShutdown { get; set; }
-        public DashboardSnapshot? Value { get; set; }
         public DashboardMode Mode => mode;
-        public DashboardSnapshot Current => Value ?? Snapshot("idle");
+        public DashboardSnapshot Snapshot { get; set; } = DashboardTests.Snapshot("idle");
+        public DashboardSnapshot Current => Snapshot;
         public Task<string?> Completion => completion.Task;
         public void Add(LogEntry entry) => logs.Writer.TryWrite(entry);
         public void Complete(string? reason, bool closeLogs = true)

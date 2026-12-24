@@ -6,19 +6,24 @@ namespace BuildPane.Cli.Dashboard.Panes;
 
 internal static class HistoryPane
 {
-    public static IRenderable Render(DashboardSnapshot snapshot, DashboardViewState view, int height)
+    public static IRenderable Render(DashboardSnapshot snapshot, DashboardViewState view, int height, int width = 80)
     {
         if (view.HistorySelection is not null) return Detail(snapshot, view, height);
         RunHistorySummary totals = snapshot.Totals;
+        MinuteMultipliers multipliers = view.MinuteMultipliers;
         var lines = new List<PaneLine>
         {
             PaneLine.Text($" Runs {totals.TotalRuns}  Passed {totals.Succeeded}  Failed {totals.Failed}  Other {totals.Other}", Color.White, true),
-            PaneLine.Text($" Avg {Display.Duration(totals.AverageDuration)}  Minutes saved {Display.Number(totals.LinuxEquivalentMinutesSaved)}"),
+            PaneLine.Text($" Runtime {Display.Duration(totals.TotalDuration)}  Billable {totals.BillableMinutesSaved} min  Est. saved {Display.Number(totals.LinuxEquivalentMinutesSaved)} min"),
+            PaneLine.Text($" Multipliers: Linux {Display.Number(multipliers.Linux)}x  Windows {Display.Number(multipliers.Windows)}x  macOS {Display.Number(multipliers.MacOS)}x", Color.Grey),
         };
-        int repositoryRows = Math.Max(0, Math.Min(2, height - 7));
+        if (width >= 100) lines.Add(PaneLine.Text($" Avg {Display.Duration(totals.AverageDuration)}  Estimates; public and skipped jobs count as 0.", Color.Grey));
+        int repositoryRows = Math.Max(0, Math.Min(2, height - 5 - lines.Count));
         foreach (RepositorySummary repository in totals.Repositories.Take(repositoryRows))
         {
-            lines.Add(PaneLine.Text($" {repository.Repository ?? "(unknown)"}: {repository.Succeeded}/{repository.TotalRuns} passed  {new string('#', Math.Clamp(repository.TotalRuns, 0, 20))}", Color.Cyan1));
+            lines.Add(new(new Fragment($" {repository.Repository ?? "(unknown)"}: ", Color.Cyan1),
+                new Fragment($"{repository.Succeeded}/{repository.TotalRuns} passed", Color.Cyan1),
+                new Fragment($"  {Display.Duration(repository.TotalDuration)}  {repository.BillableMinutesSaved}m  est. {Display.Number(repository.LinuxEquivalentMinutesSaved)}m ", Color.Grey, Right: true)));
         }
         int rows = Math.Max(1, height - 3 - lines.Count);
         int selected = view.HistoryIndexFor(snapshot);

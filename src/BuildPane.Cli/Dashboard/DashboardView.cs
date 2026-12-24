@@ -34,7 +34,7 @@ public static class DashboardView
             }
             else if (view.HistoryOpen)
             {
-                main.Update(HistoryPane.Render(snapshot, view, mainHeight));
+                main.Update(HistoryPane.Render(snapshot, view, mainHeight, width));
             }
             else if (width >= 100)
             {

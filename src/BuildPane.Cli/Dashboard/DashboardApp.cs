@@ -8,11 +8,12 @@ using Spectre.Console.Rendering;
 namespace BuildPane.Cli.Dashboard;
 
 public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000,
-    IRunHistoryStore? history = null, RerunService? rerun = null)
+    MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null, IRunHistoryStore? history = null, RerunService? rerun = null)
 {
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
-        var view = new DashboardViewState(logBufferLines) { Mode = source.Mode };
+        var view = new DashboardViewState(logBufferLines) { Mode = source.Mode, MinuteMultipliers = multipliers ?? new() };
+        var notifier = new JobNotifier(source.Current, time.GetUtcNow(), notifications ?? new());
         var hotkeys = new HotkeyController(keys);
         using var frameTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(200), time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -25,6 +26,11 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
         IRenderable Render() => DashboardView.Render(source.Current, view, console.Profile.Width, console.Profile.Height, time.GetUtcNow());
+        void Notify()
+        {
+            foreach (string notification in notifier.Poll(source.Current, time.GetUtcNow()))
+                console.Profile.Out.Writer.Write($"\e]9;{notification}\a");
+        }
         try
         {
             await console.Live(Render()).AutoClear(false).Overflow(VerticalOverflow.Ellipsis).StartAsync(async context =>
@@ -34,6 +40,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     view.StampNotice(time.GetUtcNow());
                     view.ExpireNotice(time.GetUtcNow());
                     view.SyncHistory(source.Current);
+                    Notify();
                     foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                     {
                         commands.Add(Send(command, linked.Token));
@@ -133,6 +140,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     }
                 }
             });
+            Notify();
         }
         finally
         {

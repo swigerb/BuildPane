@@ -270,6 +270,31 @@ public sealed class RunnerBridgeTests
         finally { paths.Delete(); }
     }
 
+    [Fact]
+    public async Task Shutdown_sends_the_final_job_snapshot_before_goodbye()
+    {
+        var paths = new TestPaths();
+        try
+        {
+            var source = new TestSource();
+            var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+            Task server = bridge.ServeAsync(source, TestContext.Current.CancellationToken);
+            var connection = await WaitForConnection(bridge);
+            await using var client = connection.Source!;
+            JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "final-job", StartedAt = DateTimeOffset.UtcNow,
+                CompletedAt = DateTimeOffset.UtcNow, Result = JobResult.Failed };
+            source.Current = source.Current with { Runners = [new() { RunnerId = "r", Name = "R", Target = "o/r", Status = RunnerStatus.Stopped,
+                ChangedAt = job.CompletedAt.Value, LastJob = job }] };
+            source.Complete(null);
+
+            Assert.Equal(BridgeProtocol.ShutdownReason, await client.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+            Assert.Equal(job.Id, Assert.Single(client.Current.Runners).LastJob?.Id);
+            Assert.Equal(JobResult.Failed, Assert.Single(client.Current.Runners).LastJob?.Result);
+            await server.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+        finally { paths.Delete(); }
+    }
+
     [Theory]
     [InlineData("handled daemon failure")]
     [InlineData(null)]
@@ -580,7 +605,7 @@ internal sealed class TestSource : IDashboardSource
     internal TaskCompletionSource Subscribed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal TaskCompletionSource Consumed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public DashboardMode Mode => DashboardMode.Local;
-    public DashboardSnapshot Current { get; init; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
+    public DashboardSnapshot Current { get; set; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
         Version = "1.0", ProcessId = 42 };
     public Task<string?> Completion => completion.Task;
     public DashboardCommand? LastCommand { get; private set; }
