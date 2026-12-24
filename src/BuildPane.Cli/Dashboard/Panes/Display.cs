@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using BuildPane.Core.Models;
 using Spectre.Console;
 
@@ -35,8 +36,6 @@ internal static class Display
     public static double? MemoryPercent(HostMetricsSnapshot host) => host.MemoryTotalBytes is > 0 && host.MemoryUsedBytes.HasValue
         ? 100d * host.MemoryUsedBytes.Value / host.MemoryTotalBytes.Value : null;
     public static string Memory(HostMetricsSnapshot host) => Percent(MemoryPercent(host));
-    public static string MemoryCompact(HostMetricsSnapshot host) => host.MemoryUsedBytes is long used && host.MemoryTotalBytes is long total
-        ? $"{Bytes(used)}/{Bytes(total)}" : Memory(host);
     public static string Disk(HostMetricsSnapshot host) => host.Disks.Count > 0 && host.Disks[0].TotalBytes > 0
         ? ResourcePercent(DiskPercent(host.Disks[0])) : "--";
     public static double? DiskPercent(DiskMetrics disk) => disk.TotalBytes > 0 ? 100d * (disk.TotalBytes - disk.FreeBytes) / disk.TotalBytes : null;
@@ -46,10 +45,43 @@ internal static class Display
         : bytes >= 1024 ? FormattableString.Invariant($"{bytes / 1024d:0.#} KiB") : FormattableString.Invariant($"{bytes} B");
     public static string WorkSize(long? bytes) => bytes.HasValue ? Capacity(bytes.Value) : "unavailable";
 
+    public static string? RunLink(JobExecution job)
+    {
+        if (job.RunId is not > 0 || job.Repository is not { } repository ||
+            !Regex.IsMatch(repository, @"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking))
+            return null;
+        string name = repository[(repository.IndexOf('/') + 1)..];
+        if (name is "." or "..") return null;
+        string path = $"/{repository}/actions/runs/{job.RunId.Value.ToString(CultureInfo.InvariantCulture)}";
+        if (job.RunUrl is { } supplied)
+        {
+            if (!Uri.TryCreate(supplied, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps ||
+                !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.IsDefaultPort ||
+                uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+                !uri.AbsolutePath.Equals(path, StringComparison.OrdinalIgnoreCase)) return null;
+        }
+        return "https://github.com" + path;
+    }
+
+    public static TimeSpan? JobAverage(JobExecution job, IReadOnlyList<JobExecution> history)
+    {
+        if (job.AverageDuration is { } average) return average;
+        if (job.Repository is null || job.Workflow is null) return null;
+        string key = job.JobKey ?? job.JobName;
+        long[] durations = history.Where(run => run.Id != job.Id && run.CompletedAt is not null &&
+                run.Result is JobResult.Succeeded or JobResult.SucceededWithIssues or JobResult.Failed &&
+                string.Equals(run.Repository, job.Repository, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(run.Workflow, job.Workflow, StringComparison.Ordinal) &&
+                string.Equals(run.JobKey ?? run.JobName, key, StringComparison.Ordinal))
+            .Select(run => run.ElapsedAt(run.CompletedAt!.Value).Ticks).ToArray();
+        return durations.Length == 0 ? null : TimeSpan.FromTicks((long)durations.Average());
+    }
+
     public static string Status(RunnerStatus status) => status switch
     {
         RunnerStatus.Listening => "Listening",
-        RunnerStatus.Busy or RunnerStatus.Draining => "Building",
+        RunnerStatus.Busy => "Building",
+        RunnerStatus.Draining => "Draining",
         RunnerStatus.Recycling => "Recycling",
         RunnerStatus.Stopped or RunnerStatus.BackingOff or RunnerStatus.NeedsRegistration or RunnerStatus.Faulted => "Offline",
         _ => status.ToString(),

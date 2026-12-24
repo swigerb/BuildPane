@@ -10,24 +10,35 @@ internal static class FleetPane
     {
         var lines = new List<PaneLine>();
         int available = Math.Max(0, height - (height >= 3 ? 2 : 1));
-        if (snapshot.Runners.Count > 1)
+        int contentWidth = Math.Max(0, width - (height >= 3 && width >= 3 ? 2 : 0));
+        if (snapshot.Runners.Count > 0)
         {
-            if (available >= 15)
+            if (available >= 1)
             {
                 lines.Add(PaneLine.Text(" Fleet", Color.White, true));
-                foreach (RunnerState runner in snapshot.Runners.Take(Math.Max(1, height / 4)))
+                int limit = Math.Clamp(available - 7, 1, 6);
+                int shown = snapshot.Runners.Count > limit ? Math.Max(1, limit - 1) : snapshot.Runners.Count;
+                int selected = -1;
+                for (int index = 0; index < snapshot.Runners.Count; index++)
+                    if (snapshot.Runners[index].RunnerId == view.FocusedRunnerId) { selected = index; break; }
+                int first = selected >= shown ? selected - shown + 1 : 0;
+                foreach (RunnerState runner in snapshot.Runners.Skip(first).Take(shown))
                 {
-                    lines.Add(new(new Fragment(runner.RunnerId == view.FocusedRunner(snapshot)?.RunnerId ? " > " : "   "),
-                        new Fragment(runner.Name), new Fragment($" {Display.Status(runner.Status)} ", Display.StatusColor(runner.Status), Right: true)));
+                    bool focused = runner.RunnerId == view.FocusedRunnerId || snapshot.Runners.Count == 1;
+                    string id = PaneContent.Shorten(runner.RunnerId, 18);
+                    string marker = focused ? " > " : "   ";
+                    string icon = $" {Display.StatusIcon(runner.Status)} ";
+                    int budget = Math.Max(0, contentWidth - PaneContent.Cells(marker + id + icon));
+                    string detail = runner.CurrentJob is { } job ? Detail(job.Repository ?? runner.Target, job.JobName, budget) : PaneContent.Shorten("idle", budget);
+                    lines.Add(new(new Fragment(marker, Color.Cyan1),
+                        new Fragment(id), new Fragment(icon, Display.StatusColor(runner.Status)),
+                        new Fragment(detail, Color.Grey, Right: true)));
                 }
-            }
-            else
-            {
-                lines.Add(PaneLine.Text($" Fleet: {string.Join("  ", snapshot.Runners.Select(runner => $"{(runner.RunnerId == view.FocusedRunner(snapshot)?.RunnerId ? ">" : "")}{runner.Name} {Display.StatusIcon(runner.Status)}"))}", Color.Grey));
+                if (snapshot.Runners.Count > shown) lines.Add(PaneLine.Text($"  +{snapshot.Runners.Count - shown} more", Color.Grey));
             }
         }
 
-        lines.Add(PaneLine.Text(" Host resources", Color.White, true));
+        if (lines.Count < available) lines.Add(PaneLine.Text(" Host resources", Color.White, true));
         HostMetricsSnapshot? host = snapshot.Host;
         if (host is null)
         {
@@ -69,6 +80,14 @@ internal static class FleetPane
             lines.Add(PaneLine.Text(" No recent builds.", Color.Grey));
         }
         return new PaneContent("Fleet / Host / Recent Runs", lines, height, joinLeft: true);
+    }
+
+    private static string Detail(string repository, string job, int width)
+    {
+        string full = $"{repository}/{job}";
+        if (PaneContent.Cells(full) <= width) return full;
+        if (width >= 3 && PaneContent.Cells(job) + 2 <= width) return "…/" + job;
+        return PaneContent.Shorten(job, width);
     }
 
     private static PaneLine Gauge(string label, double? value, int width, HostMetricsSnapshot? memory = null, DiskMetrics? disk = null)

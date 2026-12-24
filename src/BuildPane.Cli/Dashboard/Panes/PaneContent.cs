@@ -6,7 +6,7 @@ using Spectre.Console.Rendering;
 
 namespace BuildPane.Cli.Dashboard.Panes;
 
-internal readonly record struct Fragment(string Text, Color? Color = null, bool Bold = false, bool Right = false);
+internal readonly record struct Fragment(string Text, Color? Color = null, bool Bold = false, bool Right = false, string? Link = null);
 
 internal sealed record PaneLine(params Fragment[] Parts)
 {
@@ -161,7 +161,7 @@ internal sealed class PaneContent(string title, IReadOnlyList<PaneLine> lines, i
 
             var builder = new StringBuilder();
             TextElementEnumerator elements = StringInfo.GetTextElementEnumerator(safe);
-            int budget = fragment.Right ? width : Math.Max(0, width - remainingRight - (overflow ? 1 : 0));
+            int budget = fragment.Right ? width - (overflow && cells > width - used ? 1 : 0) : Math.Max(0, width - remainingRight - (overflow ? 1 : 0));
             while (elements.MoveNext())
             {
                 string element = elements.GetTextElement();
@@ -177,11 +177,18 @@ internal sealed class PaneContent(string title, IReadOnlyList<PaneLine> lines, i
             if (builder.Length > 0)
             {
                 Style style = new(fragment.Color, decoration: fragment.Bold ? Decoration.Bold : Decoration.None);
-                foreach (Segment segment in ((IRenderable)new Markup(Markup.Escape(builder.ToString()), style)).Render(options, width))
+                if (fragment.Link is { } link && options.Ansi && options.Capabilities is IReadOnlyAnsiCapabilities { Links: true })
                 {
-                    if (!segment.IsLineBreak)
+                    yield return new Segment(builder.ToString(), style, new Link(link));
+                }
+                else
+                {
+                    foreach (Segment segment in ((IRenderable)new Markup(Markup.Escape(builder.ToString()), style)).Render(options, width))
                     {
-                        yield return segment;
+                        if (!segment.IsLineBreak)
+                        {
+                            yield return segment;
+                        }
                     }
                 }
             }
@@ -200,7 +207,7 @@ internal sealed class PaneContent(string title, IReadOnlyList<PaneLine> lines, i
 
     private static string Glyphs(string text, bool unicode) => unicode ? text : text
         .Replace('●', '*').Replace('⚙', '*').Replace('↻', '>').Replace('✖', 'x').Replace('✓', '+')
-        .Replace('×', 'x').Replace('·', '-').Replace('█', '#').Replace('░', '.')
+        .Replace('×', 'x').Replace('·', '-').Replace('‖', '|').Replace('█', '#').Replace('░', '.')
         .Replace('↑', '^').Replace('↓', 'v').Replace('…', '~')
         .Replace('⠋', '|').Replace('⠙', '/').Replace('⠹', '-').Replace('⠸', '\\')
         .Replace('⠼', '|').Replace('⠴', '/').Replace('⠦', '-').Replace('⠧', '\\')
@@ -227,5 +234,27 @@ internal sealed class PaneContent(string title, IReadOnlyList<PaneLine> lines, i
             }
         }
         return builder.ToString();
+    }
+
+    internal static int Cells(string text) => new Segment(Clean(text)).CellCount();
+
+    internal static string Shorten(string text, int width)
+    {
+        text = Clean(text);
+        if (width <= 0) return "";
+        if (Cells(text) <= width) return text;
+        if (width == 1) return "…";
+        var builder = new StringBuilder();
+        int used = 0;
+        TextElementEnumerator elements = StringInfo.GetTextElementEnumerator(text);
+        while (elements.MoveNext())
+        {
+            string element = elements.GetTextElement();
+            int cells = Cells(element);
+            if (used + cells > width - 1) break;
+            builder.Append(element);
+            used += cells;
+        }
+        return builder.Append('…').ToString();
     }
 }

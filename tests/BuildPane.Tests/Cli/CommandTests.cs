@@ -23,6 +23,23 @@ namespace BuildPane.Tests.Cli;
 public sealed class CommandTests
 {
     [Fact]
+    public async Task Runner_pause_and_resume_persist_before_contacting_the_daemon()
+    {
+        using var setup = new Setup();
+        setup.Bridge.Connected = false;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "pause", "configured"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.True(setup.Config.Configuration.Runners[0].Paused);
+        int offset = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var status = JsonDocument.Parse(setup.Console.Output[offset..]);
+        Assert.Equal("Paused", status.RootElement.GetProperty("snapshot").GetProperty("runners")[0].GetProperty("status").GetString());
+        setup.Bridge.Connected = true;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "resume", "configured"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.False(setup.Config.Configuration.Runners[0].Paused);
+        Assert.Equal(DashboardCommandKind.ResumeRunner, setup.Bridge.Source.Command!.Kind);
+    }
+
+    [Fact]
     public async Task Logs_queries_all_matching_jobs_and_last_failed_with_excerpts()
     {
         using var setup = new Setup();
@@ -75,6 +92,7 @@ public sealed class CommandTests
         Assert.Equal(0, root.ExitCode);
         var watch = await setup.Tester.RunAsync(["watch", "--no-tui"], TestContext.Current.CancellationToken);
         Assert.Equal(0, watch.ExitCode);
+        Assert.Null(setup.History.Query);
         var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
         var canceled = await setup.Tester.RunAsync(["watch", "--no-tui"], cancellation.Token);
@@ -145,6 +163,44 @@ public sealed class CommandTests
         Assert.Equal(0, (await setup.Tester.RunAsync(["startup", "status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
         Assert.Equal(0, (await setup.Tester.RunAsync(["startup", "disable"], TestContext.Current.CancellationToken)).ExitCode);
         Assert.False(setup.Startup.Enabled);
+    }
+
+    [Fact]
+    public async Task Init_and_runner_add_end_with_yaml_for_exact_labels_and_group()
+    {
+        using var setup = new Setup();
+        setup.GitHub.Visibility = RepositoryVisibility.Private;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "add", "--name", "demo", "--repo", "owner/repo", "--labels", "gpu,true,has: colon,it's"], TestContext.Current.CancellationToken)).ExitCode);
+        string output = setup.Console.Output;
+        string os = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
+        string architecture = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "ARM64" : "X64";
+        Assert.EndsWith($"runs-on: [self-hosted, {os}, {architecture}, gpu, 'true', 'has: colon', 'it''s']\n", output.Replace("\r\n", "\n", StringComparison.Ordinal));
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--name", "demo", "--group", "team: dev"], TestContext.Current.CancellationToken)).ExitCode);
+        output = setup.Console.Output[start..].Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.EndsWith($"runs-on:\n  group: 'team: dev'\n  labels: [self-hosted, {os}, {architecture}]\n", output);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Workflow_hint_long_labels_and_group_are_not_split_by_the_console(bool grouped)
+    {
+        using var setup = new Setup();
+        setup.Console.Width(80);
+        setup.GitHub.Visibility = RepositoryVisibility.Private;
+        const string labels = "gpu,cuda-12,large-memory,team-platform,visual-studio-2026,android";
+        const string group = "team-platform-and-visual-studio-2026-and-android-and-large-memory-runners";
+        string[] arguments = ["runner", "add", "--name", "demo", "--repo", "owner/repo", "--labels", labels];
+        if (grouped) arguments = [.. arguments, "--group", group];
+
+        Assert.Equal(0, (await setup.Tester.RunAsync(arguments, TestContext.Current.CancellationToken)).ExitCode);
+
+        string os = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
+        string architecture = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "ARM64" : "X64";
+        string expected = $"self-hosted, {os}, {architecture}, gpu, cuda-12, large-memory, team-platform, visual-studio-2026, android";
+        string output = setup.Console.Output.Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.EndsWith(grouped ? $"runs-on:\n  group: {group}\n  labels: [{expected}]\n" : $"runs-on: [{expected}]\n", output);
     }
 
     [Fact]
@@ -279,6 +335,65 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Clean_command_json_and_status_total_work_are_wired()
+    {
+        using var setup = new Setup();
+        string install = Path.Combine(setup.Paths.RunnersDirectory, "test");
+        string work = Path.Combine(install, "_work");
+        Directory.CreateDirectory(Path.Combine(work, "repo"));
+        string file = Path.Combine(work, "repo", "file"); File.WriteAllText(file, "12345");
+        setup.Config.Configuration = new() { Runners = [new() { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = install }] };
+        setup.Lock.RunnerAvailable = true;
+        int start = setup.Console.Output.Length;
+        var status = await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, status.ExitCode);
+        using var statusJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Equal(5, statusJson.RootElement.GetProperty("workBytes").GetInt64());
+        start = setup.Console.Output.Length;
+        var clean = await setup.Tester.RunAsync(["clean", "--runner", "r", "--older-than", "0", "--dry-run", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, clean.ExitCode);
+        using var cleanJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.True(cleanJson.RootElement.GetProperty("dryRun").GetBoolean());
+        Assert.Equal(5, cleanJson.RootElement.GetProperty("reclaimedBytes").GetInt64());
+        Assert.True(File.Exists(file));
+        setup.Lock.RunnerAvailable = false;
+        start = setup.Console.Output.Length;
+        var busy = await setup.Tester.RunAsync(["clean", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, busy.ExitCode);
+        using var busyJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Contains("buildpane stop", busyJson.RootElement.GetProperty("skipped")[0].GetProperty("reason").GetString());
+        setup.Lock.RunnerAvailable = true;
+        setup.Config.Configuration = setup.Config.Configuration with { Runners = [setup.Config.Configuration.Runners[0] with { WorkDirectory = install }] };
+        start = setup.Console.Output.Length;
+        var failure = await setup.Tester.RunAsync(["clean", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(1, failure.ExitCode);
+        using var failureJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.True(failureJson.RootElement.GetProperty("hasFailures").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Status_prefers_complete_daemon_work_sizes_and_bounds_uncached_scans()
+    {
+        using var setup = new Setup();
+        string install = Path.Combine(setup.Paths.RunnersDirectory, "measured");
+        string work = Path.Combine(install, "_work");
+        setup.Config.Configuration = new() { Runners = [new() { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = install }] };
+        setup.Bridge.Source.Current = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
+            Version = "1", ProcessId = 1, Host = new() { SampledAt = DateTimeOffset.UtcNow, CpuPercent = 10,
+                Disks = [new(work, 1, 2, false) { WorkBytes = 1234 }] } };
+        int start = setup.Console.Output.Length;
+        var status = await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, status.ExitCode);
+        using var json = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Equal(1234, json.RootElement.GetProperty("workBytes").GetInt64());
+        Assert.Null(CommandHelpers.MeasuredWorkSize(setup.Config.Configuration, setup.Bridge.Source.Current with { Host = new()
+            { SampledAt = DateTimeOffset.UtcNow, Disks = [new(work, 1, 2, false)] } }));
+        Directory.CreateDirectory(work);
+        File.WriteAllText(Path.Combine(work, "file"), "data");
+        Assert.Null(await CommandHelpers.WorkSizeAsync(setup.Config.Configuration, TestContext.Current.CancellationToken, TimeSpan.Zero));
+    }
+
+    [Fact]
     public async Task Empty_status_and_runner_list_show_the_same_hint_and_default_disk()
     {
         using var setup = new Setup();
@@ -339,6 +454,9 @@ public sealed class CommandTests
         Assert.Contains("Succeeded (75.0%)", output);
         Assert.Contains("Failed (25.0%)", output);
         Assert.Contains("Other (0.0%)", output);
+        Assert.Contains("Linux 1x", output);
+        Assert.Contains("Windows 2x", output);
+        Assert.Contains("macOS 10x", output);
         setup.History.Summary = setup.History.Summary with { Repositories = [new("owner/repo", 4, 3, 1, TimeSpan.Zero, 0)] };
         int start = setup.Console.Output.Length;
         Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
@@ -355,6 +473,99 @@ public sealed class CommandTests
         Assert.Equal("octo/api", setup.History.SummaryQuery.Repository);
         using var json = JsonDocument.Parse(setup.Console.Output);
         Assert.Equal(1, json.RootElement.GetProperty("totalRuns").GetInt32());
+    }
+
+    [Fact]
+    public async Task Stats_separates_runtime_billable_and_estimates_overall_and_per_repository_and_preserves_json()
+    {
+        using var setup = new Setup();
+        setup.History.Summary = new()
+        {
+            TotalRuns = 3, Succeeded = 2, Failed = 1, AverageDuration = TimeSpan.FromSeconds(20),
+            TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2, LinuxEquivalentMinutesSaved = 20,
+            Repositories = [new("octo/api", 3, 2, 1, TimeSpan.FromSeconds(20), 20) { TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2 }],
+        };
+        setup.Config.Configuration = setup.Config.Configuration with { Settings = new() { MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m } } };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        string output = setup.Console.Output;
+        Assert.Contains("Wall-clock runtime", output);
+        Assert.Contains("Billable minutes", output);
+        Assert.Contains("Est. minutes saved", output);
+        Assert.Contains("01:01", output);
+        Assert.Contains("Linux 1.5x", output);
+        Assert.Contains("Windows 3x", output);
+        Assert.Contains("macOS 8x", output);
+        Assert.Contains("octo/api", output);
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var json = JsonDocument.Parse(setup.Console.Output[start..]);
+        JsonElement totals = json.RootElement;
+        Assert.Equal(3, totals.GetProperty("totalRuns").GetInt32());
+        Assert.Equal("00:01:01", totals.GetProperty("totalDuration").GetString());
+        Assert.Equal(2, totals.GetProperty("billableMinutesSaved").GetInt32());
+        Assert.Equal(20, totals.GetProperty("linuxEquivalentMinutesSaved").GetDecimal());
+        Assert.Equal(1.5m, totals.GetProperty("minuteMultipliers").GetProperty("linux").GetDecimal());
+        Assert.Equal(3, totals.GetProperty("minuteMultipliers").GetProperty("windows").GetDecimal());
+        Assert.Equal(8, totals.GetProperty("minuteMultipliers").GetProperty("macOS").GetDecimal());
+        JsonElement repository = totals.GetProperty("repositories")[0];
+        Assert.Equal("00:01:01", repository.GetProperty("totalDuration").GetString());
+        Assert.Equal(2, repository.GetProperty("billableMinutesSaved").GetInt32());
+        Assert.Equal(20, repository.GetProperty("linuxEquivalentMinutesSaved").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Stats_formats_wall_clock_runtime_over_twenty_four_hours_overall_and_per_repository()
+    {
+        using var setup = new Setup();
+        setup.History.Summary = new()
+        {
+            TotalRuns = 2, Succeeded = 2, TotalDuration = TimeSpan.FromHours(123) + TimeSpan.FromMinutes(24),
+            Repositories = [new("octo/api", 2, 2, 0, TimeSpan.Zero, 0) { TotalDuration = TimeSpan.FromHours(25) + TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(3) }],
+        };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        string output = setup.Console.Output;
+        Assert.Contains("123:24:00", output);
+        Assert.Contains("25:02:03", output);
+        Assert.DoesNotContain("444240s", output);
+        Assert.DoesNotContain("90123s", output);
+    }
+
+    [Fact]
+    public async Task Stats_keeps_text_and_json_totals_when_config_json_is_invalid()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
+        var paths = new AppPaths(root);
+        try
+        {
+            paths.EnsureCreated();
+            await File.WriteAllTextAsync(paths.ConfigFile, "{broken", TestContext.Current.CancellationToken);
+            using var setup = new Setup(paths: paths, config: new JsonConfigStore(paths));
+            setup.History.Summary = new()
+            {
+                TotalRuns = 3, Succeeded = 2, Failed = 1, BillableMinutesSaved = 7, LinuxEquivalentMinutesSaved = 14,
+                Repositories = [new("octo/api", 3, 2, 1, TimeSpan.Zero, 14)],
+            };
+            Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+            string text = setup.Console.Output;
+            Assert.Contains("Runs", text);
+            Assert.Contains("Billable minutes", text);
+            Assert.Contains("octo/api", text);
+            Assert.Contains("Multipliers: unavailable", text);
+            Assert.DoesNotContain("Linux 1x", text);
+            Assert.Equal("", setup.Errors.ToString());
+
+            int start = setup.Console.Output.Length;
+            Assert.Equal(0, (await setup.Tester.RunAsync(["stats", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+            using var json = JsonDocument.Parse(setup.Console.Output[start..]);
+            JsonElement totals = json.RootElement;
+            Assert.Equal(3, totals.GetProperty("totalRuns").GetInt32());
+            Assert.Equal(7, totals.GetProperty("billableMinutesSaved").GetInt32());
+            Assert.Equal(14, totals.GetProperty("linuxEquivalentMinutesSaved").GetDecimal());
+            Assert.Equal("octo/api", totals.GetProperty("repositories")[0].GetProperty("repository").GetString());
+            Assert.Equal(JsonValueKind.Null, totals.GetProperty("minuteMultipliers").ValueKind);
+            Assert.Equal("", setup.Errors.ToString());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
     [Fact]
@@ -562,11 +773,12 @@ public sealed class CommandTests
         internal FakeMetrics Metrics { get; } = new();
         internal FakeFleet Fleet { get; } = new();
         internal FakeProcesses Processes { get; } = new();
+        internal FakeLock Lock { get; } = new();
         internal AppPaths Paths { get; }
         internal CommandAppTester Tester { get; }
         private readonly string? ownedRoot;
 
-        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false)
+        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false, IConfigStore? config = null)
         {
             if (paths is null)
             {
@@ -578,7 +790,7 @@ public sealed class CommandTests
             if (time is not null) services.AddSingleton(time);
             services.AddSingleton<IAnsiConsole>(Console);
             services.AddSingleton(new CommandOutput(Console, Errors, new StringReader(input), true));
-            services.AddSingleton<IConfigStore>(Config);
+            services.AddSingleton<IConfigStore>(config ?? Config);
             services.AddSingleton<IRunnerManager>(Manager);
             services.AddSingleton<IGitHubClient>(GitHub);
             if (realBridge) services.AddSingleton<IRunnerBridge>(new RunnerBridge(Paths, "1", time ?? TimeProvider.System));
@@ -589,7 +801,8 @@ public sealed class CommandTests
             services.AddSingleton<IAppPaths>(Paths);
             services.AddSingleton<IProcessRunner>(Processes);
             services.AddSingleton<IRunnerFleet>(Fleet);
-            services.AddSingleton<ISupervisorLock>(new FakeLock { Available = realBridge });
+            Lock.Available = realBridge;
+            services.AddSingleton<ISupervisorLock>(Lock);
             services.AddSingleton(new DoctorRunner([Check]));
             Tester = new CommandAppTester(new TypeRegistrar(services), console: Console);
             Tester.SetDefaultCommand<WatchCommand>();
@@ -619,7 +832,8 @@ public sealed class CommandTests
         public Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             Request = request;
-            return Task.FromResult(new ProvisioningResult(new() { Id = request.Name, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = Path.GetTempPath() },
+            return Task.FromResult(new ProvisioningResult(new() { Id = request.Name, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = Path.GetTempPath(),
+                Labels = request.Labels, RunnerGroup = request.RunnerGroup },
                 "1.0", new(HookInstallState.Installed)));
         }
         public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, CancellationToken cancellationToken = default)
@@ -738,9 +952,10 @@ public sealed class CommandTests
 
     private sealed class FakeLock : ISupervisorLock
     {
-        internal bool Available { get; init; }
+        internal bool Available { get; set; }
+        internal bool RunnerAvailable { get; set; }
         public IDisposable? TryAcquire() => Available ? new Lease() : null;
-        public IDisposable? TryAcquireRunner(RunnerProfile profile) => null;
+        public IDisposable? TryAcquireRunner(RunnerProfile profile) => RunnerAvailable ? new Lease() : null;
         public bool IsHeld() => false;
         private sealed class Lease : IDisposable { public void Dispose() { } }
     }

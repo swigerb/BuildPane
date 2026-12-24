@@ -37,7 +37,9 @@ public sealed class DashboardImageTests
             Assert.Contains("BuildPane", svg);
             Assert.Contains("#39c5cf", svg);
             Assert.Contains("#3fb950", svg);
-            if (!history) Assert.Contains("+3 more", svg);
+            Assert.Contains("[runner update]", svg);
+            Assert.DoesNotContain("~", svg.Replace("~02:00", "", StringComparison.Ordinal));
+            if (!history) Assert.Contains("+1 more", svg);
             Assert.DoesNotContain("\u001b", svg);
             Assert.Equal("svg", XDocument.Parse(svg).Root!.Name.LocalName);
             if (destination is not null)
@@ -73,7 +75,7 @@ public sealed class DashboardImageTests
             job with { Id = Guid.NewGuid(), JobName = "lint", Repository = "octo/tools", StartedAt = Now.AddHours(-3), CompletedAt = Now.AddHours(-3).AddMinutes(1), Result = JobResult.Canceled },
         ];
         runner = history ? runner with { LastJob = recent[0] } : runner with { Status = RunnerStatus.Busy, CurrentJob = job };
-        return new() { CapturedAt = Now, StartedAt = Now.AddHours(-3), Version = "1.2.3", ProcessId = 42,
+        return new() { CapturedAt = Now, StartedAt = Now.AddHours(-3), Version = "1.2.3", ProcessId = 42, LatestRunnerVersion = "2.340.0",
             Runners = [runner, new() { RunnerId = "windows-01", Name = "windows-01", Target = "octo/web", Status = RunnerStatus.Listening,
                 ChangedAt = Now.AddHours(-1), Labels = ["self-hosted", "windows"] },
                 new() { RunnerId = "macos-01", Name = "macos-01", Target = "octo/tools", Status = RunnerStatus.Recycling,
@@ -81,8 +83,10 @@ public sealed class DashboardImageTests
             Host = new() { SampledAt = Now, CpuPercent = 64, MemoryUsedBytes = 10L * 1024 * 1024 * 1024, MemoryTotalBytes = 16L * 1024 * 1024 * 1024,
                 Disks = [new("_work", 246L * 1024 * 1024 * 1024, 512L * 1024 * 1024 * 1024, false)] },
             RecentRuns = recent, Totals = new() { TotalRuns = 48, Succeeded = 44, Failed = 3, Other = 1, AverageDuration = TimeSpan.FromMinutes(2),
-                LinuxEquivalentMinutesSaved = 126.5m, Repositories = [new("octo/api", 30, 28, 2, TimeSpan.FromMinutes(2), 80),
-                    new("octo/web", 12, 11, 1, TimeSpan.FromMinutes(3), 34), new("octo/tools", 6, 5, 0, TimeSpan.FromMinutes(1), 12.5m)] } };
+                TotalDuration = TimeSpan.FromMinutes(96), BillableMinutesSaved = 60, LinuxEquivalentMinutesSaved = 126.5m,
+                Repositories = [new("octo/api", 30, 28, 2, TimeSpan.FromMinutes(2), 80) { TotalDuration = TimeSpan.FromMinutes(60), BillableMinutesSaved = 35 },
+                    new("octo/web", 12, 11, 1, TimeSpan.FromMinutes(3), 34) { TotalDuration = TimeSpan.FromMinutes(30), BillableMinutesSaved = 20 },
+                    new("octo/tools", 6, 5, 0, TimeSpan.FromMinutes(1), 12.5m) { TotalDuration = TimeSpan.FromMinutes(6), BillableMinutesSaved = 5 }] } };
     }
 
     private static string Svg(string ansi, string title)

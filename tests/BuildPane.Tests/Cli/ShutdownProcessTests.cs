@@ -14,6 +14,77 @@ namespace BuildPane.Tests.Cli;
 public sealed class ShutdownProcessTests
 {
     [Fact]
+    public async Task Real_daemon_pause_drains_resume_cancels_and_paused_survives_restart()
+    {
+        using var home = new Home(true);
+        using var daemon = home.Cli("daemon");
+        Task<string> output = daemon.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Task<string> error = daemon.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Process? second = null;
+        try
+        {
+            int first = await home.WaitForBusyAsync();
+            using (var pause = home.Cli("runner", "pause", "fake"))
+            {
+                await pause.WaitForExitAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(0, pause.ExitCode);
+            }
+            await WaitState(home, "Draining");
+            Assert.True(Home.Alive(first));
+            using (var resume = home.Cli("runner", "resume", "fake"))
+            {
+                await resume.WaitForExitAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(0, resume.ExitCode);
+            }
+            await WaitState(home, "Busy");
+            using (var pause = home.Cli("runner", "pause", "fake"))
+            {
+                await pause.WaitForExitAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(0, pause.ExitCode);
+            }
+            await WaitState(home, "Draining");
+            File.WriteAllText(Path.Combine(home.Root, "finish"), "");
+            await WaitState(home, "Paused");
+            Assert.True(await Home.WaitForExitAsync(first));
+            using (var stop = home.Cli("stop"))
+            {
+                await stop.WaitForExitAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(0, stop.ExitCode);
+            }
+            await daemon.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.True(daemon.ExitCode == 0, await error + await output);
+            second = home.Cli("daemon");
+            await WaitState(home, "Paused");
+            Assert.True(await Home.WaitForExitAsync(first));
+            File.Delete(Path.Combine(home.Root, "finish"));
+            using (var resume = home.Cli("runner", "resume", "fake"))
+            {
+                await resume.WaitForExitAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(0, resume.ExitCode);
+            }
+            int restarted = await home.WaitForBusyAsync();
+            Assert.NotEqual(first, restarted);
+        }
+        finally
+        {
+            await home.CleanupAsync(second ?? daemon);
+            if (second is not null) second.Dispose();
+        }
+    }
+
+    private static async Task WaitState(Home home, string expected)
+    {
+        for (int i = 0; i < 100; i++)
+        {
+            using var status = await home.StatusAsync(TestContext.Current.CancellationToken);
+            var runners = status.RootElement.GetProperty("snapshot").GetProperty("runners");
+            if (runners.GetArrayLength() > 0 && runners[0].GetProperty("status").GetString() == expected) return;
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+        Assert.Fail("Runner never reached " + expected);
+    }
+
+    [Fact]
     public async Task Watch_force_reaches_fleet_when_error_writer_is_broken()
     {
         using var signals = new ShutdownSignals();
@@ -433,11 +504,13 @@ public sealed class ShutdownProcessTests
         private readonly string root = Path.Combine(Path.GetTempPath(), "bp-shutdown-" + Guid.NewGuid().ToString("N")[..10]);
         private readonly string fixture = AppContext.BaseDirectory;
         private readonly List<Process> owned = [];
+        private readonly bool finish;
 
         internal string Root => root;
 
-        internal Home()
+        internal Home(bool finish = false)
         {
+            this.finish = finish;
             string bin = Path.Combine(root, "runner", "bin");
             Directory.CreateDirectory(bin);
             string suffix = OperatingSystem.IsWindows() ? ".exe" : "";
@@ -464,6 +537,7 @@ public sealed class ShutdownProcessTests
             info.Environment["BUILDPANE_HOME"] = root;
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
             info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
+            if (finish) info.Environment["FAKE_LISTENER_FINISH_FILE"] = Path.Combine(root, "finish");
             if (managed) info.Environment["BUILDPANE_SERVICE"] = "1";
             var process = Process.Start(info)!;
             owned.Add(process);
@@ -626,7 +700,7 @@ public sealed class ShutdownProcessTests
             catch (Exception e) when (e is TimeoutException or InvalidOperationException or IOException or JsonException or KeyNotFoundException) { return null; }
         }
 
-        private async Task<JsonDocument> StatusAsync(CancellationToken cancellationToken)
+        internal async Task<JsonDocument> StatusAsync(CancellationToken cancellationToken)
         {
             var process = Cli("status", "--json");
             Task<string> output = process.StandardOutput.ReadToEndAsync(cancellationToken);
