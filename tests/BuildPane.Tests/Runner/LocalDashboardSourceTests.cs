@@ -5,6 +5,7 @@ using BuildPane.Core.History;
 using BuildPane.Core.Logging;
 using BuildPane.Core.Models;
 using BuildPane.Core.Redaction;
+using BuildPane.Runner.Distribution;
 using BuildPane.Runner.Supervision;
 
 namespace BuildPane.Tests.Runner;
@@ -237,6 +238,49 @@ public sealed class LocalDashboardSourceTests
             await WaitAsync(() => failed.Canceled);
             Assert.Equal("2.331.0", next.Current.LatestRunnerVersion);
             Assert.Equal(1, failed.Calls);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(400)]
+    public async Task Future_release_timestamps_are_expired_and_disposal_succeeds(int days)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-release-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));
+            Directory.CreateDirectory(paths.StateDirectory);
+            await File.WriteAllTextAsync(Path.Combine(paths.StateDirectory, "runner-release.json"),
+                System.Text.Json.JsonSerializer.Serialize(new { checkedAt = time.GetUtcNow().AddDays(days), version = "2.330.0" }), TestContext.Current.CancellationToken);
+            var downloader = new Downloader { Version = "2.332.0" };
+            await using (var source = new LocalDashboardSource(new Fleet(), new Metrics(), new FailingHistory(), new CapturingLog(), new(), "1", time, downloader, paths))
+            {
+                await source.StartAsync(TestContext.Current.CancellationToken);
+                await WaitAsync(() => downloader.Calls == 1 && source.Current.LatestRunnerVersion == "2.332.0");
+                Assert.NotNull(source.Current.Host);
+            }
+            Assert.Equal(1, downloader.Calls);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Unexpected_release_monitor_failure_is_reported_without_faulting_disposal()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-release-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+            var cache = new RunnerReleaseCache(new Downloader(), paths, time);
+            Exception? observed = null;
+            await cache.MonitorAsync(_ => throw new InvalidOperationException("monitor failed"), TestContext.Current.CancellationToken,
+                error => observed = error);
+            Assert.IsType<InvalidOperationException>(observed);
+            Assert.Equal("monitor failed", observed.Message);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

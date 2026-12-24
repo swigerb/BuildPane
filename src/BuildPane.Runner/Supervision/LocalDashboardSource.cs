@@ -63,7 +63,8 @@ public sealed class LocalDashboardSource : IDashboardSource
         linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, cancellationToken);
         loop = Task.Run(() => UpdateAsync(settings, linked.Token), CancellationToken.None);
         if (releaseCache is not null)
-            releaseLoop = Task.Run(() => releaseCache.MonitorAsync(version => UpdateSnapshot(snapshot => snapshot with { LatestRunnerVersion = version }), linked.Token), CancellationToken.None);
+            releaseLoop = Task.Run(() => releaseCache.MonitorAsync(version => UpdateSnapshot(snapshot => snapshot with { LatestRunnerVersion = version }), linked.Token,
+                error => BackgroundError("release", "Runner release monitor unavailable", error)), CancellationToken.None);
     }
 
     public IAsyncEnumerable<LogEntry> ReadLogsAsync(CancellationToken cancellationToken = default) => log.SubscribeAsync(cancellationToken);

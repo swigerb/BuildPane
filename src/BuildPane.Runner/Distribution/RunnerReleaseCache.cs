@@ -14,7 +14,7 @@ internal sealed class RunnerReleaseCache(IRunnerDownloader downloader, IAppPaths
     private readonly string file = Path.Combine(paths.StateDirectory, "runner-release.json");
     private Entry? memory;
 
-    internal async Task MonitorAsync(Action<string?> publish, CancellationToken token)
+    internal async Task MonitorAsync(Action<string?> publish, CancellationToken token, Action<Exception>? failure = null)
     {
         try
         {
@@ -23,10 +23,12 @@ internal sealed class RunnerReleaseCache(IRunnerDownloader downloader, IAppPaths
                 DateTimeOffset next = await CheckAsync(publish, token);
                 TimeSpan delay = next - time.GetUtcNow();
                 if (delay <= TimeSpan.Zero) delay = TimeSpan.FromMinutes(1);
+                if (delay > Interval) delay = Interval;
                 await Task.Delay(delay, time, token);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is not OutOfMemoryException) { failure?.Invoke(exception); }
     }
 
     private async Task<DateTimeOffset> CheckAsync(Action<string?> publish, CancellationToken token)
@@ -42,7 +44,7 @@ internal sealed class RunnerReleaseCache(IRunnerDownloader downloader, IAppPaths
             Entry? cached = await ReadAsync(token);
             if (cached is not null && (memory is null || cached.CheckedAt > memory.CheckedAt)) memory = cached;
             publish(memory?.Version);
-            if (memory is not null && now - memory.CheckedAt < Interval) return memory.CheckedAt + Interval;
+            if (memory is not null && memory.CheckedAt <= now && now - memory.CheckedAt < Interval) return memory.CheckedAt + Interval;
             memory = new(now, memory?.Version);
             await WriteAsync(memory, token);
             using var timeout = new CancellationTokenSource(Timeout, time);
@@ -61,8 +63,7 @@ internal sealed class RunnerReleaseCache(IRunnerDownloader downloader, IAppPaths
                 (exception is not OperationCanceledException || !token.IsCancellationRequested)) { }
             return now + Interval;
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException &&
-            (exception is not OperationCanceledException || !token.IsCancellationRequested))
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or System.Security.SecurityException)
         {
             return now.AddMinutes(1);
         }
