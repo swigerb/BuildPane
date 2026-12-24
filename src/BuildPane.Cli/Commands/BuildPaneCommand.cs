@@ -69,7 +69,9 @@ internal static class CommandHelpers
     {
         if (configuration.Runners.Count == 0) return 0;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(timeout ?? TimeSpan.FromMilliseconds(250));
+        TimeSpan window = timeout ?? TimeSpan.FromMilliseconds(250);
+        if (window <= TimeSpan.Zero) { cancellationToken.ThrowIfCancellationRequested(); return null; }
+        limit.CancelAfter(window);
         try
         {
             return await WorkFolderScanner.MeasureAsync(configuration.Runners.Select(runner =>

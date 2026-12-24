@@ -232,6 +232,27 @@ public sealed class RunnerCleanerTests
     }
 
     [Fact]
+    public async Task Two_hop_link_targets_are_resolved_before_protecting_reserved_folders()
+    {
+        using var fixture = new Fixture();
+        string inner = Path.Combine(fixture.Root, "inner");
+        string outer = Path.Combine(fixture.Root, "outer");
+        Link(inner, fixture.Root);
+        Link(outer, Path.Combine(inner, "runner"));
+        string target = Path.Combine(fixture.Profile.InstallDirectory, "externals", "old");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "keep"), "keep");
+        Date(target, -20);
+        fixture.Profile = fixture.Profile with { WorkDirectory = Path.Combine(outer, "externals") };
+
+        CleanResult result = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+
+        Assert.True(result.HasFailures);
+        Assert.Contains("reserved", result.Skipped[0].Reason);
+        Assert.True(File.Exists(Path.Combine(target, "keep")));
+    }
+
+    [Fact]
     public async Task External_activity_is_checked_after_lock_and_immediately_before_each_deletion()
     {
         using var fixture = new Fixture();
@@ -288,7 +309,41 @@ public sealed class RunnerCleanerTests
     }
 
     [Fact]
-    public void External_listener_process_is_detected_through_a_configured_link()
+    public void External_activity_compares_real_paths_through_two_hop_link_targets()
+    {
+        using var fixture = new Fixture();
+        string inner = Path.Combine(fixture.Root, "inner");
+        string outer = Path.Combine(fixture.Root, "outer");
+        Link(inner, fixture.Root);
+        Link(outer, Path.Combine(inner, "runner"));
+        string executable = Path.Combine(fixture.Profile.InstallDirectory, "bin", "Runner.Listener");
+        Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
+        File.WriteAllText(executable, "fixture");
+
+        Assert.True(RunnerActivity.Matches(executable, outer));
+        Assert.True(RunnerActivity.Matches(Path.Combine(outer, "bin", "Runner.Listener"), fixture.Profile.InstallDirectory));
+        Assert.False(RunnerActivity.Matches(executable, Path.Combine(fixture.Root, "runner-other")));
+    }
+
+    [Fact]
+    public async Task A_link_loop_refuses_to_clean()
+    {
+        using var fixture = new Fixture();
+        string first = Path.Combine(fixture.Root, "first");
+        string second = Path.Combine(fixture.Root, "second");
+        Link(first, second);
+        Link(second, first);
+        fixture.Profile = fixture.Profile with { WorkDirectory = Path.Combine(first, "work") };
+
+        CleanResult result = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+
+        Assert.True(result.HasFailures);
+        Assert.Contains("Could not verify work folder", result.Skipped[0].Reason);
+        Assert.Contains("Too many links", result.Skipped[0].Reason);
+    }
+
+    [Fact]
+    public async Task External_listener_process_is_detected_through_a_configured_link()
     {
         using var fixture = new Fixture();
         string alias = Path.Combine(fixture.Root, "alias");
@@ -296,15 +351,26 @@ public sealed class RunnerCleanerTests
         string bin = Path.Combine(fixture.Profile.InstallDirectory, "bin");
         Directory.CreateDirectory(bin);
         string executable = Path.Combine(bin, OperatingSystem.IsWindows() ? "Runner.Listener.exe" : "Runner.Listener");
-        string source = OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sleep";
-        File.Copy(source, executable);
+        string source = Path.Combine(AppContext.BaseDirectory, "BuildPane.FakeListener");
+        File.Copy(source + (OperatingSystem.IsWindows() ? ".exe" : ""), executable);
+        foreach (string extension in new[] { ".dll", ".deps.json", ".runtimeconfig.json" })
+            File.Copy(source + extension, Path.Combine(bin, "BuildPane.FakeListener" + extension));
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var start = new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardInput = true };
-        if (OperatingSystem.IsWindows()) { start.ArgumentList.Add("/c"); start.ArgumentList.Add("pause"); }
-        else start.ArgumentList.Add("60");
+        string state = Path.Combine(fixture.Root, "state");
+        var start = new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add("run");
+        start.ArgumentList.Add("--state-directory");
+        start.ArgumentList.Add(state);
         using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Could not start listener fixture.");
         try
         {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            while (!File.Exists(Path.Combine(state, "listening")) && !process.HasExited)
+                await Task.Delay(25, timeout.Token);
+            if (process.HasExited)
+                Assert.Fail("Fake listener exited before becoming ready: " + await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken));
+            Assert.True(File.Exists(Path.Combine(state, "listening")));
             Assert.True(RunnerActivity.IsRunning(fixture.Profile));
             Assert.True(RunnerActivity.IsRunning(fixture.Profile with { InstallDirectory = Path.Combine(alias, "runner") }));
         }
