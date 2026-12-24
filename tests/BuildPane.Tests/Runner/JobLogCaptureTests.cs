@@ -42,4 +42,45 @@ public sealed class JobLogCaptureTests
         Assert.DoesNotContain("e2e-masked-value", excerpt);
         Assert.DoesNotContain("abc.def-123", excerpt);
     }
+
+    [Fact]
+    public void Known_secrets_are_redacted_at_ingestion_even_if_the_global_redactor_evicts_them()
+    {
+        var capture = new JobLogCapture();
+        var redactor = new SecretRedactor(2);
+        redactor.AddSecret("configured-secret");
+        capture.Add("earlier configured-secret", LogSeverity.Info, redactor);
+        redactor.AddSecret("second-secret");
+        redactor.AddSecret("third-secret");
+
+        string excerpt = capture.Excerpt(redactor);
+        Assert.Equal("earlier ***", excerpt);
+        Assert.DoesNotContain("configured-secret", excerpt);
+    }
+
+    [Fact]
+    public void A_jobs_own_masks_survive_other_jobs_eviction_and_apply_to_late_saves()
+    {
+        var capture = new JobLogCapture();
+        var other = new JobLogCapture();
+        var redactor = new SecretRedactor(2);
+        capture.Add("earlier first-job-secret", LogSeverity.Info, redactor);
+        capture.Add("split first-part second-part", LogSeverity.Info, redactor);
+        capture.Add("::add-mask::first-job-secret", LogSeverity.Info, redactor);
+        capture.Add("::add-mask::first-part%0Asecond-part", LogSeverity.Info, redactor);
+        Assert.DoesNotContain("first-job-secret", capture.Excerpt(redactor));
+        other.Add("::add-mask::other-secret-one", LogSeverity.Info, redactor);
+        other.Add("::add-mask::other-secret-two", LogSeverity.Info, redactor);
+        Assert.Equal("first-job-secret", redactor.Redact("first-job-secret"));
+
+        capture.Add("late first-job-secret first-part second-part", LogSeverity.Error, redactor);
+        string excerpt = capture.Excerpt(redactor);
+        Assert.Contains("earlier ***", excerpt);
+        Assert.Contains("split *** ***", excerpt);
+        Assert.Contains("late *** *** ***", excerpt);
+        Assert.DoesNotContain("first-job-secret", excerpt);
+        Assert.DoesNotContain("first-part", excerpt);
+        Assert.DoesNotContain("second-part", excerpt);
+        Assert.Equal(excerpt, capture.Excerpt(redactor));
+    }
 }
