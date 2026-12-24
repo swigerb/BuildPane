@@ -562,6 +562,8 @@ public sealed class RunnerSupervisorTests
             Assert.Equal("1", processes.Spec!.Environment["ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE"]);
             Assert.True(processes.Spec.Environment.ContainsKey("GH_TOKEN"));
             Assert.Null(processes.Spec.Environment["GH_TOKEN"]);
+            Assert.True(processes.Spec.Environment.ContainsKey("GH_CONFIG_DIR"));
+            Assert.Null(processes.Spec.Environment["GH_CONFIG_DIR"]);
             Assert.True(processes.Spec.Environment.ContainsKey("BUILDPANE_SERVICE"));
             Assert.Null(processes.Spec.Environment["BUILDPANE_SERVICE"]);
         }

@@ -9,6 +9,7 @@ internal sealed class WorkerLogParser : IWorkerLogParser
     private int number;
     private string? step;
     private bool skipJobMessage;
+    private bool canceled;
 
     public IReadOnlyList<RunnerSignal> Parse(string line)
     {
@@ -31,7 +32,7 @@ internal sealed class WorkerLogParser : IWorkerLogParser
             if (step is not null)
             {
                 string old = step;
-                return [new StepCompletedSignal(time, number, old, StepStatus.Unknown), Start(match.Groups[1].Value, time)];
+                return [new StepCompletedSignal(time, number, old, canceled ? StepStatus.Canceled : StepStatus.Unknown), Start(match.Groups[1].Value, time)];
             }
             return [Start(match.Groups[1].Value, time)];
         }
@@ -56,12 +57,19 @@ internal sealed class WorkerLogParser : IWorkerLogParser
             StepStatus status = result.ToUpperInvariant() switch { "FAILED" => StepStatus.Failed, "CANCELED" or "CANCELLED" => StepStatus.Canceled, "SKIPPED" => StepStatus.Skipped, _ => StepStatus.Succeeded };
             return [new StepCompletedSignal(time, number, old, status)];
         }
-        if (line.Contains("Job completed.", StringComparison.OrdinalIgnoreCase) || line.Contains("Cancellation/Shutdown message received.", StringComparison.OrdinalIgnoreCase))
+        if (line.Contains("Cancellation/Shutdown message received.", StringComparison.OrdinalIgnoreCase))
         {
+            canceled = true;
+            return [];
+        }
+        if (line.Contains("Job completed.", StringComparison.OrdinalIgnoreCase))
+        {
+            bool wasCanceled = canceled;
+            canceled = false;
             if (step is null) return [];
             string old = step;
             step = null;
-            return [new StepCompletedSignal(time, number, old, StepStatus.Unknown)];
+            return [new StepCompletedSignal(time, number, old, wasCanceled ? StepStatus.Canceled : StepStatus.Unknown)];
         }
         match = Regex.Match(line, @"(?:Job result|Job completed with result):\s*(\w+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (match.Success) return [new WorkerJobResultSignal(time, DiagnosticsParser.Result(match.Groups[1].Value))];
