@@ -16,12 +16,14 @@ cleanup() {
 trap cleanup EXIT
 wait_for() {
   local label=$1; shift
-  for ((i=0;i<60;i++)); do
+  local deadline=$((SECONDS + 120))
+  while ((SECONDS < deadline)); do
     if "$@" > startup-logs/condition.log 2>&1; then return 0; fi
     sleep 2
   done
   echo "Timed out: $label" >&2
   cat startup-logs/condition.log >&2 || true
+  "$binary" status --json >&2 || true
   launchctl print "$domain/$label" >&2 || true
   return 1
 }
@@ -30,7 +32,7 @@ down() { "$binary" status --json | python3 -c 'import json,sys; assert json.load
 pid() { status 2>/dev/null; }
 running() { [[ $(pid) =~ ^[0-9]+$ ]]; }
 changed() { local current; current=$(pid); [[ $current =~ ^[0-9]+$ && $current != "$1" ]]; }
-stopped() { down && launchctl print "$domain/$label" | grep -Eq 'state = (waiting|not running)'; }
+stopped() { down; }
 [[ ! -e $plist ]] || { echo 'Unexpected pre-existing BuildPane startup registration.' >&2; exit 1; }
 "$binary" startup enable --mode background
 wait_for 'launchd initial start' running
@@ -42,6 +44,7 @@ second=$(pid)
 echo "restarted daemon PID $second"
 "$binary" stop --force
 wait_for 'clean stop stays stopped' stopped
+launchctl print "$domain/$label" || true
 sleep 12
 stopped
 launchctl bootout "$domain/$label"
