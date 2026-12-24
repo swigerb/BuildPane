@@ -287,6 +287,34 @@ public sealed class RunnerCleanerTests
         Assert.False(RunnerActivity.Matches(executable, Path.Combine(fixture.Root, "runner-other")));
     }
 
+    [Fact]
+    public void External_listener_process_is_detected_through_a_configured_link()
+    {
+        using var fixture = new Fixture();
+        string alias = Path.Combine(fixture.Root, "alias");
+        Link(alias, fixture.Root);
+        string bin = Path.Combine(fixture.Profile.InstallDirectory, "bin");
+        Directory.CreateDirectory(bin);
+        string executable = Path.Combine(bin, OperatingSystem.IsWindows() ? "Runner.Listener.exe" : "Runner.Listener");
+        string source = OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sleep";
+        File.Copy(source, executable);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var start = new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardInput = true };
+        if (OperatingSystem.IsWindows()) { start.ArgumentList.Add("/c"); start.ArgumentList.Add("pause"); }
+        else start.ArgumentList.Add("60");
+        using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Could not start listener fixture.");
+        try
+        {
+            Assert.True(RunnerActivity.IsRunning(fixture.Profile));
+            Assert.True(RunnerActivity.IsRunning(fixture.Profile with { InstallDirectory = Path.Combine(alias, "runner") }));
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(true);
+            process.WaitForExit(5000);
+        }
+    }
+
     private static void Date(string path, int days)
     {
         var value = DateTime.UtcNow.AddDays(days);
