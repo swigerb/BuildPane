@@ -6,7 +6,7 @@ if pid == 0:
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
     os.tcsetpgrp(0, os.getpgrp())
     fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", int(height), int(width), 0, 0))
-    os.execv(executable, [executable, *arguments])
+    os.execvp(executable, [executable, *arguments])
 
 def resize(value):
     width, height = map(int, value.split(','))

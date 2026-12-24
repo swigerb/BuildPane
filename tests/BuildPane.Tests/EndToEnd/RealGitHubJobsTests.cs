@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -19,7 +20,22 @@ public sealed class RealGitHubJobsTests
     private static readonly string[] ApiCollections = ["runners", "workflow_runs", "jobs"];
     private static readonly string[] Credentials = ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "BUILDPANE_E2E_TOKEN"];
 
-    [Fact(Timeout = 1_200_000)]
+    [Theory]
+    [InlineData("bpe2e-1799996399-abc", "offline", false, true)]
+    [InlineData("bpe2e-1799996399-abc-e", "offline", false, true)]
+    [InlineData("bpe2e-1799996400-abc", "offline", false, false)]
+    [InlineData("bpe2e-1800000000-abc", "offline", false, false)]
+    [InlineData("bpe2e-1799996399-abc", "online", false, false)]
+    [InlineData("bpe2e-1799996399-abc", "offline", true, false)]
+    [InlineData("bpe2e-abc", "offline", false, false)]
+    [InlineData("other-1799996399-abc", "offline", false, false)]
+    [InlineData("bpe2e-1799996399-", "offline", false, false)]
+    public void Stale_sweep_requires_timestamp_offline_and_idle(string name, string status, bool busy, bool expected)
+    {
+        Assert.Equal(expected, IsStaleRunner(name, status, busy, DateTimeOffset.FromUnixTimeSeconds(1_800_000_000)));
+    }
+
+    [Fact(Timeout = 1_440_000)]
     public async Task Real_jobs_match_github_history_stats_and_redaction()
     {
         string? repository = Environment.GetEnvironmentVariable("BUILDPANE_E2E_REPOSITORY");
@@ -31,6 +47,7 @@ public sealed class RealGitHubJobsTests
         timeout.CancelAfter(TimeSpan.FromMinutes(18));
         CancellationToken token = timeout.Token;
         string id = Guid.NewGuid().ToString("N")[..10];
+        string runnerPrefix = Prefix + DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) + "-" + id;
         string root = Path.Combine(Path.GetTempPath(), Prefix + id);
         Directory.CreateDirectory(root);
         var processes = new List<Child>();
@@ -38,25 +55,27 @@ public sealed class RealGitHubJobsTests
         var output = new ConcurrentQueue<string>();
         var registrations = new List<string>();
         var runs = new List<long>();
+        var pendingDispatches = new List<string>();
+        var cleanupErrors = new List<Exception>();
+        Exception? failure = null;
         string? credential = Environment.GetEnvironmentVariable("BUILDPANE_E2E_TOKEN");
-        string? ghConfig = null;
-        if (!string.IsNullOrWhiteSpace(credential))
-        {
-            ghConfig = Path.Combine(root, "gh");
-            Directory.CreateDirectory(ghConfig);
-            var login = await RunAsync("gh", ["auth", "login", "--hostname", "github.com", "--with-token"], token,
-                input: credential, environment: new() { ["GH_CONFIG_DIR"] = ghConfig });
-            Require(login, "gh login");
-        }
+        string? ghConfig = string.IsNullOrWhiteSpace(credential) ? null : Path.Combine(root, "gh");
         var environment = new Dictionary<string, string?> { ["BUILDPANE_HOME"] = Path.Combine(root, "home"), ["GH_CONFIG_DIR"] = ghConfig };
         foreach (string key in Credentials.Concat(Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(key => key.StartsWith("COPILOT_", StringComparison.OrdinalIgnoreCase))).Distinct(StringComparer.Ordinal))
             environment[key] = null;
         try
         {
+            if (ghConfig is not null)
+            {
+                Directory.CreateDirectory(ghConfig);
+                var login = await RunAsync("gh", ["auth", "login", "--hostname", "github.com", "--with-token", "--insecure-storage"], token,
+                    input: credential, environment: new() { ["GH_CONFIG_DIR"] = ghConfig });
+                Require(login, "gh login");
+            }
             using (var repo = await ApiAsync(repository, "", credential, token))
                 if (!repo.RootElement.GetProperty("private").GetBoolean()) throw new InvalidOperationException("The E2E repository must be private.");
             await CleanupOfflineAsync(repository, credential, token);
-            string persistent = Prefix + id;
+            string persistent = runnerPrefix;
             registrations.Add(persistent);
             await AddAsync(persistent, false);
             Child daemon = StartDaemon();
@@ -73,7 +92,7 @@ public sealed class RealGitHubJobsTests
             watch = null!;
             await CloseTerminalAsync(terminal);
 
-            string ephemeral = Prefix + id + "-e";
+            string ephemeral = runnerPrefix + "-e";
             registrations.Add(ephemeral);
             await AddAsync(ephemeral, true);
             daemon = StartDaemon();
@@ -98,28 +117,52 @@ public sealed class RealGitHubJobsTests
             await RemoveAsync(ephemeral, token);
             registrations.Remove(ephemeral);
         }
+        catch (Exception exception) { failure = exception; }
         finally
         {
             using var cleanupToken = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-            foreach (long run in runs)
-                try { await GhAsync(["run", "cancel", run.ToString(CultureInfo.InvariantCulture), "--repo", repository], credential, cleanupToken.Token); } catch (Exception exception) { output.Enqueue(exception.Message); }
-            try { await StopAsync(cleanupToken.Token); } catch (Exception exception) { output.Enqueue(exception.Message); }
-            foreach (string name in registrations)
+            foreach (string correlation in pendingDispatches)
             {
-                try { await RemoveAsync(name, cleanupToken.Token); } catch (Exception exception) { output.Enqueue(exception.Message); }
                 try
                 {
+                    using var list = await ApiAsync(repository, "/actions/runs?event=workflow_dispatch&per_page=50", credential, cleanupToken.Token);
+                    foreach (var match in list.RootElement.GetProperty("workflow_runs").EnumerateArray().Where(value => value.GetProperty("name").GetString()?.EndsWith(correlation, StringComparison.Ordinal) == true))
+                        runs.Add(match.GetProperty("id").GetInt64());
+                }
+                catch (Exception exception) { cleanupErrors.Add(exception); }
+            }
+            foreach (long run in runs)
+                try { await CancelRunAsync(run, cleanupToken.Token); } catch (Exception exception) { cleanupErrors.Add(exception); }
+            try { await StopAsync(cleanupToken.Token); } catch (Exception exception) { cleanupErrors.Add(exception); }
+            foreach (PseudoTerminal terminal in terminals.ToArray())
+            {
+                terminals.Remove(terminal);
+                try { await terminal.DisposeAsync(); } catch (Exception exception) { cleanupErrors.Add(exception); }
+            }
+            foreach (Child process in processes)
+                try { process.Dispose(); } catch (Exception exception) { cleanupErrors.Add(exception); }
+            foreach (string name in registrations)
+            {
+                try
+                {
+                    try { await RemoveAsync(name, cleanupToken.Token); continue; } catch (Exception) { }
                     using var remote = await RunnersAsync(repository, credential, cleanupToken.Token);
                     foreach (var runner in remote.RootElement.GetProperty("runners").EnumerateArray().Where(value => value.GetProperty("name").GetString() == name))
-                        await GhAsync(["api", "--method", "DELETE", $"repos/{repository}/actions/runners/{runner.GetProperty("id").GetInt64()}"], credential, cleanupToken.Token);
+                        Require(await GhAsync(["api", "--method", "DELETE", $"repos/{repository}/actions/runners/{runner.GetProperty("id").GetInt64()}"], credential, cleanupToken.Token), "remove own runner");
                 }
-                catch (Exception exception) { output.Enqueue(exception.Message); }
+                catch (Exception exception) { cleanupErrors.Add(exception); }
             }
-            try { await CleanupOfflineAsync(repository, credential, cleanupToken.Token); } catch (Exception exception) { output.Enqueue(exception.Message); }
-            foreach (Child process in processes) process.Dispose();
-            foreach (PseudoTerminal terminal in terminals) await terminal.DisposeAsync();
-            try { DeleteTree(root); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { Console.Error.WriteLine(exception.Message); }
+            try { await CleanupOfflineAsync(repository, credential, cleanupToken.Token); } catch (Exception exception) { cleanupErrors.Add(exception); }
+            if (ghConfig is not null)
+                try { DeleteTree(ghConfig); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { cleanupErrors.Add(exception); }
+            try { DeleteTree(root); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { cleanupErrors.Add(exception); }
         }
+        if (cleanupErrors.Count > 0)
+        {
+            if (failure is not null) cleanupErrors.Insert(0, failure);
+            throw new AggregateException("E2E cleanup failed.", cleanupErrors);
+        }
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
         Assert.DoesNotContain(output, line => line.Contains(Masked, StringComparison.Ordinal));
 
         async Task AddAsync(string name, bool ephemeral)
@@ -155,8 +198,8 @@ public sealed class RealGitHubJobsTests
         {
             await terminal.SendAsync("q");
             Assert.Equal(0, await terminal.WaitForExitAsync(token));
-            await terminal.DisposeAsync();
             terminals.Remove(terminal);
+            await terminal.DisposeAsync();
         }
 
         async Task<bool> StatusAsync(string expected)
@@ -172,6 +215,7 @@ public sealed class RealGitHubJobsTests
         async Task ScenarioAsync(string scenario, string name, Child watch, Child daemon, PseudoTerminal terminal)
         {
             string correlation = id + "-" + scenario + "-" + Guid.NewGuid().ToString("N")[..6];
+            pendingDispatches.Add(correlation);
             var dispatch = await GhAsync(["workflow", "run", "scenario.yml", "--repo", repository, "-f", $"scenario={scenario}", "-f", $"label={name}", "-f", $"correlation={correlation}"], credential, token);
             Require(dispatch, "dispatch");
             long run = 0;
@@ -181,9 +225,10 @@ public sealed class RealGitHubJobsTests
                 var match = list.RootElement.GetProperty("workflow_runs").EnumerateArray().SingleOrDefault(value => value.GetProperty("name").GetString()?.EndsWith(correlation, StringComparison.Ordinal) == true);
                 if (match.ValueKind != JsonValueKind.Object) return false;
                 run = match.GetProperty("id").GetInt64();
+                if (!runs.Contains(run)) runs.Add(run);
+                pendingDispatches.Remove(correlation);
                 return true;
             }, TimeSpan.FromMinutes(2), "workflow dispatch " + scenario, token);
-            runs.Add(run);
             var observed = new Dictionary<string, string>(StringComparer.Ordinal);
             bool canceled = false;
             bool screenChecked = false;
@@ -271,7 +316,7 @@ public sealed class RealGitHubJobsTests
             Assert.Contains(Visible, watch.Text);
             Assert.DoesNotContain(Masked, watch.Text);
             Assert.DoesNotContain(Masked, daemon.Text);
-            foreach (string path in new[] { Path.Combine(root, "home", "config.json"), Path.Combine(root, "home", "history.db"), Path.Combine(root, "home", "logs", "daemon.log") })
+            foreach (string path in new[] { Path.Combine(root, "home", "config.json"), Path.Combine(root, "home", "history.db"), Path.Combine(root, "home", "history.db-wal"), Path.Combine(root, "home", "logs", "daemon.log") })
                 if (File.Exists(path)) Assert.DoesNotContain(Masked, Encoding.UTF8.GetString(await File.ReadAllBytesAsync(path, token)));
         }
 
@@ -279,6 +324,14 @@ public sealed class RealGitHubJobsTests
         {
             var result = await CliAsync(["stop", "--force"], cancellation);
             Require(result, "stop");
+        }
+
+        async Task CancelRunAsync(long run, CancellationToken cancellation)
+        {
+            var result = await GhAsync(["run", "cancel", run.ToString(CultureInfo.InvariantCulture), "--repo", repository], credential, cancellation);
+            if (result.ExitCode == 0) return;
+            using var current = await ApiAsync(repository, $"/actions/runs/{run}", credential, cancellation);
+            if (current.RootElement.GetProperty("status").GetString() != "completed") Require(result, "cancel own run");
         }
 
         async Task RemoveAsync(string name, CancellationToken cancellation)
@@ -316,11 +369,18 @@ public sealed class RealGitHubJobsTests
         using var runners = await RunnersAsync(repository, credential, token);
         foreach (var runner in runners.RootElement.GetProperty("runners").EnumerateArray())
         {
-            if (runner.GetProperty("name").GetString()?.StartsWith(Prefix, StringComparison.Ordinal) != true ||
-                runner.GetProperty("status").GetString() != "offline" || runner.GetProperty("busy").GetBoolean()) continue;
+            if (!IsStaleRunner(runner.GetProperty("name").GetString(), runner.GetProperty("status").GetString(), runner.GetProperty("busy").GetBoolean(), DateTimeOffset.UtcNow)) continue;
             var result = await GhAsync(["api", "--method", "DELETE", $"repos/{repository}/actions/runners/{runner.GetProperty("id").GetInt64()}"], credential, token);
             Require(result, "remove stale offline runner");
         }
+    }
+
+    internal static bool IsStaleRunner(string? name, string? status, bool busy, DateTimeOffset now)
+    {
+        if (name is null || !name.StartsWith(Prefix, StringComparison.Ordinal) || status != "offline" || busy) return false;
+        string[] parts = name[Prefix.Length..].Split('-');
+        return parts.Length >= 2 && parts.Skip(1).All(part => part.Length > 0 && part.All(char.IsAsciiLetterOrDigit)) &&
+            long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out long created) && created < now.ToUnixTimeSeconds() - 3600;
     }
 
     private static Task<JsonDocument> RunnersAsync(string repository, string? credential, CancellationToken token) =>
