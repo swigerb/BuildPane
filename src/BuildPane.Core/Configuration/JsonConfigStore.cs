@@ -32,7 +32,7 @@ public sealed class JsonConfigStore : IConfigStore
                 try
                 {
                     await using FileStream file = new(paths.ConfigFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    return Validate(await JsonSerializer.DeserializeAsync(file, DocumentJsonContext.Default.BuildPaneConfig, cancellationToken));
+                    return ReplaceOldDefaults(Validate(await JsonSerializer.DeserializeAsync(file, DocumentJsonContext.Default.BuildPaneConfig, cancellationToken)));
                 }
                 catch (FileNotFoundException) { return new BuildPaneConfig(); }
                 catch (DirectoryNotFoundException) { return new BuildPaneConfig(); }
@@ -102,6 +102,18 @@ public sealed class JsonConfigStore : IConfigStore
     private async Task RetryAsync(Func<Task> action, CancellationToken cancellationToken)
     {
         await RetryAsync(async () => { await action(); return true; }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Every saved file contains the defaults of its time, so this exact pair means that nobody chose multipliers.
+    /// The next update writes the new values.
+    /// </summary>
+    private static BuildPaneConfig ReplaceOldDefaults(BuildPaneConfig config)
+    {
+        MinuteMultipliers saved = config.Settings.MinuteMultipliers;
+        if (saved is not { Windows: 1.67m, MacOS: 10.33m }) return config;
+        MinuteMultipliers defaults = new();
+        return config with { Settings = config.Settings with { MinuteMultipliers = saved with { Windows = defaults.Windows, MacOS = defaults.MacOS } } };
     }
 
     private BuildPaneConfig Validate(BuildPaneConfig? config)

@@ -63,6 +63,7 @@ internal static class Display
         RunnerStatus.Busy or RunnerStatus.Draining => "⚙",
         RunnerStatus.Recycling => "↻",
         RunnerStatus.Stopped or RunnerStatus.BackingOff or RunnerStatus.NeedsRegistration or RunnerStatus.Faulted => "✖",
+        RunnerStatus.Paused => "‖",
         _ => "·",
     };
 

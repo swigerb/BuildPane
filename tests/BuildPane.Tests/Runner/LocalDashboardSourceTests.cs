@@ -69,6 +69,22 @@ public sealed class LocalDashboardSourceTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Theory]
+    [InlineData(DashboardCommandKind.PauseRunner)]
+    [InlineData(DashboardCommandKind.ResumeRunner)]
+    [InlineData((DashboardCommandKind)999)]
+    public async Task Commands_that_are_not_supported_never_stop_the_fleet(DashboardCommandKind kind)
+    {
+        var fleet = new Fleet();
+        await using var source = new LocalDashboardSource(fleet, Fake<IHostMetricsProvider>(), new FailingHistory(),
+            new LogHub(new SecretRedactor(), TimeProvider.System), new(), "1", TimeProvider.System);
+        DashboardCommandResult result = await source.SendAsync(new(kind, "r"), TestContext.Current.CancellationToken);
+        Assert.False(result.Accepted);
+        Assert.NotNull(result.Message);
+        Assert.False(source.Completion.IsCompleted);
+        Assert.False(fleet.Stopped);
+    }
+
     [Fact]
     public async Task Initial_snapshot_contains_configured_runners_before_metrics_return()
     {
@@ -188,6 +204,7 @@ public sealed class LocalDashboardSourceTests
             Interlocked.Increment(ref cycles);
             return Fail ? Task.FromException<RunHistorySummary>(new IOException(Message)) : Task.FromResult(RunHistorySummary.Empty);
         }
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
     }
 
