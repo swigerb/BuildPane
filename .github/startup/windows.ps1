@@ -18,6 +18,7 @@ $firewall = Get-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction Sile
 $password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)) + 'aA1!'
 Write-Output "::add-mask::$password"
 function Log($message) { Add-Content startup-logs/windows.log $message }
+function Passed($message) { Log $message; Write-Output $message }
 function Run($file, [string[]] $arguments) {
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $file
@@ -69,19 +70,23 @@ function Sessions {
 function Connect-Logon {
     $clientPath = Join-Path $env:RUNNER_TEMP 'buildpane-freerdp'
     $clientBinary = Join-Path $clientPath 'tools\wfreerdp.exe'
-    if (!(Test-Path $clientBinary)) {
-        New-Item -ItemType Directory -Force $clientPath | Out-Null
-        $package = Join-Path $clientPath 'freerdp.zip'
+    $package = Join-Path $clientPath 'freerdp.zip'
+    New-Item -ItemType Directory -Force $clientPath | Out-Null
+    if (!(Test-Path $package)) {
         Invoke-WebRequest 'https://community.chocolatey.org/api/v2/package/freerdp.portable/3.28.0' -OutFile $package
-        Expand-Archive -LiteralPath $package -DestinationPath $clientPath -Force
-        if ((Get-FileHash $clientBinary -Algorithm SHA256).Hash -ne 'F7E0890EEB407E2347867970D9A451D7C0E1B38C5000390D01C6B9279E2CDA97') {
-            throw 'FreeRDP binary checksum mismatch.'
-        }
+    }
+    if ((Get-FileHash $package -Algorithm SHA256).Hash -ne 'A5784A49798B76AF86B28180F20E8A9276347376E177AC18613EC36272AD8EFF') {
+        throw 'FreeRDP package checksum mismatch.'
+    }
+    if (!(Test-Path $clientBinary)) { Expand-Archive -LiteralPath $package -DestinationPath $clientPath -Force }
+    if ((Get-FileHash $clientBinary -Algorithm SHA256).Hash -ne 'F7E0890EEB407E2347867970D9A451D7C0E1B38C5000390D01C6B9279E2CDA97') {
+        throw 'FreeRDP binary checksum mismatch.'
     }
     $output = (Resolve-Path startup-logs).Path
     $script:client = Start-Process $clientBinary -ArgumentList @('/v:127.0.0.1', "/d:$env:COMPUTERNAME", "/u:$username", "/p:$password", '/cert:ignore', '/sec:nla', '/log-level:ERROR') -PassThru -RedirectStandardOutput "$output\rdp-out.log" -RedirectStandardError "$output\rdp-error.log"
     Wait-Condition 'loopback RDP logon' { (Sessions) -match 'Active' } 45
     Wait-Condition 'RDP user shell' { Explorer } 60
+    Passed 'RDP logon and Explorer session ready.'
 }
 function SessionId {
     foreach ($line in Sessions) { if ($line -match '\s+(\d+)\s+(Active|Disc)') { return [int]$Matches[1] } }
@@ -126,6 +131,14 @@ function Dashboard {
     }
     return $false
 }
+function Assert-Disabled {
+    foreach ($process in Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'buildpane.exe' }) {
+        $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner
+        if ($owner.User -eq $username) { throw "Disabled startup left a BuildPane process running: $($process.ProcessId)" }
+    }
+    $value = UserRun @('status', '--json') | ConvertFrom-Json
+    if ($value.daemonRunning) { throw 'Disabled startup left a daemon running.' }
+}
 function Stop-Probe {
     foreach ($process in Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'buildpane.exe' }) {
         $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner
@@ -157,27 +170,30 @@ try {
     if (!$registration.isEnabled -or !$registration.isHealthy) { throw 'Background startup registration is unhealthy.' }
     Connect-Logon
     Wait-Condition 'background daemon from real logon' { Daemon }
+    Passed 'Background daemon started in the real RDP session.'
     Disconnect-Logon
     Stop-Probe
     UserRun @('startup', 'disable') | Out-Null
     Connect-Logon
     Start-Sleep 12
-    if (Daemon) { throw 'Disabled background daemon started on the next logon.' }
+    Assert-Disabled
+    Passed 'Disabled background startup did not start on the next logon.'
     Disconnect-Logon
     UserRun @('startup', 'enable', '--mode', 'interactive') | Out-Null
     $registration = UserRun @('startup', 'status', '--json') | ConvertFrom-Json
     if (!$registration.isEnabled -or $registration.mode -ne 'Interactive') { throw 'Interactive startup registration is unhealthy.' }
     Connect-Logon
     Wait-Condition 'interactive dashboard from real logon' { Dashboard }
+    Passed 'Interactive dashboard started in the real RDP session.'
     Disconnect-Logon
     Stop-Probe
     UserRun @('startup', 'disable') | Out-Null
     Connect-Logon
     Start-Sleep 12
-    if (Dashboard) { throw 'Disabled interactive dashboard started on the next logon.' }
-    if (Daemon) { throw 'Disabled interactive startup also started a daemon.' }
+    Assert-Disabled
+    Passed 'Disabled interactive startup did not start on the next logon.'
     Disconnect-Logon
-    Log 'Windows real logon checks passed for background and interactive startup and disable.'
+    Passed 'Windows real logon checks passed for background and interactive startup and disable.'
 } catch {
     Log $_.ToString()
     try { Get-Service TermService | Out-String | Add-Content startup-logs/windows.log } catch {}
