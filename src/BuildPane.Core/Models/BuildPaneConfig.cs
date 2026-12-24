@@ -7,6 +7,17 @@ public sealed record BuildPaneConfig
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public IReadOnlyList<RunnerProfile> Runners { get; init; } = [];
     public BuildPaneSettings Settings { get; init; } = new();
+    public NotificationSettings Notifications { get; init; } = new();
+}
+
+/// <summary>Terminal notifications for jobs that finish while a dashboard is open. Off unless asked for.</summary>
+public sealed record NotificationSettings
+{
+    /// <summary>Notify when a job fails.</summary>
+    public bool OnFailure { get; init; }
+
+    /// <summary>Notify when any job finishes, whatever its result.</summary>
+    public bool OnComplete { get; init; }
 }
 
 public sealed record BuildPaneSettings
@@ -24,10 +35,11 @@ public sealed record BuildPaneSettings
     public MinuteMultipliers MinuteMultipliers { get; init; } = new();
 }
 
-/// <summary>Cost of a minute relative to a 2-core Linux x64 hosted runner. Defaults follow GitHub's published prices.</summary>
+/// <summary>Cost of a minute relative to a 2-core Linux x64 hosted runner. The defaults are round numbers; GitHub's
+/// published prices give slightly different ratios.</summary>
 public sealed record MinuteMultipliers
 {
     public decimal Linux { get; init; } = 1m;
-    public decimal Windows { get; init; } = 1.67m;
-    public decimal MacOS { get; init; } = 10.33m;
+    public decimal Windows { get; init; } = 2m;
+    public decimal MacOS { get; init; } = 10m;
 }

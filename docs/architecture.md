@@ -127,10 +127,14 @@ These messages have no timestamp. They and `Runner connect error` go to stderr; 
 | any live state | `Updating`, `BackingOff`, `NeedsRegistration`, `Faulted` | see exit codes |
 | `BackingOff`, `Updating` | `Starting` | delay elapsed / update finished |
 | `BackingOff`, `NeedsRegistration`, `Faulted` | `Starting` / `Stopped` | restart / stop |
+| any state without a job | `Paused` | pause; an active job is drained first |
+| `Paused` | `Starting` | resume |
 
 `Listening for Jobs` is printed once per session. It is not repeated after a job or after a connection problem during the session, so nothing may wait for it to leave `Busy` or `Reconnecting`. The runner can start a new session in the same process when GitHub changes its configuration, so a repeated line must be harmless.
 
-A connection problem during a job leaves the state at `Busy`. The dashboard summarizes `Listening` as listening, `Busy` and `Draining` as building, `Recycling` as recycling, and `Stopped`, `BackingOff`, `NeedsRegistration` and `Faulted` as offline.
+A connection problem during a job leaves the state at `Busy`. The dashboard summarizes `Listening` as listening, `Busy` and `Draining` as building, `Recycling` as recycling, and `Stopped`, `BackingOff`, `NeedsRegistration` and `Faulted` as offline. `Paused` is counted separately.
+
+A pause is stored as `paused` on the runner in `config.json`, so it survives restarts and can be changed while nothing is supervising. It differs from `enabled: false`, which removes the runner from supervision and from the dashboard. The state, the setting and the commands are defined; until supervision implements them, `paused` has no effect and the commands are refused.
 
 ### Stopping without killing a job
 
@@ -225,11 +229,13 @@ Unix socket paths are limited to 103 UTF-8 bytes on macOS and 107 on Linux, excl
 | `welcome`, `rejected` | server → client | accepted, or refused with a reason |
 | `snapshot` | server → client | full state, first right after `welcome`, then on change and at least every 2 seconds |
 | `logs` | server → client | batch of entries plus the number dropped |
-| `command` | client → server | restart a runner or shut down |
+| `command` | client → server | restart, pause or resume a runner, or shut down |
 | `commandResult` | server → client | outcome, matched to its command by `id` |
 | `goodbye` | server → client | planned shutdown |
 
 **Versioning.** The protocol version must match exactly. Within a version, properties may be added and unknown ones are ignored. After an update that changes the version, clients are told to restart the daemon.
+
+An unknown enum value cannot be ignored: it makes the whole frame unreadable. `hello` and `welcome` therefore also carry a `revision`, which is raised whenever an enum on the wire gains a value; peers that send none count as 0. A new version must not use such a value with an older peer. Since revision 1 there is `Paused`, which older clients receive as `Stopped`, and pause and resume, which a client refuses to send to an older daemon. The protocol version stays the same, so `buildpane stop` can still stop an older daemon after an update.
 
 **Backpressure.** Each client has its own writer. Only the newest unsent snapshot is kept, and at most 1,000 log entries, dropping the oldest and counting them. A write that takes longer than 5 seconds disconnects the client. Supervision never waits for a client.
 
@@ -253,13 +259,26 @@ billable minutes         = duration rounded up to a whole minute, per job
 Linux-equivalent minutes = billable minutes × multiplier for this operating system
 ```
 
-| | Price per minute | Multiplier |
-| --- | --- | --- |
-| Linux, 2-core x64 | $0.006 | 1 |
-| Windows, 2-core | $0.010 | 1.67 |
-| macOS | $0.062 | 10.33 |
+| | Multiplier |
+| --- | --- |
+| Linux | 1 |
+| Windows | 2 |
+| macOS | 10 |
 
-GitHub rounds each job up and measures included usage at these prices. The multipliers express them relative to Linux and can be changed in `config.json` under `settings.minuteMultipliers`. Public repositories count as 0 because standard hosted runners are free for them, as do skipped jobs. BuildPane looks up visibility from the job-started hook without delaying history; unknown visibility initially counts as private, and a later result updates that run. The figure is an estimate: a hosted runner would have needed a different amount of time. The estimate is stored with each run, so later multiplier changes do not rewrite history.
+GitHub rounds each job up. The multipliers weigh the operating systems relative to Linux and can be changed in `config.json` under `settings.minuteMultipliers`. They are round numbers; GitHub's per-minute prices of $0.006, $0.010 and $0.062 for standard runners give 1.667 and 10.333. Public repositories count as 0 because standard hosted runners are free for them, as do skipped jobs. BuildPane looks up visibility from the job-started hook without delaying history; unknown visibility initially counts as private, and a later result updates that run. The figure is an estimate: a hosted runner would have needed a different amount of time. The estimate is stored with each run, so later multiplier changes do not rewrite history.
+
+Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in every `config.json`. A file with exactly this pair is read as 2 and 10, and saved that way on the next change; any other values are kept. To use the price ratios, enter 1.667 and 10.333. Runs recorded before the change keep the minutes calculated then, so totals can mix both.
+
+## History database
+
+`history.db` is a SQLite database whose `PRAGMA user_version` is the schema version. A newer version than the application knows is refused. Upgrades run in one transaction that takes the write lock first, so they apply completely or not at all, and processes that start together do not repeat them.
+
+| Version | Adds |
+| --- | --- |
+| 1 | runs |
+| 2 | failing step, run URL and log excerpt; index on the run ID |
+
+A job is saved several times as its metadata arrives. The columns of version 2 keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
 
 ## Distribution
 

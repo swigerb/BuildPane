@@ -29,7 +29,16 @@ public class ContractSerializationTests
         Assert.Empty(runner.Labels);
         Assert.Equal(50, config.Settings.LogBufferLines);
         Assert.Equal(10, config.Settings.LowDiskThresholdGigabytes);
-        Assert.Equal(1m, config.Settings.MinuteMultipliers.Linux);
+        Assert.Equal(new MinuteMultipliers { Linux = 1, Windows = 2, MacOS = 10 }, config.Settings.MinuteMultipliers);
+        Assert.False(runner.Paused);
+        Assert.Equal(new NotificationSettings { OnFailure = false, OnComplete = false }, config.Notifications);
+    }
+
+    [Fact]
+    public void A_hello_without_a_revision_comes_from_revision_0()
+    {
+        var hello = Assert.IsType<HelloMessage>(JsonSerializer.Deserialize("""{"type":"hello","protocolVersion":1,"appVersion":"0.1.0"}""", WireJsonContext.Default.BridgeMessage));
+        Assert.Equal(0, hello.Revision);
     }
 
     [Fact]
