@@ -7,6 +7,10 @@ namespace BuildPane.Runner.Diagnostics;
 
 public sealed class DiagnosticsParser : IDiagnosticsParser
 {
+    private static readonly Regex PageTimestamp = new(
+        @"^(?<time>\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))(?: |$)",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     public RunnerSignal? ParseOutput(string line)
     {
         if (string.IsNullOrWhiteSpace(line)) return null;
@@ -40,6 +44,15 @@ public sealed class DiagnosticsParser : IDiagnosticsParser
     {
         Match match = Regex.Match(line, @"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", RegexOptions.CultureInvariant);
         return match.Success && DateTimeOffset.TryParse(match.Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset timestamp) ? timestamp : null;
+    }
+
+    internal static (DateTimeOffset? Timestamp, string Text) StepOutput(string line)
+    {
+        if (line.StartsWith('\uFEFF')) line = line[1..];
+        Match match = PageTimestamp.Match(line);
+        if (match.Success && DateTimeOffset.TryParse(match.Groups["time"].Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset timestamp))
+            return (timestamp, line[match.Length..]);
+        return (null, line);
     }
 
     internal static JobResult Result(string value) => value.ToUpperInvariant() switch
