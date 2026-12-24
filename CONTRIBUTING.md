@@ -36,3 +36,9 @@ dotnet test --project tests/BuildPane.Tests --filter-class "BuildPane.Tests.Core
 ## Pull requests
 
 Keep changes focused and add or update tests for changed behavior. Run the Release build with warnings as errors and the full test suite before opening a PR. CI runs both on Ubuntu, Windows and macOS. Describe what changed and how it was verified. Do not commit credentials, real runner credential files or captured job secrets; use synthetic fixtures and name log fixtures `*.log.txt`.
+
+## Release rehearsal
+
+The Release workflow runs a rehearsal on pull requests and can also be started manually from GitHub Actions. It builds and tests the solution, packs and installs the tool on Windows, Linux and macOS, and runs all six archived binaries on their native operating systems and architectures. It generates checksums and uploads rehearsal artifacts, but never creates a GitHub Release or publishes to NuGet. Rehearsals use `0.0.0-rehearsal.<run number>` as the package version.
+
+To release, push a SemVer tag on `main` (for example, `v1.2.3` or `v1.2.3-rc.1`). The workflow publishes a GitHub Release with generated notes and verifies its assets afterward. NuGet publishing is independent and optional: set the repository variable `NUGET_USER` to the NuGet.org profile name and configure a NuGet.org trusted publishing policy for repository `swigerb/BuildPane` and workflow `release.yml`. An unset variable skips NuGet with a warning; it does not block the GitHub Release. When configured, the workflow verifies that the exact published package is available from NuGet.org.
