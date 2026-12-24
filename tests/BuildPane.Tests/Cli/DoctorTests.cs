@@ -152,6 +152,24 @@ public sealed class DoctorTests
         Assert.Equal([config.DefaultDirectory], metrics.Paths);
     }
 
+    [Fact]
+    public async Task Work_size_reports_total_and_unavailable_without_failing()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
+        try
+        {
+            var config = new FakeConfig(root);
+            var check = new WorkFolderChecks(config);
+            Assert.Equal(DoctorSeverity.Warning, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+            Directory.CreateDirectory(Path.Combine(root, "_work"));
+            File.WriteAllText(Path.Combine(root, "_work", "file"), "12345");
+            var result = await check.CheckAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(DoctorSeverity.Passed, result.Severity);
+            Assert.Contains("5 B", result.Message);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private sealed class FakeCheck(string name, Func<DoctorResult> action) : IDoctorCheck
     {
         public string Name => name;

@@ -30,6 +30,7 @@ public static class CommandConfiguration
         });
         config.AddCommand<DaemonCommand>("daemon").WithDescription("Run the supervisor headlessly.");
         config.AddCommand<StatusCommand>("status").WithDescription("Show daemon, runner and disk status.");
+        config.AddCommand<CleanCommand>("clean").WithDescription("Remove stale runner work and diagnostics; tool caches are preserved and supervised runners are skipped.");
         config.AddCommand<HistoryCommand>("history").WithDescription("Show recent runs.");
         config.AddCommand<StatsCommand>("stats").WithDescription("Show run statistics and saved minutes.");
         config.AddBranch("startup", branch =>

@@ -1,6 +1,7 @@
 using BuildPane.Core.Abstractions;
 using BuildPane.Cli.Composition;
 using BuildPane.Core.Models;
+using BuildPane.Platform.Metrics;
 using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
@@ -44,4 +45,8 @@ internal static class CommandHelpers
         configuration.Runners.Count == 0 ? [configuration.Settings.RunnersDirectory ?? paths.RunnersDirectory]
             : configuration.Runners.Select(runner => Path.IsPathRooted(runner.WorkDirectory)
                 ? runner.WorkDirectory : Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray();
+
+    internal static Task<long?> WorkSizeAsync(BuildPaneConfig configuration, CancellationToken cancellationToken) =>
+        configuration.Runners.Count == 0 ? Task.FromResult<long?>(0) : WorkFolderScanner.MeasureAsync(configuration.Runners.Select(runner =>
+            Path.GetFullPath(Path.Combine(runner.InstallDirectory, runner.WorkDirectory))).ToArray(), cancellationToken);
 }

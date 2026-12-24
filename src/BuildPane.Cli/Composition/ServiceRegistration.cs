@@ -49,6 +49,7 @@ public static class ServiceRegistration
         services.AddSingleton<SupervisorServices>();
         services.AddSingleton<IRunnerFleet, RunnerFleet>();
         services.AddSingleton<IRunnerManager, RunnerManager>();
+        services.AddSingleton<RunnerCleaner>();
         services.AddSingleton<IHostMetricsProvider, HostMetricsProvider>();
         services.AddSingleton<IRunnerBridge>(sp => new RunnerBridge(sp.GetRequiredService<IAppPaths>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<LaunchCommand>(_ => ApplicationVersion.Launch());
@@ -66,6 +67,7 @@ public static class ServiceRegistration
         services.AddSingleton<IDoctorCheck, GitHubChecks>();
         services.AddSingleton<IDoctorCheck, HookChecks>();
         services.AddSingleton<IDoctorCheck, DiskChecks>();
+        services.AddSingleton<IDoctorCheck, WorkFolderChecks>();
         services.AddSingleton<IDoctorCheck, StartupChecks>();
         services.AddSingleton<IDoctorCheck, SocketPathChecks>();
         return services;

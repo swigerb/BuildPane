@@ -235,6 +235,43 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Clean_command_json_and_status_total_work_are_wired()
+    {
+        using var setup = new Setup();
+        string install = Path.Combine(setup.Paths.RunnersDirectory, "test");
+        string work = Path.Combine(install, "_work");
+        Directory.CreateDirectory(Path.Combine(work, "repo"));
+        string file = Path.Combine(work, "repo", "file"); File.WriteAllText(file, "12345");
+        setup.Config.Configuration = new() { Runners = [new() { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = install }] };
+        setup.Lock.RunnerAvailable = true;
+        int start = setup.Console.Output.Length;
+        var status = await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, status.ExitCode);
+        using var statusJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Equal(5, statusJson.RootElement.GetProperty("workBytes").GetInt64());
+        start = setup.Console.Output.Length;
+        var clean = await setup.Tester.RunAsync(["clean", "--runner", "r", "--older-than", "0", "--dry-run", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, clean.ExitCode);
+        using var cleanJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.True(cleanJson.RootElement.GetProperty("dryRun").GetBoolean());
+        Assert.Equal(5, cleanJson.RootElement.GetProperty("reclaimedBytes").GetInt64());
+        Assert.True(File.Exists(file));
+        setup.Lock.RunnerAvailable = false;
+        start = setup.Console.Output.Length;
+        var busy = await setup.Tester.RunAsync(["clean", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, busy.ExitCode);
+        using var busyJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Contains("buildpane stop", busyJson.RootElement.GetProperty("skipped")[0].GetProperty("reason").GetString());
+        setup.Lock.RunnerAvailable = true;
+        setup.Config.Configuration = setup.Config.Configuration with { Runners = [setup.Config.Configuration.Runners[0] with { WorkDirectory = install }] };
+        start = setup.Console.Output.Length;
+        var failure = await setup.Tester.RunAsync(["clean", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(1, failure.ExitCode);
+        using var failureJson = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.True(failureJson.RootElement.GetProperty("hasFailures").GetBoolean());
+    }
+
+    [Fact]
     public async Task Empty_status_and_runner_list_show_the_same_hint_and_default_disk()
     {
         using var setup = new Setup();
@@ -518,6 +555,7 @@ public sealed class CommandTests
         internal FakeMetrics Metrics { get; } = new();
         internal FakeFleet Fleet { get; } = new();
         internal FakeProcesses Processes { get; } = new();
+        internal FakeLock Lock { get; } = new();
         internal AppPaths Paths { get; }
         internal CommandAppTester Tester { get; }
         private readonly string? ownedRoot;
@@ -545,7 +583,8 @@ public sealed class CommandTests
             services.AddSingleton<IAppPaths>(Paths);
             services.AddSingleton<IProcessRunner>(Processes);
             services.AddSingleton<IRunnerFleet>(Fleet);
-            services.AddSingleton<ISupervisorLock>(new FakeLock { Available = realBridge });
+            Lock.Available = realBridge;
+            services.AddSingleton<ISupervisorLock>(Lock);
             services.AddSingleton(new DoctorRunner([Check]));
             Tester = new CommandAppTester(new TypeRegistrar(services), console: Console);
             Tester.SetDefaultCommand<WatchCommand>();
@@ -692,9 +731,10 @@ public sealed class CommandTests
 
     private sealed class FakeLock : ISupervisorLock
     {
-        internal bool Available { get; init; }
+        internal bool Available { get; set; }
+        internal bool RunnerAvailable { get; set; }
         public IDisposable? TryAcquire() => Available ? new Lease() : null;
-        public IDisposable? TryAcquireRunner(RunnerProfile profile) => null;
+        public IDisposable? TryAcquireRunner(RunnerProfile profile) => RunnerAvailable ? new Lease() : null;
         public bool IsHeld() => false;
         private sealed class Lease : IDisposable { public void Dispose() { } }
     }
