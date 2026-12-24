@@ -15,9 +15,12 @@ function Write-Manifest([string[]]$Names) {
     Set-Content -LiteralPath (Join-Path $root 'SHA256SUMS') -Value $lines
 }
 
-function Assert-Failure([string]$Message) {
+function Assert-Failure([string]$Message, [string]$Rid) {
     $failed = $false
-    try { & $script -Directory $root -Version $version -ChecksumsOnly }
+    try {
+        if ($Rid) { & $script -Directory $root -Version $version -Rid $Rid }
+        else { & $script -Directory $root -Version $version -ChecksumsOnly }
+    }
     catch {
         $failed = $true
         if ($_.Exception.Message -notlike "*$Message*") { throw "Wrong failure: $($_.Exception.Message); expected '$Message'" }
@@ -46,6 +49,35 @@ try {
     Assert-Failure 'Duplicate SHA256SUMS entry'
     Set-Content -LiteralPath (Join-Path $root 'SHA256SUMS') -Value 'invalid'
     Assert-Failure 'Malformed SHA256SUMS entry'
+
+    $rid = if ($IsWindows) { 'win-x64' } else { 'linux-x64' }
+    $archive = if ($IsWindows) { $names[0] } else { $names[2] }
+    $executable = if ($IsWindows) { 'buildpane.exe' } else { 'buildpane' }
+    $source = Join-Path $root 'archive'
+    New-Item -ItemType Directory -Path $source | Out-Null
+    Set-Content -LiteralPath (Join-Path $source $executable) -Value 'fixture'
+    function Write-Archive {
+        $target = Join-Path $root $archive
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target }
+        if ($IsWindows) { Compress-Archive -Path (Join-Path $source '*') -DestinationPath $target }
+        else { tar -czf $target -C $source .; if ($LASTEXITCODE -ne 0) { throw "tar exited $LASTEXITCODE" } }
+        Write-Manifest $names
+    }
+    Write-Archive
+    Assert-Failure 'Missing MIT LICENSE' $rid
+    Set-Content -LiteralPath (Join-Path $source 'LICENSE') -Value 'MIT License'
+    if (-not $IsWindows) {
+        & chmod 644 (Join-Path $source $executable)
+        if ($LASTEXITCODE -ne 0) { throw "chmod exited $LASTEXITCODE" }
+        Write-Archive
+        Assert-Failure 'Executable permission missing' $rid
+        & chmod 755 (Join-Path $source $executable)
+        if ($LASTEXITCODE -ne 0) { throw "chmod exited $LASTEXITCODE" }
+    }
+    New-Item -ItemType Directory -Path (Join-Path $source 'nested') | Out-Null
+    Set-Content -LiteralPath (Join-Path $source 'nested/extra') -Value 'extra'
+    Write-Archive
+    Assert-Failure 'Unexpected nested or extra files' $rid
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
