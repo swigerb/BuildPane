@@ -10,6 +10,23 @@ namespace BuildPane.Tests.Cli;
 public sealed class DoctorTests
 {
     [Fact]
+    public async Task Doctor_checks_the_unix_socket_path_without_starting_a_daemon()
+    {
+        var paths = new AppPaths(Path.Combine(Path.GetTempPath(), new string('a', 120)));
+        var check = new SocketPathChecks(paths);
+        DoctorResult result = await check.CheckAsync(TestContext.Current.CancellationToken);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(DoctorSeverity.Passed, result.Severity);
+            return;
+        }
+        Assert.Equal(DoctorSeverity.Failed, result.Severity);
+        Assert.Contains("BUILDPANE_HOME", result.Message);
+        Assert.Contains(OperatingSystem.IsMacOS() ? "103" : "107", result.Message);
+        Assert.False(Directory.Exists(paths.RuntimeDirectory));
+    }
+
+    [Fact]
     public async Task Doctor_reports_timeouts_and_unexpected_failures_but_propagates_caller_cancellation()
     {
         var runner = new DoctorRunner([

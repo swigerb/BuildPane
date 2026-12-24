@@ -67,6 +67,7 @@ public static class ServiceRegistration
         services.AddSingleton<IDoctorCheck, HookChecks>();
         services.AddSingleton<IDoctorCheck, DiskChecks>();
         services.AddSingleton<IDoctorCheck, StartupChecks>();
+        services.AddSingleton<IDoctorCheck, SocketPathChecks>();
         return services;
     }
 }
