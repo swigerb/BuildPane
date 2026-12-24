@@ -117,6 +117,63 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Stop_between_listener_exit_and_backoff_cancels_the_delay_without_starting_another_listener()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Listening for Jobs"], hold: true);
+            var processes = new Processes(child);
+            var time = new BlockingTime();
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(paths) with { Processes = processes, Time = time });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await child.Reading.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            for (int i = 0; i < 100 && supervisor.State.Status != RunnerStatus.Listening; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Listening, supervisor.State.Status);
+            time.Arm();
+            child.Finish(0);
+            await time.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Task stop = supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+            Assert.False(stop.IsCompleted);
+            time.Release.TrySetResult();
+            await stop.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Stopped, supervisor.State.Status);
+            Assert.Equal(1, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Drain_with_a_running_job_waits_and_does_not_interrupt_listener()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(paths) with { Processes = new Processes(child) });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            for (int i = 0; i < 100 && supervisor.State.Status != RunnerStatus.Busy; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Busy, supervisor.State.Status);
+            Task stop = supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Draining, supervisor.State.Status);
+            Assert.False(stop.IsCompleted);
+            Assert.Equal(0, child.Interrupts);
+            child.Publish("Job build completed with result: Succeeded");
+            child.Finish(0);
+            await stop.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.Equal(JobResult.Succeeded, supervisor.State.LastJob!.Result);
+            Assert.Equal(RunnerStatus.Stopped, supervisor.State.Status);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Ephemeral_unregistered_and_mid_job_crash_are_handled()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -355,20 +412,43 @@ public sealed class RunnerSupervisorTests
     {
         private readonly TaskCompletionSource<int> exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Channel<ProcessOutputLine> output = Channel.CreateUnbounded<ProcessOutputLine>();
+        private int interrupts;
+        internal TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Interrupts => Volatile.Read(ref interrupts);
         public int Id => Environment.ProcessId;
         public Task<int> Completion => exit.Task;
         public void Publish(string line) => output.Writer.TryWrite(new(line, false));
         public void Finish(int value) { exit.TrySetResult(value); output.Writer.TryComplete(); }
         public async IAsyncEnumerable<ProcessOutputLine> ReadOutputAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            Reading.TrySetResult();
             foreach (string line in lines) { observe?.Invoke(line); yield return new(line, line.Contains("no longer exists", StringComparison.Ordinal)); }
             if (delay > 0) await Task.Delay(delay, cancellationToken);
             if (!hold) { exit.TrySetResult(code); yield break; }
             await foreach (var line in output.Reader.ReadAllAsync(cancellationToken)) yield return line;
         }
-        public bool Interrupt() { Finish(0); return true; }
+        public bool Interrupt() { Interlocked.Increment(ref interrupts); Finish(0); return true; }
         public void KillTree() { }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class BlockingTime : TimeProvider
+    {
+        private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider inner = new();
+        private int armed;
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal void Arm() => Volatile.Write(ref armed, 1);
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (Interlocked.Exchange(ref armed, 0) != 0)
+            {
+                Entered.TrySetResult();
+                if (!Release.Task.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Backoff window was not released.");
+            }
+            return inner.GetUtcNow();
+        }
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) => inner.CreateTimer(callback, state, dueTime, period);
     }
 
     private sealed class Registrar : IRunnerRegistrar
