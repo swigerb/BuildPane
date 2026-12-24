@@ -54,7 +54,9 @@ If `buildpane runner remove <runner>` cannot delete the installation folder, clo
 
 On Windows, `buildpane startup enable --mode interactive` opens a terminal at login; `buildpane startup enable --mode background` runs headlessly. macOS (`launchd`) and Linux (`systemd --user`) support only `buildpane startup enable --mode background`. Use `buildpane startup status` to check registration and `buildpane startup disable` to remove it.
 
-On macOS and Linux, the background service restarts after an unsuccessful exit, not after a clean `buildpane stop`. If a daemon is already running, enabling startup keeps the service active alongside it; if that daemon disconnects unexpectedly, the service restarts supervision.
+On macOS and Linux, the background service restarts after an unsuccessful exit, not after a clean `buildpane stop`. If a daemon is already running, enabling startup keeps the service active alongside it; if that daemon disconnects unexpectedly or ends with an error, the service restarts supervision. Invalid configuration is logged and does not restart repeatedly; fix `config.json` and start the service again.
+
+On Linux, if a local `watch` holds supervision when the service starts, it retries every 10 seconds until it can take over after the watch closes.
 
 In background mode, use `buildpane watch` to attach; closing that terminal does not stop builds. On Linux, if you need startup without a login session, use `loginctl enable-linger`.
 

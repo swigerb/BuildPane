@@ -159,13 +159,35 @@ public sealed class RunnerBridgeTests
             Task server = bridge.ServeAsync(source, TestContext.Current.CancellationToken);
             var connection = await WaitForConnection(bridge);
             await using var client = connection.Source!;
-            source.Complete("planned shutdown");
-            Assert.Equal("The daemon is shutting down.", await client.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+            source.Complete(null);
+            Assert.Equal(BridgeProtocol.ShutdownReason, await client.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
             await server.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             var after = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
             Assert.Equal(BridgeConnectStatus.NotRunning, after.Status);
         }
         finally { paths.Delete(); }
+    }
+
+    [Theory]
+    [InlineData("handled daemon failure")]
+    [InlineData(null)]
+    public async Task Daemon_errors_are_distinct_from_requested_shutdown(string? reason)
+    {
+        var paths = new TestPaths();
+        using var stop = new CancellationTokenSource();
+        try
+        {
+            var source = new TestSource();
+            var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+            Task server = bridge.ServeAsync(source, stop.Token);
+            var connection = await WaitForConnection(bridge);
+            await using var client = connection.Source!;
+            if (reason is not null) source.Complete(reason);
+            else stop.Cancel();
+            Assert.Equal(reason ?? BridgeProtocol.FailureReason, await client.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+            await server.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+        finally { stop.Cancel(); paths.Delete(); }
     }
 
     [Fact]
