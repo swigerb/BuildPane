@@ -605,6 +605,16 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void A_paused_runner_is_shown_as_paused_not_offline()
+    {
+        DashboardSnapshot snapshot = Snapshot("idle");
+        string output = Frame(snapshot with { Runners = [snapshot.Runners[0] with { Status = RunnerStatus.Paused }] }, new(), 160, 45);
+        Assert.Contains("‖ Paused", output);
+        Assert.Contains("0 offline  1 paused", output);
+        Assert.DoesNotContain("paused", Frame(snapshot, new(), 160, 45));
+    }
+
+    [Fact]
     public void Every_runner_status_has_a_badge()
     {
         foreach (RunnerStatus status in Enum.GetValues<RunnerStatus>())

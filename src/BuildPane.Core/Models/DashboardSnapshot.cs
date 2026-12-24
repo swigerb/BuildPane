@@ -23,6 +23,12 @@ public sealed record DashboardSnapshot
     public IReadOnlyList<JobExecution> RecentRuns { get; init; } = [];
 
     public RunHistorySummary Totals { get; init; } = RunHistorySummary.Empty;
+
+    /// <summary>
+    /// Newest published runner version, or null when it is not known. Compare it with
+    /// <see cref="RunnerState.RunnerVersion"/> through <see cref="RunnerVersion.IsOutdated"/>.
+    /// </summary>
+    public string? LatestRunnerVersion { get; init; }
 }
 
 public enum StopMode
@@ -41,6 +47,12 @@ public enum DashboardCommandKind
 
     /// <summary>Stop all runners and end the supervising process.</summary>
     Shutdown,
+
+    /// <summary>Let an active job finish, then keep one runner stopped until it is resumed.</summary>
+    PauseRunner,
+
+    /// <summary>Start a paused runner, or cancel a pause that is still draining.</summary>
+    ResumeRunner,
 }
 
 public sealed record DashboardCommand(
