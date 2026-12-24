@@ -106,6 +106,7 @@ void Complete(string result)
 }
 
 Emit("Current runner version: '2.339.1'", timestamp: false);
+Mark("pid-" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
 if (scenario != "registration-create-failed")
 {
     Emit("Listening for Jobs");
