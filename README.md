@@ -56,7 +56,7 @@ On Windows, `buildpane startup enable --mode interactive` opens a terminal at lo
 
 On macOS and Linux, the background service restarts after an unsuccessful exit, not after a clean `buildpane stop`. If a daemon is already running, enabling startup keeps the service active alongside it; if that daemon disconnects unexpectedly or ends with an error, the service restarts supervision. Invalid configuration is logged and does not restart repeatedly; fix `config.json` and start the service again.
 
-On Linux, if a local `watch` holds supervision when the service starts, it retries every 10 seconds until it can take over after the watch closes. Invalid configuration (exit 78) fails once without restarting.
+On Linux, if a local `watch` holds supervision when the service starts, it retries every 10 seconds until it can take over after the watch closes.
 
 In background mode, use `buildpane watch` to attach; closing that terminal does not stop builds. On Linux, if you need startup without a login session, use `loginctl enable-linger`.
 
