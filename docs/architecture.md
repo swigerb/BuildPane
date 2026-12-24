@@ -80,6 +80,8 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 
 On Unix, registration runs `config.sh`, which also prepares the runner's `.env` and `.path` files. On Windows it runs `bin\Runner.Listener.exe configure` directly, as `config.cmd` does, because passing user input through a batch file is not safe. Names, labels and targets are validated in both cases.
 
+Removal unregisters before uninstalling hooks. If getting a removal token or unregistering fails, the configured runner keeps its hooks.
+
 ## Supervising a runner
 
 BuildPane starts `bin/Runner.Listener run` directly, not `run.cmd` or `run.sh`. Those scripts replace most exit codes with 0 and restart the listener themselves, which would hide failures and get in the way of draining. BuildPane implements their restart rules instead:
