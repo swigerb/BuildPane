@@ -58,7 +58,8 @@ public sealed class DiagnosticsTailer(IDiagnosticsParser parser, TimeProvider ti
                         {
                             LogSeverity severity = line.Contains("##[error]", StringComparison.OrdinalIgnoreCase) ? LogSeverity.Error :
                                 line.Contains("##[warning]", StringComparison.OrdinalIgnoreCase) ? LogSeverity.Warning : LogSeverity.Info;
-                            yield return new StepOutputSignal(DiagnosticsParser.Timestamp(line), severity, line);
+                            (DateTimeOffset? timestamp, string text) = DiagnosticsParser.StepOutput(line);
+                            yield return new StepOutputSignal(timestamp, severity, text);
                         }
                     }
             }
@@ -79,6 +80,7 @@ public sealed class DiagnosticsTailer(IDiagnosticsParser parser, TimeProvider ti
             int end = Array.LastIndexOf(data, (byte)'\n');
             if (end < 0) return ([], position);
             string text = Encoding.UTF8.GetString(data, 0, end);
+            if (position == 0 && text.StartsWith('\uFEFF')) text = text[1..];
             return (text.Split('\n').Select(line => line.TrimEnd('\r')).ToArray(), position + end + 1);
         }
         catch (IOException) { return ([], position); }
