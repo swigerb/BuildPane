@@ -208,6 +208,7 @@ public sealed class RunnerSupervisorTests
             var github = new GitHub();
             var services = Services(paths) with { Processes = processes, Registrar = registrar, GitHub = github };
             await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            // Keep the queued loop from observing stopping until after StopAsync returns its task.
             object gate = typeof(RunnerSupervisor).GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(supervisor)!;
             Task stop;
             lock (gate)

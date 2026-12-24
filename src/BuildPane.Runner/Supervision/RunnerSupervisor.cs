@@ -20,7 +20,6 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private CancellationTokenSource? jobCancellation;
     private Task? diagnostics;
     private Task? hookEvents;
-    private readonly List<Task> saves = [];
     private Task lastSave = Task.CompletedTask;
     private readonly Dictionary<Guid, JobExecution> visibilityJobs = [];
     private JobResult? workerResult;
@@ -176,9 +175,9 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             if (jobCancellation is not null) await jobCancellation.CancelAsync();
             if (diagnostics is not null) { try { await diagnostics; } catch (Exception e) when (e is not OutOfMemoryException) { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, services.Redactor.Redact(e.Message)); } }
             if (hookEvents is not null) { try { await hookEvents; } catch (Exception e) when (e is not OutOfMemoryException) { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, services.Redactor.Redact(e.Message)); } }
-            Task[] pending;
-            lock (gate) pending = saves.ToArray();
-            await Task.WhenAll(pending);
+            Task pending;
+            lock (gate) pending = lastSave;
+            await pending;
             if (restart && !stopping) { restart = false; failures = 0; lifetime = new(); var next = lifetime.Token; loop = Task.Run(() => RunAsync(next), CancellationToken.None); }
             else
             {
@@ -248,7 +247,6 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     {
         Task previous = lastSave;
         lastSave = SaveAfterAsync(previous, job);
-        saves.Add(lastSave);
     }
 
     private async Task SaveAfterAsync(Task previous, JobExecution job)
