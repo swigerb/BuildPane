@@ -41,7 +41,7 @@ public sealed class TerminalScreenTests
     public async Task Pseudo_terminal_runs_a_process_and_replays_keys_and_resizes()
     {
         string file = OperatingSystem.IsWindows() ? "buildpane.exe" : "buildpane";
-        await using var terminal = PseudoTerminal.Start(Path.Combine(AppContext.BaseDirectory, file), ["--help"], new Dictionary<string, string?>(), 100, 25);
+        await using var terminal = PseudoTerminal.Start(Path.Combine(AppContext.BaseDirectory, file), ["--help"], new Dictionary<string, string?>(), 100, 60);
         await terminal.WaitAsync(text => text.Contains("USAGE", StringComparison.OrdinalIgnoreCase), "CLI help", TestContext.Current.CancellationToken);
         int exit = await terminal.WaitForExitAsync(TestContext.Current.CancellationToken);
         Assert.True(exit == 0, $"CLI help exited {exit}.\n{terminal.Diagnostic()}");
