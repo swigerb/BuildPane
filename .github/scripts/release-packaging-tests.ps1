@@ -41,11 +41,12 @@ try {
         $name = if ($rid.StartsWith('win-')) { "buildpane-$version-$rid.zip" } else { "buildpane-$version-$rid.tar.gz" }
         $line = $fixture | Where-Object { $_.EndsWith("  $name") }
         if (-not $line) { throw "Missing fixture checksum: $name" }
-        $hash = $line.Substring(0, 64).ToUpperInvariant()
+        $hash = $line.Substring(0, 64)
         $url = "https://github.com/swigerb/BuildPane/releases/download/v$version/$name"
         $target = if ($rid.StartsWith('win-')) { $installer } else { $formula }
         Assert-Content $target $url
-        Assert-Content $target $hash
+        $expected = if ($rid.StartsWith('win-')) { $hash.ToUpperInvariant() } else { $hash.ToLowerInvariant() }
+        Assert-Content $target $expected
     }
     foreach ($file in @('Swigerb.BuildPane.yaml', 'Swigerb.BuildPane.locale.en-US.yaml', 'Swigerb.BuildPane.installer.yaml')) {
         $content = Read-Output "output/winget/$file"
@@ -62,7 +63,7 @@ try {
     Assert-Failure 'Malformed SHA256SUMS entry'
     Set-Content -LiteralPath $manifest -Value @($fixture | ForEach-Object { $_ -replace '27020f', '27020F' })
     & $script -Version $version -Checksums $manifest -OutputDirectory (Join-Path $root 'output')
-    Assert-Content (Read-Output 'output/homebrew/buildpane.rb') '27020F61A715BEF5F0C5E0ECA05DEA51DDA027B7CEECB9503D928DDCB78C5328'
+    Assert-Content (Read-Output 'output/homebrew/buildpane.rb') '27020f61a715bef5f0c5e0eca05dea51dda027b7ceecb9503d928ddcb78c5328'
     Set-Content -LiteralPath $manifest -Value @($fixture | ForEach-Object { $_ -replace '0.1.0-rc.1', '0.1.0-rc.2' })
     Assert-Failure "missing 'buildpane-0.1.0-rc.1-win-x64.zip'"
     Set-Content -LiteralPath $manifest -Value @($fixture + 'invalid')

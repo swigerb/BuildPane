@@ -32,6 +32,7 @@ foreach ($rid in $rids) {
     $key = $rid.ToUpperInvariant().Replace('-', '_')
     $values["@$($key)_URL@"] = "https://github.com/swigerb/BuildPane/releases/download/v$Version/$($names[$rid])"
     $values["@$($key)_SHA256@"] = $hashes[$names[$rid]]
+    $values["@$($key)_SHA256_LOWER@"] = $hashes[$names[$rid]].ToLowerInvariant()
 }
 $templates = Join-Path (Split-Path $PSScriptRoot) 'packaging'
 foreach ($kind in @('winget', 'homebrew')) {

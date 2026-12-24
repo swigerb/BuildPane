@@ -295,7 +295,11 @@ jobs:
         shell: bash
         run: |
           ruby -c packaging/homebrew/buildpane.rb
-          brew style --formula "$GITHUB_WORKSPACE/packaging/homebrew/buildpane.rb"
+          # brew style accepts formulae only from a tap.
+          brew tap-new --no-git buildpane/check
+          formula="$(brew --repository buildpane/check)/Formula/buildpane.rb"
+          cp packaging/homebrew/buildpane.rb "$formula"
+          brew style "$formula"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'macOS'
         with:
