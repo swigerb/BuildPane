@@ -21,7 +21,24 @@ public sealed class TerminalScreenTests
         string file = OperatingSystem.IsWindows() ? "buildpane.exe" : "buildpane";
         await using var terminal = PseudoTerminal.Start(Path.Combine(AppContext.BaseDirectory, file), ["--help"], new Dictionary<string, string?>(), 100, 25);
         await terminal.WaitAsync(text => text.Contains("USAGE", StringComparison.OrdinalIgnoreCase), "CLI help", TestContext.Current.CancellationToken);
-        Assert.Equal(0, await terminal.WaitForExitAsync(TestContext.Current.CancellationToken));
+        int exit = await terminal.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.True(exit == 0, $"CLI help exited {exit}.\n{terminal.Diagnostic()}");
+    }
+
+    [Fact]
+    public async Task Pseudo_terminal_replays_keys_and_resizes_after_the_child_is_ready()
+    {
+        string file = OperatingSystem.IsWindows() ? "BuildPane.FakeListener.exe" : "BuildPane.FakeListener";
+        await using var terminal = PseudoTerminal.Start(Path.Combine(AppContext.BaseDirectory, file), ["--terminal"], new Dictionary<string, string?>(), 100, 25);
+        await terminal.WaitAsync(text => text.Contains("TERMINAL READY", StringComparison.Ordinal), "terminal fixture readiness", TestContext.Current.CancellationToken);
+        await terminal.SendAsync("x");
+        await terminal.WaitAsync(text => text.Contains("KEY:x:100x25", StringComparison.Ordinal), "first key", TestContext.Current.CancellationToken);
+        await terminal.ResizeAsync(110, 30);
+        await terminal.SendAsync("y");
+        await terminal.WaitAsync(text => text.Contains("KEY:y:110x30", StringComparison.Ordinal), "key after resize", TestContext.Current.CancellationToken);
+        await terminal.SendAsync("q");
+        int exit = await terminal.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.True(exit == 0, $"Terminal fixture exited {exit}.\n{terminal.Diagnostic()}");
     }
 
     [Fact]

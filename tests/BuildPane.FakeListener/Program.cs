@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 
 string? scenario = Environment.GetEnvironmentVariable("FAKE_LISTENER_SCENARIO");
 string? stateDirectory = Environment.GetEnvironmentVariable("FAKE_LISTENER_STATE");
@@ -11,6 +12,27 @@ bool secondJob = false;
 string? secondFile = Environment.GetEnvironmentVariable("FAKE_LISTENER_SECOND_FILE");
 hold = Environment.GetEnvironmentVariable("FAKE_LISTENER_HOLD") == "1";
 if (int.TryParse(Environment.GetEnvironmentVariable("FAKE_LISTENER_EXIT_CODE"), CultureInfo.InvariantCulture, out int environmentExit)) exitOverride = environmentExit;
+
+if (args is ["--terminal"])
+{
+    Console.WriteLine("TERMINAL READY");
+    Console.Out.Flush();
+    while (true)
+    {
+        ConsoleKeyInfo key = Console.ReadKey(true);
+        int width = Console.WindowWidth, height = Console.WindowHeight;
+        if (!OperatingSystem.IsWindows())
+        {
+            var size = new WindowSize();
+            if (Ioctl(0, OperatingSystem.IsMacOS() ? 0x40087468UL : 0x5413UL, ref size) == 0)
+                (width, height) = (size.Columns, size.Rows);
+        }
+        Console.WriteLine($"KEY:{key.KeyChar}:{width}x{height}");
+        Console.Out.Flush();
+        if (key.KeyChar == 'q') return 0;
+    }
+
+}
 
 if (args.Length == 0 || args[0] != "run")
 {
@@ -214,3 +236,9 @@ catch (OperationCanceledException) when (stopping.IsCancellationRequested)
     Mark("interrupted");
     return exitOverride ?? 0;
 }
+
+[DllImport("libc", EntryPoint = "ioctl", SetLastError = true)]
+static extern int Ioctl(int descriptor, ulong request, ref WindowSize size);
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct WindowSize { public ushort Rows, Columns, XPixels, YPixels; }

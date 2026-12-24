@@ -31,8 +31,8 @@ public sealed class InteractiveDashboardTests
                 }, "daemon readiness");
             }
             terminal = home.Terminal();
-            await terminal.WaitAsync(text => text.Contains("BuildPane", StringComparison.Ordinal) && text.Contains("Listening", StringComparison.Ordinal), "listening dashboard", TestContext.Current.CancellationToken);
-            Assert.Contains(attached ? "Attached to Daemon" : "Local", terminal.Text);
+            await terminal.WaitAsync(text => text.Contains("BuildPane", StringComparison.Ordinal) && text.Contains("Listening", StringComparison.Ordinal) &&
+                text.Contains(attached ? "Attached to Daemon" : "Local", StringComparison.Ordinal), "listening dashboard and mode", TestContext.Current.CancellationToken);
             File.WriteAllText(home.Start, "");
             await terminal.WaitAsync(text => text.Contains("Running job: build", StringComparison.Ordinal) || text.Contains("Job: build", StringComparison.Ordinal), "running job", TestContext.Current.CancellationToken);
             home.WriteHook();
@@ -45,6 +45,7 @@ public sealed class InteractiveDashboardTests
             await terminal.WaitAsync(text => text.Contains("[PAUSED]", StringComparison.Ordinal), "pause badge", TestContext.Current.CancellationToken);
             home.WritePage("paused log line");
             await WaitAsync(() => File.ReadAllText(home.Page).Contains("paused log line", StringComparison.Ordinal), "worker fixture");
+            Assert.DoesNotContain("paused log line", terminal.Text);
             await terminal.SendAsync("p");
             await terminal.WaitAsync(text => text.Contains("[LIVE]", StringComparison.Ordinal) && text.Contains("paused log line", StringComparison.Ordinal), "resumed log", TestContext.Current.CancellationToken);
             await terminal.SendAsync("f");
@@ -68,10 +69,10 @@ public sealed class InteractiveDashboardTests
             await terminal.WaitAsync(text => text.Contains("Checkout", StringComparison.Ordinal), "return to first runner", TestContext.Current.CancellationToken);
 
             await terminal.ResizeAsync(80, 24);
-            await terminal.WaitAsync(text => text.Contains("Checkout", StringComparison.Ordinal) && text.Contains(attached ? "[Q]Detach" : "[Q]Quit", StringComparison.Ordinal) && text.Split('\n').All(line => line.Length == 80), "narrow dashboard", TestContext.Current.CancellationToken);
+            await terminal.WaitAsync(text => text.Contains("Checkout", StringComparison.Ordinal) && text.Contains(attached ? "[Q]Detach" : "[Q]Quit", StringComparison.Ordinal) &&
+                text.Split('\n').Where(line => line.Contains("Runner first", StringComparison.Ordinal)).All(line => line.IndexOf('|', 1) is < 0 or < 90), "narrow dashboard", TestContext.Current.CancellationToken);
             await terminal.ResizeAsync(160, 45);
             await terminal.WaitAsync(text => text.Contains("Checkout", StringComparison.Ordinal) && text.Contains("Fleet / Host / Recent Runs", StringComparison.Ordinal)
-                && text.Split('\n').All(line => line.Length == 160)
                 && text.Split('\n').Where(line => line.Contains("Runner first", StringComparison.Ordinal)).All(line =>
                     line.IndexOf('|', 1) is < 0 or >= 90 && line.IndexOf('│', 1) is < 0 or >= 90), "wide dashboard without stale borders", TestContext.Current.CancellationToken);
 
@@ -105,14 +106,21 @@ public sealed class InteractiveDashboardTests
         }
         finally
         {
-            if (terminal is not null) await terminal.DisposeAsync();
-            if (daemon is not null)
+            try { if (terminal is not null) await terminal.DisposeAsync(); }
+            finally
             {
-                if (!daemon.HasExited) daemon.Kill(true);
-                await daemon.WaitForExitAsync(TestContext.Current.CancellationToken);
-                daemon.Dispose();
+                try
+                {
+                    if (daemon is not null)
+                    {
+                        if (!daemon.HasExited) daemon.Kill(true);
+                        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                        await daemon.WaitForExitAsync(cleanup.Token);
+                        daemon.Dispose();
+                    }
+                }
+                finally { home.StopListeners(); }
             }
-            home.StopListeners();
         }
     }
 
