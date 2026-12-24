@@ -52,11 +52,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         {
             stopping = true;
             restart = false;
+            if (state.Status == RunnerStatus.Stopped) return;
             if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null && mode == StopMode.Drain) { Set(RunnerStatus.Draining); }
             else if (state.Status == RunnerStatus.Draining && mode == StopMode.CancelJobs) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
             else lifetime?.Cancel();
-            if (state.Status == RunnerStatus.Stopped) return;
             if (state.Status is RunnerStatus.Faulted or RunnerStatus.NeedsRegistration)
             {
                 Set(RunnerStatus.Stopped);

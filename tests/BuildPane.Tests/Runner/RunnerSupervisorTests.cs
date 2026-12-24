@@ -174,6 +174,27 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Repeated_disposal_and_stop_after_shutdown_do_not_cancel_a_disposed_lifetime()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, [], hold: true);
+            var supervisor = new RunnerSupervisor(profile, new(), Services(paths) with { Processes = new Processes(child) });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await child.Reading.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            await supervisor.DisposeAsync();
+            await supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+            await supervisor.DisposeAsync();
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Ephemeral_unregistered_and_mid_job_crash_are_handled()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
