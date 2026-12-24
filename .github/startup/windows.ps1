@@ -12,6 +12,7 @@ $probeHome = 'C:\Users\Public\bp-startup-home'
 $credential = $null
 $client = $null
 $created = $false
+$script:logonReadyAt = $null
 $original = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections
 $rdp = Get-Service TermService
 $firewall = Get-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue | Where-Object Enabled -eq 'True'
@@ -86,6 +87,7 @@ function Connect-Logon {
     $script:client = Start-Process $clientBinary -ArgumentList @('/v:127.0.0.1', "/d:$env:COMPUTERNAME", "/u:$username", "/p:$password", '/cert:ignore', '/sec:nla', '/log-level:ERROR') -PassThru -RedirectStandardOutput "$output\rdp-out.log" -RedirectStandardError "$output\rdp-error.log"
     Wait-Condition 'loopback RDP logon' { (Sessions) -match 'Active' } 45
     Wait-Condition 'RDP user shell' { Explorer } 60
+    $script:logonReadyAt = Get-Date
     Passed 'RDP logon and Explorer session ready.'
 }
 function SessionId {
@@ -124,20 +126,47 @@ function Daemon {
     } catch { return $false }
 }
 function Dashboard {
-    $processes = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'buildpane.exe' -and $_.CommandLine -match 'start.*--watch|watch' }
+    $session = SessionId
+    $processes = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'buildpane.exe' -and $_.SessionId -eq $session -and $_.CommandLine -match 'start.*--watch|watch' }
     foreach ($process in $processes) {
         $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner
-        if ($owner.User -eq $username) { return $true }
+        if ($owner.User -eq $username) { return $process }
     }
     return $false
 }
-function Assert-Disabled {
+function Assert-NoUserBuildPane {
     foreach ($process in Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'buildpane.exe' }) {
         $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner
         if ($owner.User -eq $username) { throw "Disabled startup left a BuildPane process running: $($process.ProcessId)" }
     }
+}
+function Assert-StartupDisabled {
+    $value = UserRun @('startup', 'status', '--json') | ConvertFrom-Json
+    if ($value.isEnabled -ne $false) { throw 'Startup status did not report isEnabled: false.' }
+}
+function Assert-Disabled($startSeconds) {
+    $window = [Math]::Max(45, [Math]::Ceiling(3 * $startSeconds))
+    $deadline = $script:logonReadyAt.AddSeconds($window)
+    Log "Watching for disabled startup for $window seconds (enabled start: $([Math]::Round($startSeconds, 1)) seconds)."
+    do {
+        Assert-NoUserBuildPane
+        $remaining = ($deadline - (Get-Date)).TotalSeconds
+        if ($remaining -le 0) { break }
+        Start-Sleep -Milliseconds ([Math]::Min(500, [Math]::Ceiling($remaining * 1000)))
+    } while ($true)
     $value = UserRun @('status', '--json') | ConvertFrom-Json
     if ($value.daemonRunning) { throw 'Disabled startup left a daemon running.' }
+}
+function Elapsed-Start { return [Math]::Max(0, ((Get-Date) - $script:logonReadyAt).TotalSeconds) }
+function Assert-DashboardSurvives($id) {
+    $deadline = (Get-Date).AddSeconds(3)
+    do {
+        $process = Dashboard
+        if (!$process -or $process.ProcessId -ne $id) { throw "Interactive dashboard $id did not survive in the RDP session." }
+        $remaining = ($deadline - (Get-Date)).TotalSeconds
+        if ($remaining -le 0) { break }
+        Start-Sleep -Milliseconds ([Math]::Min(500, [Math]::Ceiling($remaining * 1000)))
+    } while ($true)
 }
 function Stop-Probe {
     foreach ($process in Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'buildpane.exe' }) {
@@ -170,13 +199,14 @@ try {
     if (!$registration.isEnabled -or !$registration.isHealthy) { throw 'Background startup registration is unhealthy.' }
     Connect-Logon
     Wait-Condition 'background daemon from real logon' { Daemon }
+    $backgroundStart = Elapsed-Start
     Passed 'Background daemon started in the real RDP session.'
     Disconnect-Logon
     Stop-Probe
     UserRun @('startup', 'disable') | Out-Null
+    Assert-StartupDisabled
     Connect-Logon
-    Start-Sleep 12
-    Assert-Disabled
+    Assert-Disabled $backgroundStart
     Passed 'Disabled background startup did not start on the next logon.'
     Disconnect-Logon
     UserRun @('startup', 'enable', '--mode', 'interactive') | Out-Null
@@ -184,13 +214,16 @@ try {
     if (!$registration.isEnabled -or $registration.mode -ne 'Interactive') { throw 'Interactive startup registration is unhealthy.' }
     Connect-Logon
     Wait-Condition 'interactive dashboard from real logon' { Dashboard }
+    $dashboardStart = Elapsed-Start
+    $dashboard = Dashboard
+    Assert-DashboardSurvives $dashboard.ProcessId
     Passed 'Interactive dashboard started in the real RDP session.'
     Disconnect-Logon
     Stop-Probe
     UserRun @('startup', 'disable') | Out-Null
+    Assert-StartupDisabled
     Connect-Logon
-    Start-Sleep 12
-    Assert-Disabled
+    Assert-Disabled $dashboardStart
     Passed 'Disabled interactive startup did not start on the next logon.'
     Disconnect-Logon
     Passed 'Windows real logon checks passed for background and interactive startup and disable.'

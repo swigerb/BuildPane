@@ -6,6 +6,7 @@ home=$(mktemp -d)
 label=com.swigerb.buildpane
 domain="gui/$(id -u)"
 plist="$HOME/Library/LaunchAgents/$label.plist"
+saved="$home/$label.plist"
 export BUILDPANE_HOME="$home"
 binary="$PWD/publish/buildpane"
 cleanup() {
@@ -52,17 +53,27 @@ launchctl bootstrap "$domain" "$plist"
 wait_for 'bootstrap simulates a new login' running
 third=$(pid)
 echo "bootstrap daemon PID $third"
+cp "$plist" "$saved"
 "$binary" startup disable
 [[ ! -e $plist ]]
 launchctl print-disabled "$domain" | grep -F "\"$label\" => disabled"
 "$binary" stop --force || true
 wait_for 'disabled daemon stops' down
 launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
-sleep 12
-down
-if launchctl print "$domain/$label" 2>/dev/null | grep -q 'state = running'; then
-  echo 'Disabled launch agent is still running.' >&2
-  exit 1
+if launchctl bootstrap "$domain" "$saved" > startup-logs/disabled-bootstrap.log 2>&1; then
+  echo 'launchd accepted the saved disabled plist; checking that it does not run.'
+  deadline=$((SECONDS + 15))
+  while ((SECONDS < deadline)); do
+    if running; then echo 'Disabled launch agent started from its saved plist.' >&2; exit 1; fi
+    sleep 1
+  done
+else
+  echo 'launchd refused to bootstrap the saved disabled plist.'
+  cat startup-logs/disabled-bootstrap.log
 fi
+down
+launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+launchctl disable "$domain/$label"
+launchctl print-disabled "$domain" | grep -F "\"$label\" => disabled"
 echo 'macOS launchd enable, crash, clean stop, bootstrap and disable checks passed.'
 echo 'A true macOS login or reboot is not available on GitHub-hosted runners; bootstrap is the closest equivalent.'

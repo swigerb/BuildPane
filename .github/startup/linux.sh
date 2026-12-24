@@ -67,6 +67,22 @@ guest probe 'sudo install -m 0755 /tmp/buildpane /opt/buildpane'
 boot() { guest probe 'cat /proc/sys/kernel/random/boot_id'; }
 running() { guest probe 'pgrep -u bpuser -f "^/opt/buildpane daemon$" >/dev/null'; }
 down() { guest probe '! pgrep -u bpuser -f "^/opt/buildpane daemon$" >/dev/null'; }
+manager() { guest probe 'sudo systemctl is-active "user@$(id -u bpuser).service"'; }
+disabled_window() {
+  local start_seconds=$1 window deadline
+  window=$((start_seconds * 3))
+  if ((window < 45)); then window=45; fi
+  deadline=$((SECONDS + window))
+  echo "Watching for disabled startup for $window seconds (enabled start: $start_seconds seconds)."
+  while ((SECONDS < deadline)); do
+    if running; then echo 'Disabled startup started a daemon.' >&2; return 1; else
+      local result=$?
+      if ((result != 1)); then echo "Could not check for a daemon (exit $result)." >&2; return 1; fi
+    fi
+    sleep 1
+  done
+  down
+}
 status() { guest bpuser 'BUILDPANE_HOME=/opt/buildpane-home /opt/buildpane status --json' | python3 -c 'import json,sys; assert json.load(sys.stdin)["daemonRunning"] is True'; }
 disabled() { guest bpuser 'BUILDPANE_HOME=/opt/buildpane-home /opt/buildpane startup status --json' | python3 -c 'import json,sys; assert json.load(sys.stdin)["isEnabled"] is False'; }
 initial=$(boot)
@@ -96,7 +112,11 @@ wait_for 'daemon after linger' running
 status
 guest probe 'sudo reboot' || true
 wait_for 'reboot with changed boot ID' bash -c '[[ $(ssh -i "$1" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -p 2222 probe@127.0.0.1 "cat /proc/sys/kernel/random/boot_id" 2>/dev/null) != "$2" && $(ssh -i "$1" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -p 2222 probe@127.0.0.1 "cat /proc/sys/kernel/random/boot_id" 2>/dev/null) != "" ]]' _ "$work/key" "$initial"
+wait_for 'user manager after first reboot' manager
+enabled_at=$SECONDS
 wait_for 'daemon after reboot with linger' running
+enabled_start=$((SECONDS - enabled_at))
+echo "Enabled daemon started $enabled_start seconds after the user manager became active."
 status
 guest bpuser 'BUILDPANE_HOME=/opt/buildpane-home /opt/buildpane startup disable'
 guest bpuser 'BUILDPANE_HOME=/opt/buildpane-home /opt/buildpane stop --force' || true
@@ -105,8 +125,8 @@ disabled
 before=$(boot)
 guest probe 'sudo reboot' || true
 wait_for 'second reboot' bash -c 'id=$(ssh -i "$1" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -p 2222 probe@127.0.0.1 "cat /proc/sys/kernel/random/boot_id" 2>/dev/null); [[ -n $id && $id != "$2" ]]' _ "$work/key" "$before"
-sleep 12
-down
+wait_for 'user manager after second reboot' manager
+disabled_window "$enabled_start"
 disabled
 guest bpuser 'journalctl --user -u buildpane.service --no-pager -n 20' > startup-logs/service.log 2>&1 || true
 echo 'Linux reboot, login, linger and disable checks passed.'
