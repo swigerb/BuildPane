@@ -53,6 +53,8 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
+Use `buildpane watch --notify` for terminal notifications when jobs finish. Configure `notifications.onFailure` or `notifications.onComplete` to enable them by default; both are off initially. Notifications are never emitted in plain text, JSON or redirected output.
+`buildpane init` and `buildpane runner add` print a ready-to-copy `runs-on` snippet with the default and custom labels, plus the runner group when configured.
 
 In the dashboard, `P` pauses log scrolling; use `↑`/`↓` to scroll one line, `PgUp`/`PgDn` to scroll one page, and `End` to resume at the live tail. The paused indicator shows lines back / matching lines. `N` cycles all runners and individual runners; `F` filters to warnings and errors.
 
@@ -99,5 +101,6 @@ On PowerShell, set `$env:BUILDPANE_E2E_REPOSITORY = "owner/private-test-repo"` b
 ## History and stats
 
 Press `H` in the dashboard to open recent runs and repository statistics.
+The header shows wall-clock runtime and estimated minutes saved. `buildpane stats` separates runtime, rounded billable minutes and Linux-equivalent minutes saved overall and per repository; `--json` preserves those fields and includes the configured multipliers (`minuteMultipliers` is `null` when configuration cannot be read). Statistics remain available when configuration is invalid. The defaults are Linux 1x, Windows 2x and macOS 10x, configurable under `settings.minuteMultipliers`. These are estimates; GitHub's published prices give slightly different ratios, and public or skipped jobs count as zero.
 
 ![BuildPane history and statistics view](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-history.svg)

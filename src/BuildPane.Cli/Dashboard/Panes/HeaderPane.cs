@@ -32,11 +32,10 @@ internal static class HeaderPane
         Color color = building > 0 ? Color.Yellow : recycling > 0 ? Color.Cyan1
             : listening > 0 ? Color.Green : offline > 0 ? Color.Red : Color.Grey;
         string modeText = mode == DashboardMode.Attached ? "Attached to Daemon" : "Local";
-        string uptime = Display.Duration(snapshot.CapturedAt - snapshot.StartedAt);
+        string runtime = Display.Duration(snapshot.Totals.TotalDuration);
         string saved = decimal.Round(snapshot.Totals.LinuxEquivalentMinutesSaved, 0, MidpointRounding.AwayFromZero)
             .ToString("0", System.Globalization.CultureInfo.InvariantCulture);
-        string stats = width < 75 ? $"{saved} min"
-            : width < 100 ? $"{uptime}  |  {saved} min" : $"Uptime {uptime}  |  {saved} min saved";
+        string stats = width < 75 ? $"{saved} min" : $"Runtime {runtime} | {saved} min saved";
         var branding = new List<Fragment> { new(" BuildPane", Color.Cyan1, true) };
         if (width >= 50)
         {
@@ -45,11 +44,17 @@ internal static class HeaderPane
         branding.Add(new Fragment("  ", Color.Grey));
         branding.Add(new Fragment(state, color, true));
         branding.Add(new Fragment($"  {modeText}", Color.Grey));
-        if (width >= 60) branding.Add(new Fragment(stats, Color.White, Right: true));
-        string summary = $" Runners: {snapshot.Runners.Count}  |  {listening} listening  {building} building  {recycling} recycling  {offline} offline";
-        if (paused > 0) summary += $"  {paused} paused";
-        if (draining > 0) summary += $"  {draining} draining";
-        if (transitional > 0) summary += $"  {transitional} {transition?.ToLowerInvariant()}";
+        int brandingWidth = branding.Sum(fragment => new Segment(fragment.Text).CellCount());
+        if (width >= 60)
+        {
+            if (brandingWidth + stats.Length + 1 > width) stats = $"{saved} min";
+            if (brandingWidth + stats.Length + 1 <= width) branding.Add(new Fragment(stats, Color.White, Right: true));
+        }
+        string summary = $" Runners: {snapshot.Runners.Count}  |  ";
+        string counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, false, width >= 100);
+        if (summary.Length + counts.Length + (width >= 100 && update ? " [runner update]".Length : 0) + 1 > width)
+            counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, true, width >= 100);
+        summary += counts;
         if (width < 100 && snapshot.Host is { } host)
         {
             summary = $" CPU {Display.ResourcePercent(host.CpuPercent)} RAM {Display.ResourcePercent(Display.MemoryPercent(host))} Disk {Display.Disk(host)} used";
@@ -60,15 +65,11 @@ internal static class HeaderPane
             string fleetCounts = "";
             if (snapshot.Runners.Count > 1)
             {
-                var counts = new List<string>();
-                if (listening > 0) counts.Add(width < 75 ? $"{listening}l" : $"{listening} listening");
-                if (building > 0) counts.Add(width < 75 ? $"{building}b" : $"{building} building");
-                if (draining > 0) counts.Add(width < 75 ? $"{draining}d" : $"{draining} draining");
-                if (recycling > 0) counts.Add(width < 75 ? $"{recycling}r" : $"{recycling} recycling");
-                if (offline > 0) counts.Add(width < 75 ? $"{offline}o" : $"{offline} offline");
-                if (paused > 0) counts.Add(width < 75 ? $"{paused}p" : $"{paused} paused");
-                if (transitional > 0) counts.Add(width < 75 ? $"{transitional}t" : $"{transitional} {transition?.ToLowerInvariant()}");
-                fleetCounts = $" | {snapshot.Runners.Count}: {string.Join(" ", counts)}";
+                string prefix = $" | {snapshot.Runners.Count}: ";
+                counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, false, false);
+                if (width < 75 || summary.Length + prefix.Length + counts.Length > width)
+                    counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, true, false);
+                fleetCounts = prefix + counts;
             }
             string work = host.Disks.Count > 0 ? $"  _work: {Display.WorkSize(host.Disks[0].WorkBytes)}" : "";
             if (summary.Length + work.Length + fleetCounts.Length <= width) summary += work;
@@ -86,5 +87,22 @@ internal static class HeaderPane
             lines.Add(new(extra.ToArray()));
         }
         return new PaneContent("", lines, height, false);
+    }
+
+    private static string Counts(int listening, int building, int draining, int recycling, int offline, int paused, int transitional, string? transition, bool compact, bool empty)
+    {
+        var counts = new List<string>();
+        void Add(int count, string label, string shortLabel)
+        {
+            if (count > 0 || empty && shortLabel is "l" or "b" or "r" or "o") counts.Add(compact ? $"{count}{shortLabel}" : $"{count} {label}");
+        }
+        Add(listening, "listening", "l");
+        Add(building, "building", "b");
+        Add(draining, "draining", "d");
+        Add(recycling, "recycling", "r");
+        Add(offline, "offline", "o");
+        Add(paused, "paused", "p");
+        if (transitional > 0) counts.Add(compact ? $"{transitional}t" : $"{transitional} {transition?.ToLowerInvariant()}");
+        return string.Join(empty ? "  " : " ", counts);
     }
 }

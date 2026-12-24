@@ -15,6 +15,10 @@ public class WatchSettings : OutputSettings
     [CommandOption("--no-tui")]
     [Description("Stream plain output instead of opening the dashboard.")]
     public bool NoTui { get; init; }
+
+    [CommandOption("--notify")]
+    [Description("Send a terminal notification when a job finishes.")]
+    public bool Notify { get; init; }
 }
 
 public sealed class StartSettings : WatchSettings

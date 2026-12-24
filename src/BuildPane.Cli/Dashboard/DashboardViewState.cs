@@ -5,6 +5,7 @@ namespace BuildPane.Cli.Dashboard;
 public sealed class DashboardViewState(int logBufferLines = 2000)
 {
     public DashboardMode Mode { get; set; }
+    public MinuteMultipliers MinuteMultipliers { get; set; } = new();
     public string? FocusedRunnerId { get; private set; }
     public bool Paused { get; private set; }
     public bool WarningsOnly { get; private set; }

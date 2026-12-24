@@ -6,6 +6,26 @@ namespace BuildPane.Tests.Core;
 
 public sealed class MinutesEstimatorTests
 {
+    [Theory]
+    [InlineData("Linux", 1, 1, 1)]
+    [InlineData("Linux", 60, 1, 1)]
+    [InlineData("Linux", 61, 2, 2)]
+    [InlineData("Windows", 1, 1, 2)]
+    [InlineData("Windows", 60, 1, 2)]
+    [InlineData("Windows", 61, 2, 4)]
+    [InlineData("OSX", 1, 1, 10)]
+    [InlineData("OSX", 60, 1, 10)]
+    [InlineData("OSX", 61, 2, 20)]
+    public void Rounds_per_job_with_default_multipliers_on_each_os(string os, int seconds, int billable, int saved)
+    {
+        OSPlatform platform = os == "Windows" ? OSPlatform.Windows : os == "OSX" ? OSPlatform.OSX : OSPlatform.Linux;
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "r", JobName = "j", StartedAt = start, CompletedAt = start.AddSeconds(seconds) };
+        var estimator = new MinutesEstimator(platform);
+        Assert.Equal(new MinutesEstimate(billable, saved), estimator.Estimate(job, new()));
+        Assert.Equal(new MinutesEstimate(billable, billable * 1.5m), estimator.Estimate(job, new() { Linux = 1.5m, Windows = 1.5m, MacOS = 1.5m }));
+    }
+
     [Fact]
     public void Bills_completed_jobs_that_finish_in_the_same_second()
     {
