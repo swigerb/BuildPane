@@ -45,12 +45,18 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         else
         {
             int logBufferLines = 2000;
+            MinuteMultipliers? multipliers = null;
             if (config is not null)
             {
-                try { logBufferLines = (await config.LoadAsync(cancellationToken)).Settings.LogBufferLines; }
+                try
+                {
+                    BuildPaneSettings configured = (await config.LoadAsync(cancellationToken)).Settings;
+                    logBufferLines = configured.LogBufferLines;
+                    multipliers = configured.MinuteMultipliers;
+                }
                 catch (ConfigException) when (source.Mode == DashboardMode.Attached) { }
             }
-            try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines).RunAsync(cancellationToken); }
+            try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines, multipliers).RunAsync(cancellationToken); }
             catch (IOException)
             {
                 if (source.Mode == DashboardMode.Attached) return;

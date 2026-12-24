@@ -215,6 +215,81 @@ public sealed class DashboardTests
         Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
     }
 
+    [Theory]
+    [InlineData(75)]
+    [InlineData(80)]
+    [InlineData(99)]
+    [InlineData(100)]
+    [InlineData(160)]
+    public void Fleet_counts_switch_to_short_form_when_all_states_do_not_fit(int width)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState runner = snapshot.Runners[0];
+        RunnerStatus[] statuses = [RunnerStatus.Listening, RunnerStatus.Busy, RunnerStatus.Recycling, RunnerStatus.Faulted, RunnerStatus.Paused, RunnerStatus.Updating];
+        snapshot = snapshot with { Runners = statuses.Select((status, index) => runner with { RunnerId = index.ToString(CultureInfo.InvariantCulture), Status = status, RunnerVersion = "2.330.0" }).ToArray(),
+            LatestRunnerVersion = "2.340.0" };
+        string[] lines = Frame(snapshot, new(), width, 24).Split('\n');
+        if (width < 100)
+        {
+            Assert.Contains("6: 1l 1b 1r 1o 1p 1t", lines[1]);
+            Assert.DoesNotContain("~", lines[1]);
+        }
+        else
+        {
+            Assert.Contains(width == 100 ? "1l" : "1 listening", lines[1]);
+            Assert.Contains(width == 100 ? "1o" : "1 offline", lines[1]);
+            Assert.Contains(width == 100 ? "1t" : "1 updating", lines[1]);
+            Assert.Contains("[runner update]", lines[1]);
+            Assert.DoesNotContain("~", lines[1]);
+        }
+        if (width < 100)
+        {
+            lines = Frame(snapshot with { Host = null }, new(), width, 24).Split('\n');
+            Assert.Contains(width == 99 ? "1 listening 1 building 1 recycling 1 offline 1 paused 1 updating" : "1l 1b 1r 1o 1p 1t", lines[1]);
+            Assert.DoesNotContain("~", lines[1]);
+        }
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Theory]
+    [InlineData(60, 20)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Header_and_history_separate_runtime_billable_minutes_and_estimates(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        snapshot = snapshot with { Totals = new()
+        {
+            TotalRuns = 4, Succeeded = 3, Failed = 1, TotalDuration = TimeSpan.FromSeconds(61),
+            BillableMinutesSaved = 2, LinuxEquivalentMinutesSaved = 20,
+            Repositories = [new("octo/api", 4, 3, 1, TimeSpan.FromSeconds(15), 20) { TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2 }],
+        } };
+        var view = new DashboardViewState { Mode = DashboardMode.Attached };
+        string[] header = Frame(snapshot, view, width, height).Split('\n');
+        Assert.Contains(width == 60 ? "20 min" : "20 min saved", header[0]);
+        if (width >= 80) Assert.Contains("Runtime 01:01", header[0]);
+        else Assert.DoesNotContain("Runtime", header[0]);
+        Assert.DoesNotContain("Uptime", header[0]);
+        view.ToggleHistory();
+        string output = Frame(snapshot, view, width, height);
+        Assert.Contains("Runtime 01:01", output);
+        Assert.Contains("Billable 2 min", output);
+        Assert.Contains("Est. saved 20 min", output);
+        Assert.Contains("Linux 1x", output);
+        Assert.Contains("Windows 2x", output);
+        Assert.Contains("macOS 10x", output);
+        Assert.Contains("octo/api", output);
+        Assert.Contains("3/4 passed", output);
+        Assert.Contains("01:01", output);
+        if (width == 160) Assert.Contains("public and skipped jobs count as 0", output);
+        view.MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m };
+        output = Frame(snapshot, view, width, height);
+        Assert.Contains("Linux 1.5x", output);
+        Assert.Contains("Windows 3x", output);
+        Assert.Contains("macOS 8x", output);
+        Assert.All(output.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
     [Fact]
     public void Active_step_stays_visible_when_the_window_is_small()
     {
@@ -959,7 +1034,7 @@ public sealed class DashboardTests
                 SampledAt = Now, CpuPercent = 91, MemoryUsedBytes = 12L * 1024 * 1024 * 1024, MemoryTotalBytes = 16L * 1024 * 1024 * 1024,
                 Disks = [new DiskMetrics("_work", 8, 100, true)],
             },
-            Totals = new RunHistorySummary { TotalRuns = 10, Succeeded = 8, Failed = 2, LinuxEquivalentMinutesSaved = 123.45m },
+            Totals = new RunHistorySummary { TotalRuns = 10, Succeeded = 8, Failed = 2, TotalDuration = TimeSpan.FromMinutes(6), BillableMinutesSaved = 6, LinuxEquivalentMinutesSaved = 123.45m },
         };
     }
 

@@ -48,7 +48,7 @@ Everything marked *source* was read in `actions/runner` v2.339.1; *tested* was r
 12. **Ephemeral recycling without `gh`** ends in `NeedsRegistration` with no retry loop.
 13. **One supervisor per home** through an OS file lock, plus one per runner directory. `watch` attaches or supervises locally. `start` makes sure a daemon runs; `start --watch` then attaches.
 14. **`buildpane stop [--force]` is added.** The PRD does not list it, but `start` launches a daemon that needs an off switch.
-15. **Minutes saved** use price ratios (1 / 1.67 / 10.33), configurable. GitHub's current docs give dollar rates; the older 1x/2x/10x multipliers were not in the pages checked. Public repositories count 0.
+15. **Minutes saved** use configurable 1 / 2 / 10 multipliers (Linux / Windows / macOS); the published GitHub prices give slightly different ratios. Public repositories and skipped jobs count 0.
 16. **Single-file, untrimmed, no AOT**, because Spectre.Console.Cli needs reflection. Win-x64 publish, `dotnet pack` and tool install ran. (tested)
 17. **Tests use xUnit v3 on Microsoft.Testing.Platform**, selected in `global.json`. No VSTest packages.
 18. **No DI in libraries.** Only `BuildPane.Cli` uses the container.

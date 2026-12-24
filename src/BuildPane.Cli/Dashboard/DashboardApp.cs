@@ -6,11 +6,11 @@ using Spectre.Console.Rendering;
 
 namespace BuildPane.Cli.Dashboard;
 
-public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000)
+public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000, MinuteMultipliers? multipliers = null)
 {
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
-        var view = new DashboardViewState(logBufferLines) { Mode = source.Mode };
+        var view = new DashboardViewState(logBufferLines) { Mode = source.Mode, MinuteMultipliers = multipliers ?? new() };
         var hotkeys = new HotkeyController(keys);
         using var frameTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(200), time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

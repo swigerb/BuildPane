@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Cli.Doctor;
@@ -45,6 +46,8 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 [JsonSerializable(typeof(IReadOnlyList<DoctorResult>))]
 [JsonSerializable(typeof(IReadOnlyList<JobExecution>))]
 [JsonSerializable(typeof(RunHistorySummary))]
+[JsonSerializable(typeof(MinuteMultipliers))]
+[JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(CommandMessage))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;
 
