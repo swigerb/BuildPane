@@ -28,11 +28,19 @@ public sealed record RunnerProfile
 
     public string GitHubUrl { get; init; } = "https://github.com";
 
+    /// <summary>Custom labels only; <see cref="RunnerLabels.Effective"/> adds the ones GitHub assigns.</summary>
     public IReadOnlyList<string> Labels { get; init; } = [];
 
     public string? RunnerGroup { get; init; }
 
     public bool Ephemeral { get; init; }
 
+    /// <summary>False leaves the runner out of supervision and the dashboard.</summary>
     public bool Enabled { get; init; } = true;
+
+    /// <summary>
+    /// Paused by the user. The runner stays visible as <see cref="RunnerStatus.Paused"/> but is not started. Stored here
+    /// so that it survives a reboot and can be changed while nothing is supervising.
+    /// </summary>
+    public bool Paused { get; init; }
 }

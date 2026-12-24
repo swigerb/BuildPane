@@ -6,6 +6,38 @@ namespace BuildPane.Tests.Core;
 public sealed class JsonConfigStoreTests
 {
     [Fact]
+    public async Task Missing_multiplier_settings_use_the_current_defaults()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        paths.EnsureCreated();
+        try
+        {
+            await File.WriteAllTextAsync(paths.ConfigFile, """{ "settings": {} }""", TestContext.Current.CancellationToken);
+            Assert.Equal(new MinuteMultipliers(), (await new JsonConfigStore(paths).LoadAsync(TestContext.Current.CancellationToken)).Settings.MinuteMultipliers);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Old_config_defaults_to_enforcing_chained_hooks_and_override_round_trips()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        paths.EnsureCreated();
+        try
+        {
+            File.WriteAllText(paths.ConfigFile, """{"schemaVersion":1,"runners":[],"settings":{}}""");
+            var store = new JsonConfigStore(paths);
+            Assert.False((await store.LoadAsync(TestContext.Current.CancellationToken)).Hooks.IgnoreChainedHookExitCode);
+            await store.UpdateAsync(value => value with { Hooks = new() { IgnoreChainedHookExitCode = true } }, TestContext.Current.CancellationToken);
+            Assert.True((await store.LoadAsync(TestContext.Current.CancellationToken)).Hooks.IgnoreChainedHookExitCode);
+            Assert.Contains("\"ignoreChainedHookExitCode\": true", File.ReadAllText(paths.ConfigFile));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Readers_and_writers_never_observe_partial_files()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -32,6 +64,59 @@ public sealed class JsonConfigStoreTests
             }, TestContext.Current.CancellationToken);
             await Task.WhenAll(readers.Append(writer));
             Assert.Equal(120, (await store.LoadAsync(TestContext.Current.CancellationToken)).Settings.LogBufferLines);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("1", "1.67", "10.33", "2", "10")]
+    [InlineData("1.5", "1.67", "10.33", "2", "10")]
+    [InlineData("1", "1.67", "8", "1.67", "8")]
+    [InlineData("1", "3", "10.33", "3", "10.33")]
+    [InlineData("1", "1.667", "10.333", "1.667", "10.333")]
+    public async Task Old_default_multipliers_are_replaced_and_chosen_ones_are_kept(string linux, string windows, string macOS, string expectedWindows, string expectedMacOS)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        paths.EnsureCreated();
+        try
+        {
+            await File.WriteAllTextAsync(paths.ConfigFile,
+                $$"""{ "settings": { "minuteMultipliers": { "linux": {{linux}}, "windows": {{windows}}, "macOS": {{macOS}} } } }""", TestContext.Current.CancellationToken);
+            var expected = new MinuteMultipliers
+            {
+                Linux = decimal.Parse(linux, System.Globalization.CultureInfo.InvariantCulture),
+                Windows = decimal.Parse(expectedWindows, System.Globalization.CultureInfo.InvariantCulture),
+                MacOS = decimal.Parse(expectedMacOS, System.Globalization.CultureInfo.InvariantCulture),
+            };
+            var store = new JsonConfigStore(paths);
+            Assert.Equal(expected, (await store.LoadAsync(TestContext.Current.CancellationToken)).Settings.MinuteMultipliers);
+
+            await store.UpdateAsync(value => value, TestContext.Current.CancellationToken);
+            using var saved = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(paths.ConfigFile, TestContext.Current.CancellationToken));
+            var written = saved.RootElement.GetProperty("settings").GetProperty("minuteMultipliers");
+            Assert.Equal(expected.Windows, written.GetProperty("windows").GetDecimal());
+            Assert.Equal(expected.MacOS, written.GetProperty("macOS").GetDecimal());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task A_paused_runner_and_notifications_survive_saving()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        try
+        {
+            var runner = new RunnerProfile { Id = "api", Name = "API", Scope = RunnerScope.Repository, Target = "octo/api", InstallDirectory = Path.Combine(root, "api") };
+            await new JsonConfigStore(paths).UpdateAsync(value => value with
+            {
+                Runners = [runner with { Paused = true }], Notifications = new() { OnFailure = true },
+            }, TestContext.Current.CancellationToken);
+            BuildPaneConfig config = await new JsonConfigStore(paths).LoadAsync(TestContext.Current.CancellationToken);
+            Assert.True(Assert.Single(config.Runners).Paused);
+            Assert.True(config.Notifications.OnFailure);
+            Assert.False(config.Notifications.OnComplete);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

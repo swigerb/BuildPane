@@ -5,7 +5,7 @@ namespace BuildPane.Runner.Hooks;
 
 internal static class HookScripts
 {
-    internal static string Script(RunnerProfile profile, string queue, HookEventKind kind, string? chained)
+    internal static string Script(RunnerProfile profile, string queue, HookEventKind kind, string? chained, bool ignore = false, bool legacy = false, bool previous = false)
     {
         string eventKind = kind == HookEventKind.JobStarted ? "JobStarted" : "JobCompleted";
         if (OperatingSystem.IsWindows())
@@ -23,8 +23,8 @@ internal static class HookScripts
                   [IO.File]::Move($temp, $final)
                 } catch { Write-Warning "BuildPane hook telemetry failed: $($_.Exception.Message)" }
                 __CHAIN__
-                exit 0
-                """.ReplaceLineEndings("\n").Replace("__KIND__", Ps(eventKind)).Replace("__RUNNER__", Ps(profile.Id)).Replace("__QUEUE__", Ps(queue)).Replace("__CHAIN__", ChainPs(chained));
+                __FINAL__
+                """.ReplaceLineEndings("\n").Replace("__KIND__", Ps(eventKind)).Replace("__RUNNER__", Ps(profile.Id)).Replace("__QUEUE__", Ps(queue)).Replace("__CHAIN__", legacy ? LegacyPs(chained) : previous ? PreviousPs(chained, ignore) : ChainPs(profile, chained, ignore)).Replace("__FINAL__", legacy ? "exit 0" : previous ? "exit $code" : "if ($code -ne 0) { [Environment]::Exit($code) }; exit 0");
         }
         return """
             #!/bin/sh
@@ -46,13 +46,60 @@ internal static class HookScripts
               } > "$temp" && mv -f "$temp" "$final"
             ) 2>/dev/null || :
             __CHAIN__
-            exit 0
-            """.ReplaceLineEndings("\n").Replace("__KIND__", JsonSerializer.Serialize(eventKind)).Replace("__RUNNER__", JsonSerializer.Serialize(profile.Id)).Replace("__QUEUE__", Sh(queue)).Replace("__CHAIN__", ChainSh(chained));
+            __FINAL__
+            """.ReplaceLineEndings("\n").Replace("__KIND__", JsonSerializer.Serialize(eventKind)).Replace("__RUNNER__", JsonSerializer.Serialize(profile.Id)).Replace("__QUEUE__", Sh(queue)).Replace("__CHAIN__", legacy ? LegacySh(chained) : previous ? PreviousSh(chained, ignore) : ChainSh(profile, chained, ignore)).Replace("__FINAL__", legacy ? "exit 0" : "exit \"$code\"");
     }
 
     private static string Ps(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
     private static string Sh(string value) => "'" + value.Replace("'", "'\"'\"'", StringComparison.Ordinal) + "'";
 
-    private static string ChainPs(string? path) => path is null ? "" : "try { $old = " + Ps(path) + "; if ($old -match '\\.ps1$') { & $old } else { & $old }; if ($LASTEXITCODE -ne 0) { Write-Warning 'BuildPane chained hook failed (job continues)' } } catch { Write-Warning 'BuildPane chained hook failed (job continues)' }";
-    private static string ChainSh(string? path) => path is null ? "" : "if [ -f " + Sh(path) + " ]; then if [ -x " + Sh(path) + " ]; then " + Sh(path) + "; else case " + Sh(path) + " in *.sh) sh " + Sh(path) + ";; *) " + Sh(path) + ";; esac; fi || printf '%s\\n' 'BuildPane chained hook failed (job continues)' >&2; fi";
+    private static string Node(RunnerProfile profile) => Path.Combine(profile.InstallDirectory, "externals", "node24", "bin", OperatingSystem.IsWindows() ? "node.exe" : "node");
+
+    private static string ChainPs(RunnerProfile profile, string? path, bool ignore) => "$code = 0" + (path is null ? "" : """
+
+        $old = __PATH__
+        $missing = !(Test-Path -LiteralPath $old -PathType Leaf)
+        if ($missing) { $code = 127; Write-Warning 'BuildPane chained hook is missing' } else {
+          try {
+            switch -CaseSensitive ([IO.Path]::GetExtension($old)) {
+              '.ps1' {
+                $shell = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })
+                & $shell -command __COMMAND__
+                $code = $LASTEXITCODE
+              }
+              '.sh' {
+                $shell = Get-Command bash -CommandType Application -ErrorAction SilentlyContinue
+                if ($null -eq $shell) { $shell = Get-Command sh -CommandType Application -ErrorAction SilentlyContinue }
+                if ($null -eq $shell) { $code = 127 } else { & $shell.Source -e $old; $code = $LASTEXITCODE }
+              }
+              '.js' { & __NODE__ $old; $code = $LASTEXITCODE }
+              default { $code = 1; Write-Warning 'BuildPane chained hook has an unsupported extension' }
+            }
+          } catch { $code = 1; Write-Warning "BuildPane chained hook failed: $($_.Exception.Message)" }
+        }
+        if ($code -ne 0 -and !$missing) { Write-Warning '__WARNING__'; __IGNORE__ }
+        """.Replace("__PATH__", Ps(path)).Replace("__COMMAND__", Ps(". " + Ps(path))).Replace("__NODE__", Ps(Node(profile))).Replace("__WARNING__", ignore ? "BuildPane chained hook failed (job continues)" : "BuildPane chained hook failed").Replace("__IGNORE__", ignore ? "$code = 0" : ""));
+
+    private static string ChainSh(RunnerProfile profile, string? path, bool ignore) => "code=0" + (path is null ? "" : """
+
+        old=__PATH__
+        missing=0
+        if [ ! -f "$old" ]; then
+          code=127; missing=1; printf '%s\n' 'BuildPane chained hook is missing' >&2
+        else
+          case "$old" in
+            *.sh) if command -v bash >/dev/null 2>&1; then bash -e "$old" || code=$?; else sh -e "$old" || code=$?; fi ;;
+            *.ps1) if command -v pwsh >/dev/null 2>&1; then pwsh -command __COMMAND__ || code=$?; else powershell -command __COMMAND__ || code=$?; fi ;;
+            *.js) __NODE__ "$old" || code=$? ;;
+            *) code=1; printf '%s\n' 'BuildPane chained hook has an unsupported extension' >&2 ;;
+          esac
+        fi
+        if [ "$code" -ne 0 ] && [ "$missing" -eq 0 ]; then printf '%s\n' '__WARNING__' >&2; __IGNORE__; fi
+        """.Replace("__PATH__", Sh(path)).Replace("__COMMAND__", Sh(". " + Ps(path))).Replace("__NODE__", Sh(Node(profile))).Replace("__WARNING__", ignore ? "BuildPane chained hook failed (job continues)" : "BuildPane chained hook failed").Replace("__IGNORE__", ignore ? "code=0" : ":"));
+
+    private static string LegacyPs(string? path) => path is null ? "" : "try { $old = " + Ps(path) + "; if ($old -match '\\.ps1$') { & $old } else { & $old }; if ($LASTEXITCODE -ne 0) { Write-Warning 'BuildPane chained hook failed (job continues)' } } catch { Write-Warning 'BuildPane chained hook failed (job continues)' }";
+    private static string LegacySh(string? path) => path is null ? "" : "if [ -f " + Sh(path) + " ]; then if [ -x " + Sh(path) + " ]; then " + Sh(path) + "; else case " + Sh(path) + " in *.sh) sh " + Sh(path) + ";; *) " + Sh(path) + ";; esac; fi || printf '%s\\n' 'BuildPane chained hook failed (job continues)' >&2; fi";
+
+    private static string PreviousPs(string? path, bool ignore) => "$code = 0" + (path is null ? "" : "\n$global:LASTEXITCODE = 0\n$old = " + Ps(path) + "\n$missing = !(Test-Path -LiteralPath $old -PathType Leaf)\nif ($missing) { $code = 127; Write-Warning 'BuildPane chained hook is missing' } else { try { & $old; if ($LASTEXITCODE -is [int] -and $LASTEXITCODE -ne 0) { $code = $LASTEXITCODE } } catch { $code = 1; Write-Warning \"BuildPane chained hook failed: $($_.Exception.Message)\" } }\nif ($code -ne 0 -and !$missing) { Write-Warning '" + (ignore ? "BuildPane chained hook failed (job continues)" : "BuildPane chained hook failed") + "'" + (ignore ? "; $code = 0" : "") + " }");
+    private static string PreviousSh(string? path, bool ignore) => "code=0" + (path is null ? "" : "\nmissing=0\nif [ ! -f " + Sh(path) + " ]; then code=127; missing=1; printf '%s\\n' 'BuildPane chained hook is missing' >&2; elif [ -x " + Sh(path) + " ]; then " + Sh(path) + " || code=$?; else case " + Sh(path) + " in *.sh) sh " + Sh(path) + " || code=$?;; *) " + Sh(path) + " || code=$?;; esac; fi\nif [ \"$code\" -ne 0 ] && [ \"$missing\" -eq 0 ]; then printf '%s\\n' '" + (ignore ? "BuildPane chained hook failed (job continues)" : "BuildPane chained hook failed") + "' >&2;" + (ignore ? " code=0;" : "") + " fi");
 }

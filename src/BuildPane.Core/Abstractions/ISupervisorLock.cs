@@ -14,6 +14,11 @@ public interface ISupervisorLock
     /// <summary>Lease for one runner directory, which guards against a second BuildPane home using it.</summary>
     IDisposable? TryAcquireRunner(RunnerProfile profile);
 
+    /// <summary>Exclusive cleanup lease; supervisors must not start a listener while this lease is held.</summary>
+    IDisposable? TryAcquireCleaning(RunnerProfile profile) => new NoopCleaningLease();
+
     /// <summary>Whether some process, including this one, holds the home lease.</summary>
     bool IsHeld();
+
+    private sealed class NoopCleaningLease : IDisposable { public void Dispose() { } }
 }

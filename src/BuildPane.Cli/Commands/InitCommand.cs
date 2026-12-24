@@ -24,6 +24,7 @@ public sealed class InitCommand(CommandOutput outputService, IRunnerManager mana
             mode = CommandHelpers.Parse<StartupMode>(selected, StartupMode.Background);
         }
         if (mode is { } selectedMode) await startup.EnableAsync(selectedMode, cancellationToken);
+        RegistrationInput.WorkflowHint(Output, result.Profile);
         return 0;
     }
 }

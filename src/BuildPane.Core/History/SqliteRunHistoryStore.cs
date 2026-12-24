@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -7,6 +8,9 @@ namespace BuildPane.Core.History;
 
 public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, IDisposable
 {
+    private const int SchemaVersion = 2;
+    private const int SqliteBusy = 5, SqliteLocked = 6;
+    private const string Columns = "id,runner,name,started,completed,result,repository,workflow,jobkey,runid,runnumber,branch,sha,actor,visibility,billable,equivalent,failingstep,runurl";
     private readonly SemaphoreSlim gate = new(1, 1);
     private bool initialized;
 
@@ -18,11 +22,12 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO runs (id, runner, name, started, completed, result, repository, workflow, jobkey, runid, runnumber, branch, sha, actor, visibility, billable, equivalent)
-            VALUES ($id,$runner,$name,$started,$completed,$result,$repository,$workflow,$jobkey,$runid,$runnumber,$branch,$sha,$actor,$visibility,$billable,$equivalent)
+            INSERT INTO runs (id, runner, name, started, completed, result, repository, workflow, jobkey, runid, runnumber, branch, sha, actor, visibility, billable, equivalent, failingstep, runurl, excerpt)
+            VALUES ($id,$runner,$name,$started,$completed,$result,$repository,$workflow,$jobkey,$runid,$runnumber,$branch,$sha,$actor,$visibility,$billable,$equivalent,$failingstep,$runurl,$excerpt)
             ON CONFLICT(id) DO UPDATE SET runner=excluded.runner,name=excluded.name,started=excluded.started,completed=excluded.completed,result=excluded.result,
             repository=excluded.repository,workflow=excluded.workflow,jobkey=excluded.jobkey,runid=excluded.runid,runnumber=excluded.runnumber,
-            branch=excluded.branch,sha=excluded.sha,actor=excluded.actor,visibility=excluded.visibility,billable=excluded.billable,equivalent=excluded.equivalent;
+            branch=excluded.branch,sha=excluded.sha,actor=excluded.actor,visibility=excluded.visibility,billable=excluded.billable,equivalent=excluded.equivalent,
+            failingstep=COALESCE(excluded.failingstep,failingstep),runurl=COALESCE(excluded.runurl,runurl),excerpt=COALESCE(excluded.excerpt,excerpt);
             """;
         command.Parameters.AddWithValue("$id", job.Id.ToString("D"));
         command.Parameters.AddWithValue("$runner", job.RunnerId);
@@ -41,6 +46,9 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         command.Parameters.AddWithValue("$visibility", (int)job.Visibility);
         command.Parameters.AddWithValue("$billable", (object?)job.Saved?.BillableMinutes ?? DBNull.Value);
         command.Parameters.AddWithValue("$equivalent", job.Saved is null ? DBNull.Value : job.Saved.LinuxEquivalentMinutes.ToString(CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$failingstep", (object?)job.FailingStep ?? DBNull.Value);
+        command.Parameters.AddWithValue("$runurl", (object?)job.RunUrl ?? DBNull.Value);
+        command.Parameters.AddWithValue("$excerpt", (object?)job.LogExcerpt ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -49,7 +57,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
         string where = Filter(query, command);
-        command.CommandText = "SELECT * FROM runs" + where + " ORDER BY started DESC, id DESC LIMIT $limit";
+        command.CommandText = "SELECT " + Columns + (query.IncludeExcerpt ? ",excerpt" : ",NULL AS excerpt") + " FROM runs" + where + " ORDER BY started DESC, id DESC LIMIT $limit";
         command.Parameters.AddWithValue("$limit", Math.Max(0, query.Limit));
         List<JobExecution> jobs = [];
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -67,15 +75,41 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
             Failed = jobs.Count(job => job.Result == JobResult.Failed),
             Other = jobs.Count(job => job.Result is not (JobResult.Succeeded or JobResult.SucceededWithIssues or JobResult.Failed)),
             AverageDuration = Average(jobs),
+            TotalDuration = Total(jobs),
             BillableMinutesSaved = jobs.Sum(job => job.Saved?.BillableMinutes ?? 0),
             LinuxEquivalentMinutesSaved = jobs.Sum(job => job.Saved?.LinuxEquivalentMinutes ?? 0),
             Repositories = jobs.GroupBy(job => job.Repository, StringComparer.OrdinalIgnoreCase).Select(group =>
             {
                 JobExecution[] runs = group.ToArray();
                 return new RepositorySummary(group.Key, runs.Length, runs.Count(job => job.Result is JobResult.Succeeded or JobResult.SucceededWithIssues),
-                    runs.Count(job => job.Result == JobResult.Failed), Average(runs), runs.Sum(job => job.Saved?.LinuxEquivalentMinutes ?? 0));
+                    runs.Count(job => job.Result == JobResult.Failed), Average(runs), runs.Sum(job => job.Saved?.LinuxEquivalentMinutes ?? 0))
+                {
+                    TotalDuration = Total(runs),
+                    BillableMinutesSaved = runs.Sum(job => job.Saved?.BillableMinutes ?? 0),
+                };
             }).ToArray(),
         };
+    }
+
+    public async Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(repository);
+        ArgumentNullException.ThrowIfNull(workflow);
+        ArgumentNullException.ThrowIfNull(jobKey);
+        await using SqliteConnection connection = await OpenAsync(cancellationToken);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT AVG(MAX(completed - started, 0)) FROM runs
+            WHERE repository = $repository COLLATE NOCASE AND workflow = $workflow AND jobkey = $jobkey
+            AND completed IS NOT NULL AND result IN ($succeeded, $issues, $failed)
+            """;
+        command.Parameters.AddWithValue("$repository", repository);
+        command.Parameters.AddWithValue("$workflow", workflow);
+        command.Parameters.AddWithValue("$jobkey", jobKey);
+        command.Parameters.AddWithValue("$succeeded", (int)JobResult.Succeeded);
+        command.Parameters.AddWithValue("$issues", (int)JobResult.SucceededWithIssues);
+        command.Parameters.AddWithValue("$failed", (int)JobResult.Failed);
+        return await command.ExecuteScalarAsync(cancellationToken) is double ticks ? TimeSpan.FromTicks((long)ticks) : null;
     }
 
     public async Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default)
@@ -102,21 +136,8 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
                 {
                     if (!initialized)
                     {
-                        await using SqliteCommand command = connection.CreateCommand();
-                        command.CommandText = "PRAGMA journal_mode=WAL";
-                        await command.ExecuteNonQueryAsync(cancellationToken);
-                        command.CommandText = "PRAGMA user_version";
-                        long version = (long)(await command.ExecuteScalarAsync(cancellationToken))!;
-                        if (version > 1) throw new InvalidOperationException($"Run history schema version {version} is newer than this application supports.");
-                        command.CommandText = """
-                            CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, runner TEXT NOT NULL, name TEXT NOT NULL, started INTEGER NOT NULL,
-                            completed INTEGER, result INTEGER NOT NULL, repository TEXT, workflow TEXT, jobkey TEXT, runid INTEGER, runnumber INTEGER,
-                            branch TEXT, sha TEXT, actor TEXT, visibility INTEGER NOT NULL, billable INTEGER, equivalent TEXT);
-                            CREATE INDEX IF NOT EXISTS runs_started ON runs(started);
-                            CREATE INDEX IF NOT EXISTS runs_repository_nocase ON runs(repository COLLATE NOCASE);
-                            PRAGMA user_version=1;
-                            """;
-                        await command.ExecuteNonQueryAsync(cancellationToken);
+                        await EnableWalAsync(connection, cancellationToken);
+                        if (await VersionAsync(connection, null, cancellationToken) < SchemaVersion) await MigrateAsync(connection, cancellationToken);
                         initialized = true;
                     }
                 }
@@ -131,14 +152,85 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         }
     }
 
+    private static async Task EnableWalAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await using SqliteCommand command = connection.CreateCommand();
+                command.CommandTimeout = 1;
+                command.CommandText = "PRAGMA journal_mode";
+                if (string.Equals(await command.ExecuteScalarAsync(cancellationToken) as string, "wal", StringComparison.OrdinalIgnoreCase)) return;
+                command.CommandText = "PRAGMA journal_mode=WAL";
+                string? mode = await command.ExecuteScalarAsync(cancellationToken) as string;
+                if (!string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Could not enable WAL for run history: journal mode is '{mode}'.");
+                return;
+            }
+            catch (SqliteException exception) when ((exception.SqliteErrorCode & 0xff) is SqliteBusy or SqliteLocked)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (elapsed.Elapsed >= TimeSpan.FromSeconds(10)) throw;
+                await Task.Delay(25, cancellationToken);
+            }
+        }
+    }
+
+    private static async Task<long> VersionAsync(SqliteConnection connection, SqliteTransaction? transaction, CancellationToken cancellationToken)
+    {
+        await using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "PRAGMA user_version";
+        long version = (long)(await command.ExecuteScalarAsync(cancellationToken))!;
+        if (version > SchemaVersion) throw new InvalidOperationException($"Run history schema version {version} is newer than this application supports.");
+        return version;
+    }
+
+    private static async Task MigrateAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        // Takes the write lock first, so of several processes that start together one migrates and the others see the result.
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        long version = await VersionAsync(connection, transaction, cancellationToken);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        if (version < 1)
+        {
+            command.CommandText = """
+                CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, runner TEXT NOT NULL, name TEXT NOT NULL, started INTEGER NOT NULL,
+                completed INTEGER, result INTEGER NOT NULL, repository TEXT, workflow TEXT, jobkey TEXT, runid INTEGER, runnumber INTEGER,
+                branch TEXT, sha TEXT, actor TEXT, visibility INTEGER NOT NULL, billable INTEGER, equivalent TEXT);
+                CREATE INDEX IF NOT EXISTS runs_started ON runs(started);
+                CREATE INDEX IF NOT EXISTS runs_repository_nocase ON runs(repository COLLATE NOCASE);
+                """;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        if (version < 2)
+        {
+            command.CommandText = """
+                ALTER TABLE runs ADD COLUMN failingstep TEXT;
+                ALTER TABLE runs ADD COLUMN runurl TEXT;
+                ALTER TABLE runs ADD COLUMN excerpt TEXT;
+                CREATE INDEX runs_runid ON runs(runid);
+                PRAGMA user_version=2;
+                """;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
     private static string Filter(RunHistoryQuery query, SqliteCommand command)
     {
         ArgumentNullException.ThrowIfNull(query);
         List<string> clauses = [];
+        if (query.Id is not null) { clauses.Add("id = $id"); command.Parameters.AddWithValue("$id", query.Id.Value.ToString("D")); }
         if (query.Since is not null) { clauses.Add("started >= $since"); command.Parameters.AddWithValue("$since", query.Since.Value.UtcTicks); }
         if (query.Repository is not null) { clauses.Add("repository = $repository COLLATE NOCASE"); command.Parameters.AddWithValue("$repository", query.Repository); }
         if (query.RunnerId is not null) { clauses.Add("runner = $runner"); command.Parameters.AddWithValue("$runner", query.RunnerId); }
         if (query.Result is not null) { clauses.Add("result = $result"); command.Parameters.AddWithValue("$result", (int)query.Result.Value); }
+        if (query.RunId is not null) { clauses.Add("runid = $runid"); command.Parameters.AddWithValue("$runid", query.RunId.Value); }
         return clauses.Count == 0 ? "" : " WHERE " + string.Join(" AND ", clauses);
     }
 
@@ -156,9 +248,13 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
             Result = (JobResult)reader.GetInt32(reader.GetOrdinal("result")),
             Repository = Text("repository"), Workflow = Text("workflow"), JobKey = Text("jobkey"), RunId = Number("runid"), RunNumber = Number("runnumber"),
             Branch = Text("branch"), CommitSha = Text("sha"), Actor = Text("actor"), Visibility = (RepositoryVisibility)reader.GetInt32(reader.GetOrdinal("visibility")),
+            RunUrl = Text("runurl"), FailingStep = Text("failingstep"), LogExcerpt = Text("excerpt"),
             Saved = Number("billable") is long billable ? new((int)billable, decimal.Parse(Text("equivalent")!, CultureInfo.InvariantCulture)) : null,
         };
     }
+
+    private static TimeSpan Total(IEnumerable<JobExecution> jobs) => TimeSpan.FromTicks(jobs.Where(job => job.CompletedAt is not null)
+        .Sum(job => job.ElapsedAt(job.CompletedAt!.Value).Ticks));
 
     private static TimeSpan Average(IEnumerable<JobExecution> jobs)
     {
