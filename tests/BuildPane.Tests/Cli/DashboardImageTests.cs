@@ -21,6 +21,9 @@ public sealed class DashboardImageTests
         {
             var state = new DashboardViewState { Mode = DashboardMode.Local };
             DashboardSnapshot snapshot = Snapshot(history);
+            Assert.Equal(snapshot.Totals.Repositories.Sum(repository => repository.BillableMinutesSaved), snapshot.Totals.BillableMinutesSaved);
+            Assert.Equal(snapshot.Totals.Repositories.Sum(repository => repository.LinuxEquivalentMinutesSaved), snapshot.Totals.LinuxEquivalentMinutesSaved);
+            Assert.Equal(decimal.Truncate(snapshot.Totals.LinuxEquivalentMinutesSaved), snapshot.Totals.LinuxEquivalentMinutesSaved);
             if (history)
             {
                 state.ToggleHistory();
@@ -49,11 +52,13 @@ public sealed class DashboardImageTests
             Assert.Contains("[runner update]", svg);
             Assert.Contains("[step]", svg);
             Assert.Contains("[WARN]", svg);
+            Assert.Contains("125 min saved", svg);
             if (history)
             {
                 Assert.Contains("octo/web  test", svg);
                 Assert.Contains(">✖ octo/web  test", Regex.Replace(console.Output, @"\x1b\[[0-9;]*m", ""));
                 Assert.Contains("[ERR]", svg);
+                Assert.Contains("Billable 60 min  Est. saved 125 min", svg);
             }
             else
             {
@@ -110,10 +115,10 @@ public sealed class DashboardImageTests
             Host = new() { SampledAt = Now, CpuPercent = 64, MemoryUsedBytes = 10L * 1024 * 1024 * 1024, MemoryTotalBytes = 16L * 1024 * 1024 * 1024,
                 Disks = [new("_work", 246L * 1024 * 1024 * 1024, 512L * 1024 * 1024 * 1024, false) { WorkBytes = 18L * 1024 * 1024 * 1024 }] },
             RecentRuns = recent, Totals = new() { TotalRuns = 48, Succeeded = 44, Failed = 3, Other = 1, AverageDuration = TimeSpan.FromMinutes(2),
-                TotalDuration = TimeSpan.FromMinutes(96), BillableMinutesSaved = 60, LinuxEquivalentMinutesSaved = 126.5m,
-                Repositories = [new("octo/api", 30, 28, 2, TimeSpan.FromMinutes(2), 80) { TotalDuration = TimeSpan.FromMinutes(60), BillableMinutesSaved = 35 },
-                    new("octo/web", 12, 11, 1, TimeSpan.FromMinutes(3), 34) { TotalDuration = TimeSpan.FromMinutes(30), BillableMinutesSaved = 20 },
-                    new("octo/tools", 6, 5, 0, TimeSpan.FromMinutes(1), 12.5m) { TotalDuration = TimeSpan.FromMinutes(6), BillableMinutesSaved = 5 }] } };
+                TotalDuration = TimeSpan.FromMinutes(96), BillableMinutesSaved = 60, LinuxEquivalentMinutesSaved = 125,
+                Repositories = [new("octo/api", 30, 28, 2, TimeSpan.FromMinutes(2), 35) { TotalDuration = TimeSpan.FromMinutes(60), BillableMinutesSaved = 35 },
+                    new("octo/web", 12, 11, 1, TimeSpan.FromMinutes(3), 40) { TotalDuration = TimeSpan.FromMinutes(30), BillableMinutesSaved = 20 },
+                    new("octo/tools", 6, 5, 0, TimeSpan.FromMinutes(1), 50) { TotalDuration = TimeSpan.FromMinutes(6), BillableMinutesSaved = 5 }] } };
     }
 
     private static string Svg(string ansi, string title)

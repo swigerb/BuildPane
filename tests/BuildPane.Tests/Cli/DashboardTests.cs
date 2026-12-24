@@ -339,6 +339,37 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void Fleet_gauges_share_ten_cells_when_descriptions_fit_and_four_when_they_do_not()
+    {
+        const long gib = 1_073_741_824;
+        var snapshot = Snapshot("idle") with { Host = new() { SampledAt = Now, CpuPercent = 50, MemoryUsedBytes = 10 * gib, MemoryTotalBytes = 16 * gib,
+            Disks = [new("work", 48, 100, true) { WorkBytes = 4 * gib }] } };
+        string output = Frame(snapshot, new(), 120, 34);
+        string[] gauges = output.Split('\n').Where(line => line.Contains("CPU", StringComparison.Ordinal) || line.Contains("RAM", StringComparison.Ordinal)
+            || line.Contains("Disk", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(3, gauges.Length);
+        Assert.All(gauges, line => Assert.Equal(10, line.Count(character => character is '█' or '░')));
+        Assert.Contains("48 B free ! LOW", output);
+        Assert.Contains("_work: 4 GiB", output);
+        Assert.DoesNotContain("~", output);
+
+        snapshot = snapshot with { Host = snapshot.Host with { Disks = [new("work", 1024 * gib, 2048 * gib, true) { WorkBytes = 4 * gib }] } };
+        output = Frame(snapshot, new(), 120, 34);
+        gauges = output.Split('\n').Where(line => line.Contains("CPU", StringComparison.Ordinal) || line.Contains("RAM", StringComparison.Ordinal)
+            || line.Contains("Disk", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(3, gauges.Length);
+        Assert.All(gauges, line =>
+        {
+            string bar = new(line.Where(character => character is '█' or '░').ToArray());
+            Assert.Equal(4, bar.Length);
+        });
+        Assert.Contains("1024 GiB free ! LOW", output);
+        Assert.Contains("_work: 4 GiB", output);
+        Assert.DoesNotContain("~", output);
+        Assert.All(output.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= 120));
+    }
+
+    [Fact]
     public void Active_step_stays_visible_when_the_window_is_small()
     {
         DashboardSnapshot snapshot = Snapshot("building");
