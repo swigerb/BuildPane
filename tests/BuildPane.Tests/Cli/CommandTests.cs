@@ -119,6 +119,28 @@ public sealed class CommandTests
         Assert.EndsWith($"runs-on:\n  group: 'team: dev'\n  labels: [self-hosted, {os}, {architecture}]\n", output);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Workflow_hint_long_labels_and_group_are_not_split_by_the_console(bool grouped)
+    {
+        using var setup = new Setup();
+        setup.Console.Width(80);
+        setup.GitHub.Visibility = RepositoryVisibility.Private;
+        const string labels = "gpu,cuda-12,large-memory,team-platform,visual-studio-2026,android";
+        const string group = "team-platform-and-visual-studio-2026-and-android-and-large-memory-runners";
+        string[] arguments = ["runner", "add", "--name", "demo", "--repo", "owner/repo", "--labels", labels];
+        if (grouped) arguments = [.. arguments, "--group", group];
+
+        Assert.Equal(0, (await setup.Tester.RunAsync(arguments, TestContext.Current.CancellationToken)).ExitCode);
+
+        string os = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
+        string architecture = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "ARM64" : "X64";
+        string expected = $"self-hosted, {os}, {architecture}, gpu, cuda-12, large-memory, team-platform, visual-studio-2026, android";
+        string output = setup.Console.Output.Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.EndsWith(grouped ? $"runs-on:\n  group: {group}\n  labels: [{expected}]\n" : $"runs-on: [{expected}]\n", output);
+    }
+
     [Fact]
     public async Task Public_repositories_require_confirmation_and_tokens_never_use_arguments()
     {

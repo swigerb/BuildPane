@@ -23,6 +23,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     private int started;
     private int disposed;
     private int drainStarted;
+    private bool fleetStopped;
     private readonly object shutdownGate = new();
     private readonly object snapshotGate = new();
     private TaskCompletionSource<DashboardCommandResult>? drain;
@@ -114,6 +115,11 @@ public sealed class LocalDashboardSource : IDashboardSource
         try
         {
             await fleet.StopAsync(mode, CancellationToken.None);
+            UpdateSnapshot(snapshot =>
+            {
+                fleetStopped = true;
+                return snapshot with { CapturedAt = time.GetUtcNow(), Runners = fleet.States };
+            });
             request.TrySetResult(new(true));
             if (mode == StopMode.CancelJobs)
             {
@@ -198,7 +204,7 @@ public sealed class LocalDashboardSource : IDashboardSource
                     if (job is null || job.AverageDuration is not null || !jobAverages.TryGetValue(job.Id, out var cached) || cached.Average is not { } average) return runner;
                     return runner with { CurrentJob = job with { AverageDuration = average } };
                 }).ToArray();
-                UpdateSnapshot(snapshot => snapshot with { CapturedAt = time.GetUtcNow(), Runners = withAverages, Host = host, RecentRuns = runs, Totals = totals });
+                UpdateSnapshot(snapshot => snapshot with { CapturedAt = time.GetUtcNow(), Runners = fleetStopped ? snapshot.Runners : withAverages, Host = host, RecentRuns = runs, Totals = totals });
                 if (!await timer.WaitForNextTickAsync(token)) break;
             }
         }
