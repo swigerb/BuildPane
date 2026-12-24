@@ -15,4 +15,8 @@ public sealed record HostMetricsSnapshot
 
 /// <param name="Path">The work directory that was asked about.</param>
 /// <param name="IsLow">Free space is below the configured threshold.</param>
-public sealed record DiskMetrics(string Path, long FreeBytes, long TotalBytes, bool IsLow);
+public sealed record DiskMetrics(string Path, long FreeBytes, long TotalBytes, bool IsLow)
+{
+    /// <summary>Size of the files below <see cref="Path"/>. Null until it has been measured.</summary>
+    public long? WorkBytes { get; init; }
+}

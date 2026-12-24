@@ -7,13 +7,23 @@ public interface IRunHistoryStore
 {
     /// <summary>
     /// Inserts or replaces by <see cref="JobExecution.Id"/>. Free text must already be redacted. Steps are not stored.
+    /// A null <see cref="JobExecution.RunUrl"/>, <see cref="JobExecution.FailingStep"/> or
+    /// <see cref="JobExecution.LogExcerpt"/> keeps the stored value, because a job is saved again when its metadata arrives.
     /// </summary>
     Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default);
 
-    /// <summary>Newest first.</summary>
+    /// <summary>
+    /// Newest first. The last failed run is <c>new() { Result = JobResult.Failed, Limit = 1 }</c>.
+    /// </summary>
     Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default);
 
     Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Mean duration of the completed runs of one job, or null without any. Only runs that passed or failed count,
+    /// because the others say nothing about how long the job takes.
+    /// </summary>
+    Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default);
 
     /// <summary>Deletes runs that started before <paramref name="olderThan"/> and returns how many.</summary>
     Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default);

@@ -54,6 +54,27 @@ public sealed record JobExecution
     /// <summary>Set on completion.</summary>
     public MinutesEstimate? Saved { get; init; }
 
+    /// <summary>Address of the workflow run on GitHub.</summary>
+    public string? RunUrl { get; init; }
+
+    /// <summary>Name of the step that made the job fail, when known. Redacted.</summary>
+    public string? FailingStep { get; init; }
+
+    /// <summary>
+    /// Redacted end of the log of a job that did not succeed: at most <see cref="MaxExcerptLines"/> lines and
+    /// <see cref="MaxExcerptBytes"/> of UTF-8. Queries return it only for <see cref="RunHistoryQuery.IncludeExcerpt"/>,
+    /// and it does not belong in snapshots, which are sent several times a second.
+    /// </summary>
+    public string? LogExcerpt { get; init; }
+
+    public const int MaxExcerptLines = 40;
+    public const int MaxExcerptBytes = 16 * 1024;
+
+    /// <summary>
+    /// Live only: how long earlier runs of this job took, or null when there are none. Not stored in history.
+    /// </summary>
+    public TimeSpan? AverageDuration { get; init; }
+
     /// <summary>Live only; not stored in history.</summary>
     public IReadOnlyList<JobStep> Steps { get; init; } = [];
 
