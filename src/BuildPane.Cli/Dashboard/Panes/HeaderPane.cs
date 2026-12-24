@@ -41,6 +41,8 @@ internal static class HeaderPane
         if (width < 100 && snapshot.Host is { } host)
         {
             summary = $" CPU {Display.ResourcePercent(host.CpuPercent)}  RAM {Display.ResourcePercent(Display.MemoryPercent(host))}  Disk {Display.Disk(host)} used";
+            if (width >= 75 && host.Disks.Count > 0)
+                summary += $"  _work: {Display.WorkSize(host.Disks[0].WorkBytes)}";
             if (host.Disks.Any(disk => disk.IsLow))
             {
                 summary += " !";

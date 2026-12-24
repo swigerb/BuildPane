@@ -41,7 +41,10 @@ internal static class Display
         ? ResourcePercent(DiskPercent(host.Disks[0])) : "--";
     public static double? DiskPercent(DiskMetrics disk) => disk.TotalBytes > 0 ? 100d * (disk.TotalBytes - disk.FreeBytes) / disk.TotalBytes : null;
     public static Color ResourceColor(double? value) => !value.HasValue ? Color.Grey : value >= 90 ? Color.Red : value >= 70 ? Color.Yellow : Color.Green;
-    public static string WorkSize(long? bytes) => bytes.HasValue ? Bytes(bytes.Value) : "unavailable";
+    public static string Capacity(long bytes) => bytes >= 1_073_741_824 ? FormattableString.Invariant($"{bytes / 1_073_741_824d:0.#} GiB")
+        : bytes >= 1_048_576 ? FormattableString.Invariant($"{bytes / 1_048_576d:0.#} MiB")
+        : bytes >= 1024 ? FormattableString.Invariant($"{bytes / 1024d:0.#} KiB") : FormattableString.Invariant($"{bytes} B");
+    public static string WorkSize(long? bytes) => bytes.HasValue ? Capacity(bytes.Value) : "unavailable";
 
     public static string Status(RunnerStatus status) => status switch
     {

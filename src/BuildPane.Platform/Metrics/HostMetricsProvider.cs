@@ -39,7 +39,7 @@ public sealed class HostMetricsProvider(TimeProvider time) : IHostMetricsProvide
             return ValueTask.FromResult(new HostMetricsSnapshot
             {
                 SampledAt = time.GetUtcNow(), CpuPercent = percent, MemoryUsedBytes = memory.Used,
-                MemoryTotalBytes = memory.Total, Disks = disks,
+                MemoryTotalBytes = memory.Total, Disks = disks.Select(disk => disk with { WorkBytes = work.Get([disk.Path]) }).ToArray(),
             });
         }
     }

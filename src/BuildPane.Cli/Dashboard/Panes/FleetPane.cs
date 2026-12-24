@@ -46,6 +46,8 @@ internal static class FleetPane
                 foreach (DiskMetrics disk in host.Disks.Take(available >= 15 ? 2 : 1))
                 {
                     lines.Add(Gauge("Disk", Display.DiskPercent(disk), width, disk: disk));
+                    if (width < 52 && lines.Count < available)
+                        lines.Add(PaneLine.Text($" _work: {Display.WorkSize(disk.WorkBytes)}", Color.Grey));
                 }
             }
         }
@@ -79,7 +81,7 @@ internal static class FleetPane
             description = $"{Display.Bytes(used)}/{Display.Bytes(total)} ({description})";
         if (disk is not null)
         {
-            string free = disk.TotalBytes > 0 ? Display.Bytes(disk.FreeBytes) : "--";
+            string free = disk.TotalBytes > 0 ? Display.Capacity(disk.FreeBytes) : "--";
             description = value.HasValue ? $"{description} used" : "--";
             description += $" · {free} free";
             if (disk.IsLow)
@@ -87,9 +89,10 @@ internal static class FleetPane
                 if (width < 45 && value.HasValue) description = $"{Display.ResourcePercent(value)} · {free} free";
                 description += " ! LOW";
             }
+            if (width >= 52) description += $" (_work: {Display.WorkSize(disk.WorkBytes)})";
         }
         if (label == "Disk" && disk is null) description = "--";
         return new(new Fragment($" {label} ", Color.Grey), new Fragment(value.HasValue ? new string('█', filled) + new string('░', size - filled) : new string('░', size), color),
-            new Fragment($" {description} ", color, Right: true));
+            new Fragment(label == "Disk" ? $" {description}" : $" {description} ", color, Right: true));
     }
 }
