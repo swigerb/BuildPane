@@ -67,19 +67,19 @@ function Sessions {
     $result.Output -split "`n" | Where-Object { $_ -match $username }
 }
 function Connect-Logon {
-    $file = Join-Path $env:RUNNER_TEMP 'buildpane-startup.rdp'
-    @(
-        'full address:s:127.0.0.1'
-        'username:s:.\bpstartup'
-        'authentication level:i:0'
-        'enablecredsspsupport:i:0'
-        'prompt for credentials:i:0'
-        'redirectclipboard:i:0'
-        'screen mode id:i:1'
-    ) | Set-Content $file
-    $entry = Run 'cmdkey.exe' @('/generic:TERMSRV/127.0.0.1', "/user:$env:COMPUTERNAME\$username", "/pass:$password")
-    if ($entry.ExitCode -ne 0) { throw "Could not save temporary RDP credential: $($entry.Error)" }
-    $script:client = Start-Process "$env:SystemRoot\System32\mstsc.exe" -ArgumentList $file -PassThru
+    $clientPath = Join-Path $env:RUNNER_TEMP 'buildpane-freerdp'
+    $clientBinary = Join-Path $clientPath 'tools\wfreerdp.exe'
+    if (!(Test-Path $clientBinary)) {
+        New-Item -ItemType Directory -Force $clientPath | Out-Null
+        $package = Join-Path $clientPath 'freerdp.zip'
+        Invoke-WebRequest 'https://community.chocolatey.org/api/v2/package/freerdp.portable/3.28.0' -OutFile $package
+        Expand-Archive -LiteralPath $package -DestinationPath $clientPath -Force
+        if ((Get-FileHash $clientBinary -Algorithm SHA256).Hash -ne 'F7E0890EEB407E2347867970D9A451D7C0E1B38C5000390D01C6B9279E2CDA97') {
+            throw 'FreeRDP binary checksum mismatch.'
+        }
+    }
+    $output = (Resolve-Path startup-logs).Path
+    $script:client = Start-Process $clientBinary -ArgumentList @('/v:127.0.0.1', "/d:$env:COMPUTERNAME", "/u:$username", "/p:$password", '/cert:ignore', '/sec:nla', '/log-level:ERROR') -PassThru -RedirectStandardOutput "$output\rdp-out.log" -RedirectStandardError "$output\rdp-error.log"
     Wait-Condition 'loopback RDP logon' { (Sessions) -match 'Active' } 45
     Wait-Condition 'RDP user shell' { Explorer } 60
 }
@@ -105,9 +105,8 @@ function Disconnect-Logon {
             if ($result.ExitCode -ne 0) { Log "logoff: $($result.Error)" }
         }
     }
-    if ($script:client -and !$script:client.HasExited) { $script:client.CloseMainWindow() | Out-Null; Start-Sleep 2; if (!$script:client.HasExited) { $script:client.Kill() } }
+    if ($script:client -and !$script:client.HasExited) { $script:client.Kill(); $script:client.WaitForExit(5000) | Out-Null }
     $script:client = $null
-    Run 'cmdkey.exe' @('/delete:TERMSRV/127.0.0.1') | Out-Null
     Wait-Condition 'temporary user logoff' { !(Sessions) } 30
 }
 function Daemon {
@@ -182,7 +181,10 @@ try {
 } catch {
     Log $_.ToString()
     try { Get-Service TermService | Out-String | Add-Content startup-logs/windows.log } catch {}
-    try { Run 'query.exe' @('user') | Out-String | Add-Content startup-logs/windows.log } catch {}
+    try { (Run 'query.exe' @('user')).Output | Add-Content startup-logs/windows.log } catch {}
+    try { Get-NetTCPConnection -LocalPort 3389 -State Listen -ErrorAction SilentlyContinue | Out-String | Add-Content startup-logs/windows.log } catch {}
+    try { Get-WinEvent -LogName 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational' -MaxEvents 15 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message } | Add-Content startup-logs/windows.log } catch {}
+    if ($script:client) { try { Log "RDP client exited: $($script:client.HasExited); exit: $(if ($script:client.HasExited) { $script:client.ExitCode } else { 'running' })" } catch {} }
     throw
 } finally {
     try { Disconnect-Logon } catch {}
@@ -197,5 +199,4 @@ try {
     if (@($firewall).Count -eq 0) { Disable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue }
     if (Test-Path $probeHome) { Remove-Item $probeHome -Recurse -Force }
     if (Test-Path $binaryDirectory) { Remove-Item $binaryDirectory -Recurse -Force }
-    if (Test-Path "$env:RUNNER_TEMP\buildpane-startup.rdp") { Remove-Item "$env:RUNNER_TEMP\buildpane-startup.rdp" -Force }
 }

@@ -48,7 +48,7 @@ jobs:
           retention-days: 7
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +58,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: Publish single-file binary
-        run: dotnet publish src/BuildPane.Cli -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
+        run: dotnet publish src/BuildPane.Cli -c Release --use-current-runtime --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
       - name: Exercise real launchd
         run: bash .github/startup/macos.sh
       - if: failure()
