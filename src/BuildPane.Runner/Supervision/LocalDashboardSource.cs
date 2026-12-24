@@ -1,5 +1,6 @@
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Runner.Distribution;
 
 namespace BuildPane.Runner.Supervision;
 
@@ -12,32 +13,40 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly BuildPaneConfig? config;
     private readonly IConfigStore? configStore;
     private readonly TimeProvider time;
+    private readonly RunnerReleaseCache? releaseCache;
     private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DashboardSnapshot current;
     private Task? loop;
+    private Task? releaseLoop;
     private readonly CancellationTokenSource cancellation = new();
     private CancellationTokenSource? linked;
     private int started;
     private int disposed;
     private int drainStarted;
     private readonly object shutdownGate = new();
+    private readonly object snapshotGate = new();
     private TaskCompletionSource<DashboardCommandResult>? drain;
     private TaskCompletionSource<DashboardCommandResult>? force;
     private readonly Dictionary<string, string> backgroundErrors = new(StringComparer.Ordinal);
 
-    public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time)
-        : this(fleet, metrics, history, log, config, null, version, time) { }
+    public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time,
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null)
+        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths) { }
 
-    private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time)
-        : this(fleet, metrics, history, log, null, configStore, version, time) { }
+    private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
+        IRunnerDownloader? downloader, IAppPaths? paths)
+        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths) { }
 
-    public static LocalDashboardSource FromConfigStore(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time)
-        => new(fleet, metrics, history, log, configStore, version, time);
+    public static LocalDashboardSource FromConfigStore(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null)
+        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths);
 
-    private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig? config, IConfigStore? configStore, string version, TimeProvider time)
+    private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig? config, IConfigStore? configStore, string version, TimeProvider time,
+        IRunnerDownloader? downloader, IAppPaths? paths)
     {
         this.fleet = fleet; this.metrics = metrics; this.history = history; this.log = log;
         this.config = config; this.configStore = configStore; this.time = time;
+        if (downloader is not null && paths is not null) releaseCache = new(downloader, paths, time);
         current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
     }
 
@@ -50,9 +59,11 @@ public sealed class LocalDashboardSource : IDashboardSource
     {
         if (Interlocked.Exchange(ref started, 1) != 0) return;
         BuildPaneConfig settings = config ?? await configStore!.LoadAsync(cancellationToken);
-        Volatile.Write(ref current, Current with { Runners = fleet.States });
+        UpdateSnapshot(snapshot => snapshot with { Runners = fleet.States });
         linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, cancellationToken);
         loop = Task.Run(() => UpdateAsync(settings, linked.Token), CancellationToken.None);
+        if (releaseCache is not null)
+            releaseLoop = Task.Run(() => releaseCache.MonitorAsync(version => UpdateSnapshot(snapshot => snapshot with { LatestRunnerVersion = version }), linked.Token), CancellationToken.None);
     }
 
     public IAsyncEnumerable<LogEntry> ReadLogsAsync(CancellationToken cancellationToken = default) => log.SubscribeAsync(cancellationToken);
@@ -121,8 +132,14 @@ public sealed class LocalDashboardSource : IDashboardSource
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         await cancellation.CancelAsync();
         if (loop is not null) await loop;
+        if (releaseLoop is not null) await releaseLoop;
         linked?.Dispose();
         cancellation.Dispose();
+    }
+
+    private void UpdateSnapshot(Func<DashboardSnapshot, DashboardSnapshot> update)
+    {
+        lock (snapshotGate) Volatile.Write(ref current, update(current));
     }
 
     private async Task UpdateAsync(BuildPaneConfig config, CancellationToken token)
@@ -150,7 +167,7 @@ public sealed class LocalDashboardSource : IDashboardSource
                 catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("history", "History unavailable", e); }
                 try { totals = await history.SummarizeAsync(new() { Limit = int.MaxValue }, token); BackgroundRecovered("summary"); }
                 catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("summary", "History summary unavailable", e); }
-                Volatile.Write(ref current, Current with { CapturedAt = time.GetUtcNow(), Runners = fleet.States, Host = host, RecentRuns = runs, Totals = totals });
+                UpdateSnapshot(snapshot => snapshot with { CapturedAt = time.GetUtcNow(), Runners = fleet.States, Host = host, RecentRuns = runs, Totals = totals });
                 if (!await timer.WaitForNextTickAsync(token)) break;
             }
         }
