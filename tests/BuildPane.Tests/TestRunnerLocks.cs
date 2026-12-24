@@ -15,5 +15,11 @@ internal static class TestRunnerLocks
         return Path.Combine(new SupervisorLock(new AppPaths(home)).RunnerLockDirectory, key + ".lock");
     }
 
-    internal static void Delete(string home, string installDirectory) => File.Delete(PathFor(home, installDirectory));
+    internal static void Delete(string home, string installDirectory) => DeleteFile(PathFor(home, installDirectory));
+
+    internal static void DeleteFile(string file)
+    {
+        try { File.Delete(file); }
+        catch (DirectoryNotFoundException) when (!Directory.Exists(Path.GetDirectoryName(file))) { }
+    }
 }

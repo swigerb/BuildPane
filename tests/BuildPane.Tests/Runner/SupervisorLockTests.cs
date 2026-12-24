@@ -109,4 +109,23 @@ public sealed class SupervisorLockTests
             TestRunnerLocks.Delete(root, Path.Combine(root, "other"));
         }
     }
+
+    [Fact]
+    public void Test_cleanup_ignores_missing_runner_lock_directories_and_files()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-lock-" + Guid.NewGuid().ToString("N"));
+        string directory = Path.Combine(root, "locks");
+        string file = Path.Combine(directory, "runner.lock");
+        try
+        {
+            TestRunnerLocks.DeleteFile(file);
+            Assert.False(Directory.Exists(directory));
+            Directory.CreateDirectory(directory);
+            TestRunnerLocks.DeleteFile(file);
+            File.WriteAllText(file, "");
+            TestRunnerLocks.DeleteFile(file);
+            Assert.False(File.Exists(file));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
 }
