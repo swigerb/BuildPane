@@ -8,12 +8,13 @@ namespace BuildPane.Cli.Commands;
 
 internal static class RegistrationInput
 {
-    internal static async Task<SecretValue?> TokenAsync(CommandOutput output, bool stdin, CancellationToken cancellationToken)
+    internal static async Task<SecretValue?> TokenAsync(CommandOutput output, bool stdin, CancellationToken cancellationToken, string kind = "Registration")
     {
         if (stdin)
         {
             if (!output.InputRedirected) throw new BuildPaneException("Token input must be redirected to standard input.");
             string value = await output.Input.ReadToEndAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(value)) throw new BuildPaneException($"{kind} token from standard input is empty.");
             return new SecretValue(value.Trim());
         }
         return null;
@@ -21,6 +22,7 @@ internal static class RegistrationInput
 
     internal static async Task<AddRunnerRequest> RequestAsync(CommandOutput output, AddSettings settings, IGitHubClient github, IAppPaths paths, IConfigStore config, bool wizard, CancellationToken cancellationToken)
     {
+        SecretValue? token = await TokenAsync(output, settings.TokenStdin, cancellationToken);
         bool interactive = CommandHelpers.Interactive(output);
         string? target = settings.Organization ?? settings.Target;
         RunnerScope scope = settings.Organization is not null ? RunnerScope.Organization
@@ -64,7 +66,6 @@ internal static class RegistrationInput
         string? labels = settings.Labels;
         if (wizard && interactive && labels is null)
             labels = await output.Console.PromptAsync(new TextPrompt<string>("Runner labels (comma-separated, optional):").AllowEmpty(), cancellationToken);
-        SecretValue? token = await TokenAsync(output, settings.TokenStdin, cancellationToken);
         if (token is null && interactive && !settings.TokenStdin &&
             await output.Console.ConfirmAsync("Enter a registration token manually? Otherwise authenticated gh is used.", false, cancellationToken))
         {
