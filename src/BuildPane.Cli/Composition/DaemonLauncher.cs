@@ -25,7 +25,8 @@ public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridg
                 throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
             if (current.Status == BridgeConnectStatus.Unresponsive) break;
         }
-        throw new BuildPaneException("The daemon did not start. Run 'buildpane daemon' to see the error.");
+        throw new BuildPaneException(current.Status == BridgeConnectStatus.Unresponsive && !string.IsNullOrWhiteSpace(current.Message)
+            ? current.Message : "The daemon did not start. Run 'buildpane daemon' to see the error.");
     }
 
     internal static ProcessSpec Detached(LaunchCommand launch)

@@ -118,7 +118,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 }
                 lock (gate) if (stopping) break;
                 Set(RunnerStatus.Starting);
-                var environment = new Dictionary<string, string?>(StringComparer.Ordinal) { ["ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE"] = "1", ["GH_TOKEN"] = null, ["GITHUB_TOKEN"] = null };
+                var environment = new Dictionary<string, string?>(StringComparer.Ordinal) { ["ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE"] = "1", ["GH_TOKEN"] = null, ["GITHUB_TOKEN"] = null, ["BUILDPANE_SERVICE"] = null };
                 foreach (string key in Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(key => key.StartsWith("ACTIONS_RUNNER_INPUT_", StringComparison.OrdinalIgnoreCase))) environment[key] = null;
                 bool windows = OperatingSystem.IsWindows();
                 string executable = Path.Combine(profile.InstallDirectory, "bin", windows ? "Runner.Listener.exe" : "Runner.Listener");

@@ -57,7 +57,7 @@ public sealed class MacOsStartupManager(IProcessRunner processes, IAppPaths path
     {
         var arguments = new XElement("array", StartupHelpers.Command(launch, "daemon").Select(x => new XElement("string", x)));
         var environment = new XElement("dict");
-        foreach (var (key, value) in StartupHelpers.EnvironmentValues())
+        foreach (var (key, value) in StartupHelpers.ServiceEnvironmentValues())
         {
             environment.Add(new XElement("key", key), new XElement("string", value));
         }
@@ -65,6 +65,7 @@ public sealed class MacOsStartupManager(IProcessRunner processes, IAppPaths path
             new XElement("key", "Label"), new XElement("string", StartupHelpers.Label),
             new XElement("key", "ProgramArguments"), arguments,
             new XElement("key", "RunAtLoad"), new XElement("true"),
+            new XElement("key", "KeepAlive"), new XElement("dict", new XElement("key", "SuccessfulExit"), new XElement("false")),
             new XElement("key", "ExitTimeOut"), new XElement("integer", "45"),
             new XElement("key", "ProcessType"), new XElement("string", "Standard"),
             new XElement("key", "EnvironmentVariables"), environment);
