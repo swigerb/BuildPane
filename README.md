@@ -41,7 +41,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
 | `buildpane daemon` | Supervise runners in the background | Yes (streams log entries) |
 | `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
-| `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to select fewer | Yes |
+| `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
