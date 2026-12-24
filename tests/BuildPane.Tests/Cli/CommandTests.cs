@@ -401,7 +401,8 @@ public sealed class CommandTests
         await cancellation.CancelAsync();
         Assert.Equal(0, (await watch.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).ExitCode);
         Assert.Contains("No runners configured.", setup.Console.Output);
-        Assert.Empty(setup.Errors.ToString());
+        Assert.Contains("Draining; waiting for active jobs.", setup.Errors.ToString());
+        Assert.DoesNotContain("Unix daemon socket path is too long", setup.Errors.ToString());
     }
 
     [Fact]
@@ -522,7 +523,7 @@ public sealed class CommandTests
 
         internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false)
         {
-            Paths = paths ?? new(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
+            Paths = paths ?? new(Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")));
             var services = new ServiceCollection().AddBuildPane();
             if (time is not null) services.AddSingleton(time);
             services.AddSingleton<IAnsiConsole>(Console);

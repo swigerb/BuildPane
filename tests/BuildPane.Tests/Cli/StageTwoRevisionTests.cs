@@ -19,7 +19,7 @@ public sealed class StageTwoRevisionTests
     [Fact]
     public async Task Real_container_config_error_is_reported_and_detached_start_failure_is_logged()
     {
-        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        string root = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N"));
         try
         {
             var paths = new AppPaths(root);
