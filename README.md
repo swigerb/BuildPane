@@ -43,6 +43,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
 | `buildpane daemon` | Supervise runners in the background | Yes (streams log entries) |
 | `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
+| `buildpane clean` | Reclaim stale runner work folders and diagnostic logs | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
 | `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts; a run ID shows all matching jobs | Yes |
 | `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | No |
@@ -58,6 +59,8 @@ The dashboard shows `[runner update]` when a newer GitHub Actions runner release
 The active job shows known steps, elapsed time and a historical average when available. Run numbers link to GitHub in supported terminals; the fleet shows each runner's current job or idle state.
 
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry the same command. BuildPane skips GitHub unregistration when it already completed. Use `--local-only` to remove local configuration without unregistering from GitHub.
+
+`buildpane clean --dry-run` previews deletion. The default `--older-than 7` removes work only when its newest entry and the top-level folder are at least seven days old; `--older-than 0` allows any age. Use `--runner <id>` to select one runner or `--diag-only` to leave work folders untouched. The tool cache (`_tool`), runner bookkeeping (`_actions`, `_temp`, `_PipelineMapping`) and loose work-folder files are preserved. Current runner and worker logs are preserved; links are removed but never followed. Supervised runners are skipped: stop BuildPane supervision with `buildpane stop` and retry. An external runner listener or worker also causes its runner to be skipped; stop that runner and retry. Activity is checked again before deletion, but an external runner started in the small window after that check cannot be prevented; stop external runners before cleaning. A checkout containing both `config.sh` and `run.sh` (for example, actions/runner itself) is treated as a runner installation and preserved with exit code `1`. Locked files are reported, and other entries are still cleaned. Exit code `1` means a cleanup or access failure; skipped busy, missing or newer entries alone return `0`. `--json` still emits a result for partial failures. `status` and `doctor` report total `_work` size (including the tool cache); `status --json` calls it `workBytes`. An unmeasured size is shown as unavailable.
 
 ## Start with your operating system
 
