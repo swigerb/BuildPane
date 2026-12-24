@@ -23,6 +23,23 @@ namespace BuildPane.Tests.Cli;
 public sealed class CommandTests
 {
     [Fact]
+    public async Task Runner_pause_and_resume_persist_before_contacting_the_daemon()
+    {
+        using var setup = new Setup();
+        setup.Bridge.Connected = false;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "pause", "configured"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.True(setup.Config.Configuration.Runners[0].Paused);
+        int offset = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var status = JsonDocument.Parse(setup.Console.Output[offset..]);
+        Assert.Equal("Paused", status.RootElement.GetProperty("snapshot").GetProperty("runners")[0].GetProperty("status").GetString());
+        setup.Bridge.Connected = true;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "resume", "configured"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.False(setup.Config.Configuration.Runners[0].Paused);
+        Assert.Equal(DashboardCommandKind.ResumeRunner, setup.Bridge.Source.Command!.Kind);
+    }
+
+    [Fact]
     public async Task Logs_queries_all_matching_jobs_and_last_failed_with_excerpts()
     {
         using var setup = new Setup();

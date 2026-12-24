@@ -6,33 +6,100 @@ namespace BuildPane.Runner.Supervision;
 public sealed class RunnerFleet(IConfigStore config, SupervisorServices services) : IRunnerFleet
 {
     private readonly List<IRunnerSupervisor> runners = [];
+    private readonly object gate = new();
+    private CancellationTokenSource? watcherCancellation;
+    private Task? watcher;
+    private int disposed;
 
-    public IReadOnlyList<RunnerState> States => runners.Select(runner => runner.State).ToArray();
+    public IReadOnlyList<RunnerState> States { get { lock (gate) return runners.Select(runner => runner.State).ToArray(); } }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         BuildPaneConfig configuration = await config.LoadAsync(cancellationToken);
-        if (runners.Count == 0)
-            foreach (RunnerProfile profile in configuration.Runners.Where(profile => profile.Enabled))
-                runners.Add(new RunnerSupervisor(profile, configuration.Settings.MinuteMultipliers, services));
-        foreach (IRunnerSupervisor runner in runners) await runner.StartAsync(cancellationToken);
+        lock (gate)
+        {
+            if (runners.Count == 0)
+                foreach (RunnerProfile profile in configuration.Runners.Where(profile => profile.Enabled))
+                    runners.Add(new RunnerSupervisor(profile, configuration.Settings.MinuteMultipliers, services));
+            if (runners.Count > 0 && watcher is null)
+            {
+                watcherCancellation = new();
+                watcher = WatchConfigAsync(watcherCancellation.Token);
+            }
+        }
+        IRunnerSupervisor[] current;
+        lock (gate) current = runners.ToArray();
+        foreach (IRunnerSupervisor runner in current) await runner.StartAsync(cancellationToken);
     }
 
     public async Task StopAsync(StopMode mode, CancellationToken cancellationToken = default)
     {
-        await Task.WhenAll(runners.Select(runner => runner.StopAsync(mode, cancellationToken)));
+        Task? pending;
+        lock (gate) { watcherCancellation?.Cancel(); pending = watcher; }
+        if (pending is not null) await pending;
+        IRunnerSupervisor[] current;
+        lock (gate) current = runners.ToArray();
+        await Task.WhenAll(current.Select(runner => runner.StopAsync(mode, cancellationToken)));
     }
 
     public async Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default)
     {
-        IRunnerSupervisor? runner = runners.FirstOrDefault(runner => runner.Profile.Id == runnerId);
+        IRunnerSupervisor? runner;
+        lock (gate) runner = runners.FirstOrDefault(runner => runner.Profile.Id == runnerId);
         if (runner is null) return false;
         await runner.RestartAsync(cancellationToken);
         return true;
     }
 
+    public async Task<bool> SetPausedAsync(string runnerId, bool paused, CancellationToken cancellationToken = default)
+    {
+        BuildPaneConfig updated = await config.UpdateAsync(value => value.Runners.Any(runner => runner.Id == runnerId)
+            ? value with { Runners = value.Runners.Select(runner => runner.Id == runnerId ? runner with { Paused = paused } : runner).ToArray() } : value, cancellationToken);
+        if (!updated.Runners.Any(runner => runner.Id == runnerId)) return false;
+        IRunnerSupervisor? runner;
+        lock (gate) runner = runners.FirstOrDefault(runner => runner.Profile.Id == runnerId);
+        if (runner is not null) await runner.SetPausedAsync(paused, cancellationToken);
+        return true;
+    }
+
+    private async Task WatchConfigAsync(CancellationToken token)
+    {
+        using PeriodicTimer timer = new(TimeSpan.FromSeconds(1), services.Time);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                BuildPaneConfig current;
+                try { current = await config.LoadAsync(token); }
+                catch (ConfigException error)
+                {
+                    services.Log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "Could not watch runner pause settings: " + services.Redactor.Redact(error.Message));
+                    continue;
+                }
+                IRunnerSupervisor[] snapshot;
+                lock (gate) snapshot = runners.ToArray();
+                foreach (IRunnerSupervisor runner in snapshot)
+                {
+                    RunnerProfile? profile = current.Runners.FirstOrDefault(value => value.Id == runner.Profile.Id);
+                    if (profile is not null && profile.Paused != runner.Profile.Paused) await runner.SetPausedAsync(profile.Paused, token);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            services.Log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "Could not watch runner pause settings: " + services.Redactor.Redact(error.Message));
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        foreach (IRunnerSupervisor runner in runners) await runner.DisposeAsync();
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        watcherCancellation?.Cancel();
+        if (watcher is not null) await watcher;
+        watcherCancellation?.Dispose();
+        IRunnerSupervisor[] current;
+        lock (gate) current = runners.ToArray();
+        foreach (IRunnerSupervisor runner in current) await runner.DisposeAsync();
     }
 }

@@ -201,6 +201,38 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void D_targets_one_runner_or_explicit_focus_and_renders_at_both_widths()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        var view = new DashboardViewState();
+        var controller = new HotkeyController(new FakeKeys('d'));
+        Assert.Empty(controller.Poll(snapshot, view));
+        Assert.Contains("Select a runner", view.Notice);
+        view.CycleRunner(snapshot);
+        DashboardCommand pause = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
+        Assert.Equal(DashboardCommandKind.PauseRunner, pause.Kind);
+        Assert.Equal("second", pause.RunnerId);
+        snapshot = snapshot with { Runners = [snapshot.Runners[1] with { Status = RunnerStatus.Paused }] };
+        DashboardCommand resume = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
+        Assert.Equal(DashboardCommandKind.ResumeRunner, resume.Kind);
+        foreach (int width in new[] { 80, 160 })
+        {
+            string frame = Frame(snapshot, new(), width, width == 80 ? 24 : 45);
+            Assert.Contains("[D]", frame);
+            Assert.Contains("Paused", frame);
+            Assert.All(frame.Split('\n'), line => Assert.True(line.Length <= width));
+        }
+        snapshot = Snapshot("multi");
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { Status = RunnerStatus.Draining }, snapshot.Runners[1] with { Status = RunnerStatus.Paused }] };
+        foreach (int width in new[] { 80, 160 })
+        {
+            string[] lines = Frame(snapshot, new(), width, width == 80 ? 24 : 45).Split('\n');
+            Assert.Contains("1 draining", lines[2]);
+            Assert.Contains("1 paused", lines[2]);
+        }
+    }
+
+    [Fact]
     public void Log_buffer_freezes_filters_and_drops_oldest_without_mutating_frames()
     {
         var buffer = new LogBuffer(3);

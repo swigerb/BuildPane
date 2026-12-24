@@ -6,12 +6,14 @@ namespace BuildPane.Runner.Supervision;
 public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers multipliers, SupervisorServices services) : IRunnerSupervisor
 {
     private readonly object gate = new();
-    private RunnerState state = new() { RunnerId = profile.Id, Name = profile.Name, Target = profile.Target, Status = RunnerStatus.Stopped, ChangedAt = services.Time.GetUtcNow(), Labels = profile.Labels, Ephemeral = profile.Ephemeral };
+    private RunnerState state = new() { RunnerId = profile.Id, Name = profile.Name, Target = profile.Target, Status = profile.Paused ? RunnerStatus.Paused : RunnerStatus.Stopped, ChangedAt = services.Time.GetUtcNow(), Labels = profile.Labels, Ephemeral = profile.Ephemeral };
     private Task? loop;
     private CancellationTokenSource? lifetime;
     private IDisposable? lease;
     private IManagedProcess? process;
     private bool stopping;
+    private bool paused = profile.Paused;
+    private bool registering;
     private bool restart;
     private bool jobFinished;
     private bool registrationLost;
@@ -26,7 +28,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private JobLogCapture? capture;
     private readonly List<Task> lateSaves = [];
 
-    public RunnerProfile Profile => profile;
+    public RunnerProfile Profile { get { lock (gate) return profile with { Paused = paused }; } }
     public RunnerState State { get { lock (gate) return state; } }
 
     public Task StartAsync(CancellationToken cancellationToken = default)
@@ -34,6 +36,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         cancellationToken.ThrowIfCancellationRequested();
         lock (gate)
         {
+            if (paused) { Set(RunnerStatus.Paused); return Task.CompletedTask; }
             if (loop is not null && !loop.IsCompleted) return Task.CompletedTask;
             lease = services.Lock.TryAcquireRunner(profile);
             if (lease is null) { Set(RunnerStatus.Faulted, "Another process is supervising this runner."); return Task.CompletedTask; }
@@ -55,14 +58,14 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         {
             stopping = true;
             restart = false;
-            if (state.Status == RunnerStatus.Stopped && (loop is null || loop.IsCompleted)) return;
+            if (state.Status is RunnerStatus.Stopped or RunnerStatus.Paused && (loop is null || loop.IsCompleted)) return;
             if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null && mode == StopMode.Drain) { Set(RunnerStatus.Draining); }
             else if (state.Status == RunnerStatus.Draining && mode == StopMode.CancelJobs) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
             else lifetime?.Cancel();
             if (state.Status is RunnerStatus.Faulted or RunnerStatus.NeedsRegistration)
             {
-                Set(RunnerStatus.Stopped);
+                Set(paused ? RunnerStatus.Paused : RunnerStatus.Stopped);
             }
         }
         Task? running;
@@ -75,7 +78,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         bool active;
         lock (gate)
         {
-            if (stopping) return;
+            if (stopping || paused) return;
             if (state.Status is RunnerStatus.Faulted or RunnerStatus.NeedsRegistration or RunnerStatus.BackingOff or RunnerStatus.Updating)
             {
                 if (loop is not null && !loop.IsCompleted) { restart = true; lifetime?.Cancel(); return; }
@@ -94,6 +97,41 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         await StartAsync(cancellationToken);
     }
 
+    public async Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        bool start = false;
+        lock (gate)
+        {
+            if (this.paused == paused) return;
+            this.paused = paused;
+            if (paused)
+            {
+                restart = false;
+                if (state.CurrentJob is { CompletedAt: null }) Set(RunnerStatus.Draining);
+                else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
+                else if (loop is not null && !loop.IsCompleted)
+                {
+                    Set(RunnerStatus.Stopping);
+                    if (!registering) lifetime?.Cancel();
+                }
+                else Set(RunnerStatus.Paused);
+            }
+            else if (state.CurrentJob is { CompletedAt: null })
+            {
+                Set(RunnerStatus.Busy);
+            }
+            else if (loop is not null && !loop.IsCompleted)
+            {
+                restart = true;
+                if (process is not null) Interrupt();
+                else if (!registering) lifetime?.Cancel();
+            }
+            else start = true;
+        }
+        if (start) await StartAsync(cancellationToken);
+    }
+
     public async ValueTask DisposeAsync()
     {
         await StopAsync(StopMode.CancelJobs);
@@ -107,19 +145,21 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         {
             while (true)
             {
-                lock (gate) if (stopping) break;
+                lock (gate) if (stopping || paused) break;
                 if (profile.Ephemeral && (jobFinished || !services.Registrar.IsRegistered(profile)))
                 {
                     Set(RunnerStatus.Recycling);
                     try
                     {
                         SecretValue token = await services.GitHub.CreateRunnerTokenAsync(RunnerTokenKind.Registration, profile.Scope, profile.Target, profile.GitHubUrl, cancellationToken);
-                        await services.Registrar.RegisterAsync(profile, token, true, cancellationToken);
+                        lock (gate) { if (stopping || paused) break; registering = true; }
+                        try { await services.Registrar.RegisterAsync(profile, token, true, cancellationToken); }
+                        finally { lock (gate) registering = false; }
                     }
                     catch (RegistrationTokenRequiredException exception) { Set(RunnerStatus.NeedsRegistration, services.Redactor.Redact(exception.Message)); break; }
                     jobFinished = false;
                 }
-                lock (gate) if (stopping) break;
+                lock (gate) if (stopping || paused) break;
                 Set(RunnerStatus.Starting);
                 var environment = new Dictionary<string, string?>(StringComparer.Ordinal) { ["ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE"] = "1", ["GH_TOKEN"] = null, ["GITHUB_TOKEN"] = null, ["GH_CONFIG_DIR"] = null, ["BUILDPANE_SERVICE"] = null };
                 foreach (string key in Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(key => key.StartsWith("ACTIONS_RUNNER_INPUT_", StringComparison.OrdinalIgnoreCase))) environment[key] = null;
@@ -128,7 +168,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 IManagedProcess? child;
                 lock (gate)
                 {
-                    if (stopping) break;
+                    if (stopping || paused) break;
                     cancellationToken.ThrowIfCancellationRequested();
                     child = services.Processes.Start(new(executable, ["run"]) { WorkingDirectory = profile.InstallDirectory, Environment = environment });
                     process = child; registrationLost = false; state = state with { ProcessId = child.Id, StartedAt = services.Time.GetUtcNow() };
@@ -149,6 +189,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 {
                     if (state.CurrentJob is { CompletedAt: null } open) Complete(open, workerResult ?? JobResult.Unknown, services.Time.GetUtcNow());
                     if (stopping) break;
+                    if (paused) break;
                     if (restart) { restart = false; continue; }
                 }
                 if (registrationLost) { Set(RunnerStatus.NeedsRegistration); break; }
@@ -183,11 +224,16 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             await pending;
             lock (gate) pending = lastSave;
             await pending;
-            if (restart && !stopping) { restart = false; failures = 0; lifetime = new(); var next = lifetime.Token; loop = Task.Run(() => RunAsync(next), CancellationToken.None); }
-            else
+            lock (gate)
             {
-                if (stopping || cancellationToken.IsCancellationRequested) Set(RunnerStatus.Stopped);
-                lease?.Dispose(); lease = null;
+                loop = null;
+                if (restart && !stopping && !paused) { restart = false; failures = 0; lifetime = new(); var next = lifetime.Token; loop = Task.Run(() => RunAsync(next), CancellationToken.None); }
+                else
+                {
+                    if (paused) Set(RunnerStatus.Paused);
+                    else if (stopping || cancellationToken.IsCancellationRequested) Set(RunnerStatus.Stopped);
+                    lease?.Dispose(); lease = null;
+                }
             }
         }
     }
@@ -219,6 +265,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             if (signal is ReconnectedSignal) { if (state.Status == RunnerStatus.Reconnecting) Set(RunnerStatus.Listening); return; }
             if (signal is JobStartedSignal started)
             {
+                if (paused) return;
                 jobCancellation?.Cancel();
                 jobCancellation?.Dispose();
                 workerResult = null;
@@ -233,7 +280,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             if (signal is JobCompletedSignal completed && state.CurrentJob is not null)
             {
                 Complete(state.CurrentJob, completed.Result, signal.Timestamp ?? services.Time.GetUtcNow());
-                if (restart) { Set(RunnerStatus.Stopping); Interrupt(); }
+                if (paused) { Interrupt(); }
+                else if (restart) { Set(RunnerStatus.Stopping); Interrupt(); }
                 else if (stopping) { Set(RunnerStatus.Stopping); Interrupt(); }
                 else Set(profile.Ephemeral ? RunnerStatus.Recycling : RunnerStatus.Listening);
             }
