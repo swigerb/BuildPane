@@ -237,6 +237,7 @@ public sealed class RealGitHubJobsTests
             {
                 if (daemon.Process.HasExited) throw new InvalidOperationException("Daemon exited: " + daemon.Text);
                 if (watch.Process.HasExited) throw new InvalidOperationException("Watch exited: " + watch.Text);
+                if (terminal.HasExited) throw new InvalidOperationException("Dashboard exited: " + terminal.Diagnostic());
                 var status = await CliAsync(["status", "--json"], token);
                 if (status.ExitCode == 0)
                 {

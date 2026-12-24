@@ -45,7 +45,8 @@ internal sealed class TerminalScreen(int width, int height)
         {
             foreach (char c in text)
             {
-                if (mode == 3) { if (c == '\a' || c == '\\') mode = 0; continue; }
+                if (mode == 4) { if (c is '\\' or '\a') mode = 0; else if (c != '\u001b') mode = 3; continue; }
+                if (mode == 3) { if (c == '\a') mode = 0; else if (c == '\u001b') mode = 4; continue; }
                 if (mode == 2) { if (c is >= '@' and <= '~') { Csi(c); mode = 0; } else escape.Append(c); continue; }
                 if (mode == 1)
                 {
@@ -112,6 +113,7 @@ internal sealed class TerminalScreen(int width, int height)
                 if (Number(0) == 1) Clear(0, row, column, row);
                 if (Number(0) == 2) Clear(0, row, width - 1, row);
                 break;
+            case 'X': Clear(column, row, Math.Min(width - 1, column + Math.Max(1, Number(0, 1)) - 1), row); break;
             case 's': savedRow = row; savedColumn = column; break;
             case 'u': row = savedRow; column = savedColumn; break;
         }

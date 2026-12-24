@@ -213,6 +213,8 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 
 **Transport.** A named pipe on Windows and a Unix domain socket elsewhere. The pipe name contains a hash of the data directory, so separate homes do not collide.
 
+Unix socket paths are limited to 103 UTF-8 bytes on macOS and 107 on Linux, excluding the terminating NUL. `start`, `daemon` and `doctor` report an overlong path and suggest shortening `BUILDPANE_HOME`; Linux can also use a short absolute `XDG_RUNTIME_DIR` when `BUILDPANE_HOME` is unset.
+
 **Access.** Current user only. The pipe uses `PipeOptions.CurrentUserOnly` on both sides, which also stops a client from talking to another user's impostor. The socket lives in a `0700` directory whose owner and mode are checked before use. A stale socket is deleted only while holding the supervisor lock. The daemon should not run elevated, because normal terminals could then not attach.
 
 **Framing.** A 4-byte little-endian payload length, then one UTF-8 JSON object with a `type` property. The length is checked before any payload is allocated: at most 64 KiB from clients and 4 MiB from the server.

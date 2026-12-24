@@ -3,16 +3,18 @@ using BuildPane.Cli.Dashboard;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Ipc;
 using BuildPane.Core.Models;
+using BuildPane.Platform.Ipc;
 using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log, bool? service = null) : BuildPaneCommand<WatchSettings>(outputService)
+public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log, bool? service = null, IAppPaths? paths = null) : BuildPaneCommand<WatchSettings>(outputService)
 {
     internal const int ConfigurationExitCode = 78;
 
     protected override async Task<int> RunAsync(WatchSettings settings, CancellationToken cancellationToken)
     {
+        if (paths is not null && RunnerBridge.SocketPathProblem(paths.RuntimeDirectory) is { } problem) throw new BuildPaneException(problem);
         bool managed = service ?? Environment.GetEnvironmentVariable("BUILDPANE_SERVICE") == "1";
         var current = await bridge.ConnectAsync(TimeSpan.FromSeconds(1), cancellationToken);
         if (current.Status == BridgeConnectStatus.Connected)

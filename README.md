@@ -58,6 +58,8 @@ On macOS and Linux, the background service restarts after an unsuccessful exit, 
 
 On Linux, if a local `watch` holds supervision when the service starts, it retries every 10 seconds until it can take over after the watch closes.
 
+On macOS and Linux, Unix daemon sockets have short path limits. If `start`, `daemon` or `doctor` reports that the path is too long, set `BUILDPANE_HOME` to a shorter path. On Linux, when `BUILDPANE_HOME` is unset, you can also set `XDG_RUNTIME_DIR` to a short absolute directory.
+
 In background mode, use `buildpane watch` to attach; closing that terminal does not stop builds. On Linux, if you need startup without a login session, use `loginctl enable-linger`.
 
 ## Architecture
