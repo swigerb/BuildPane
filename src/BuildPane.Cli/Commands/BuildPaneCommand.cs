@@ -46,7 +46,35 @@ internal static class CommandHelpers
             : configuration.Runners.Select(runner => Path.IsPathRooted(runner.WorkDirectory)
                 ? runner.WorkDirectory : Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray();
 
-    internal static Task<long?> WorkSizeAsync(BuildPaneConfig configuration, CancellationToken cancellationToken) =>
-        configuration.Runners.Count == 0 ? Task.FromResult<long?>(0) : WorkFolderScanner.MeasureAsync(configuration.Runners.Select(runner =>
-            Path.GetFullPath(Path.Combine(runner.InstallDirectory, runner.WorkDirectory))).ToArray(), cancellationToken);
+    internal static long? MeasuredWorkSize(BuildPaneConfig configuration, DashboardSnapshot? snapshot)
+    {
+        if (configuration.Runners.Count == 0) return 0;
+        if (snapshot?.Host is not { } host) return null;
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        string[] names = configuration.Runners.Select(runner => Path.GetFullPath(Path.Combine(runner.InstallDirectory, runner.WorkDirectory)))
+            .Distinct(comparer).ToArray();
+        long total = 0;
+        foreach (string name in names)
+        {
+            if (names.Any(other => !comparer.Equals(name, other) && name.StartsWith(Path.EndsInDirectorySeparator(other) ? other : other + Path.DirectorySeparatorChar,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))) continue;
+            DiskMetrics? disk = host.Disks.FirstOrDefault(disk => comparer.Equals(Path.GetFullPath(disk.Path), name));
+            if (disk?.WorkBytes is not { } bytes) return null;
+            total += bytes;
+        }
+        return total;
+    }
+
+    internal static async Task<long?> WorkSizeAsync(BuildPaneConfig configuration, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    {
+        if (configuration.Runners.Count == 0) return 0;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(timeout ?? TimeSpan.FromMilliseconds(250));
+        try
+        {
+            return await WorkFolderScanner.MeasureAsync(configuration.Runners.Select(runner =>
+                Path.GetFullPath(Path.Combine(runner.InstallDirectory, runner.WorkDirectory))).ToArray(), limit.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && limit.IsCancellationRequested) { return null; }
+    }
 }

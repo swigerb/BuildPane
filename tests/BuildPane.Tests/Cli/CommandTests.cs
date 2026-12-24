@@ -272,6 +272,28 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Status_prefers_complete_daemon_work_sizes_and_bounds_uncached_scans()
+    {
+        using var setup = new Setup();
+        string install = Path.Combine(setup.Paths.RunnersDirectory, "measured");
+        string work = Path.Combine(install, "_work");
+        setup.Config.Configuration = new() { Runners = [new() { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = install }] };
+        setup.Bridge.Source.Current = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow,
+            Version = "1", ProcessId = 1, Host = new() { SampledAt = DateTimeOffset.UtcNow, CpuPercent = 10,
+                Disks = [new(work, 1, 2, false) { WorkBytes = 1234 }] } };
+        int start = setup.Console.Output.Length;
+        var status = await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, status.ExitCode);
+        using var json = JsonDocument.Parse(setup.Console.Output[start..]);
+        Assert.Equal(1234, json.RootElement.GetProperty("workBytes").GetInt64());
+        Assert.Null(CommandHelpers.MeasuredWorkSize(setup.Config.Configuration, setup.Bridge.Source.Current with { Host = new()
+            { SampledAt = DateTimeOffset.UtcNow, Disks = [new(work, 1, 2, false)] } }));
+        Directory.CreateDirectory(work);
+        File.WriteAllText(Path.Combine(work, "file"), "data");
+        Assert.Null(await CommandHelpers.WorkSizeAsync(setup.Config.Configuration, TestContext.Current.CancellationToken, TimeSpan.Zero));
+    }
+
+    [Fact]
     public async Task Empty_status_and_runner_list_show_the_same_hint_and_default_disk()
     {
         using var setup = new Setup();

@@ -33,7 +33,7 @@ public sealed class RunnerCleanerTests
     {
         using var fixture = new Fixture();
         string folder = fixture.Folder("repo"); string file = Path.Combine(folder, "old");
-        File.WriteAllText(file, "12345"); Date(file, -20);
+        File.WriteAllText(file, "12345"); Date(file, -20); Date(folder, -20);
         CleanResult preview = await fixture.Cleaner.CleanAsync(new(DryRun: true), TestContext.Current.CancellationToken);
         Assert.True(preview.DryRun);
         Assert.Equal(5, preview.ReclaimedBytes);
@@ -98,6 +98,7 @@ public sealed class RunnerCleanerTests
         string folder = fixture.Folder("repo");
         string locked = Path.Combine(folder, "locked"); File.WriteAllText(locked, "locked"); Date(locked, -20);
         string free = Path.Combine(folder, "free"); File.WriteAllText(free, "free"); Date(free, -20);
+        Date(folder, -20);
         using var handle = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None);
         CleanResult result = await fixture.Cleaner.CleanAsync(new(), TestContext.Current.CancellationToken);
         Assert.True(result.HasFailures);
@@ -118,6 +119,7 @@ public sealed class RunnerCleanerTests
         try { Directory.CreateSymbolicLink(Path.Combine(folder, "link"), outside); }
         catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows()) { }
         if (Directory.Exists(Path.Combine(folder, "link"))) Date(Path.Combine(folder, "link"), -20);
+        Date(folder, -20);
         CleanResult result = await fixture.Cleaner.CleanAsync(new(), TestContext.Current.CancellationToken);
         Assert.False(result.HasFailures);
         Assert.False(Directory.Exists(folder));
@@ -134,10 +136,155 @@ public sealed class RunnerCleanerTests
         Assert.Contains("missing", missing.Skipped[0].Reason);
         Directory.CreateDirectory(Path.Combine(fixture.Root, "custom", "repo"));
         string file = Path.Combine(fixture.Root, "custom", "repo", "old"); File.WriteAllText(file, "data"); Date(file, -20);
+        Date(Path.GetDirectoryName(file)!, -20);
         CleanResult custom = await fixture.Cleaner.CleanAsync(new(RunnerId: "r"), TestContext.Current.CancellationToken);
         Assert.False(File.Exists(file));
         Assert.Contains(custom.Removed, item => item.Path == Path.GetDirectoryName(file));
         await Assert.ThrowsAsync<BuildPaneException>(() => fixture.Cleaner.CleanAsync(new(RunnerId: "missing"), TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("bin")]
+    [InlineData("externals")]
+    [InlineData("_diag")]
+    public async Task Reserved_runner_directories_are_refused_even_when_empty(string name)
+    {
+        using var fixture = new Fixture();
+        string reserved = Path.Combine(fixture.Profile.InstallDirectory, name);
+        string folder = Path.Combine(reserved, "old");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "keep"), "keep");
+        Date(folder, -20);
+        fixture.Profile = fixture.Profile with { WorkDirectory = name };
+        CleanResult result = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+        Assert.True(result.HasFailures);
+        Assert.Contains("reserved", result.Skipped[0].Reason);
+        Assert.True(Directory.Exists(folder));
+    }
+
+    [Fact]
+    public async Task Work_folders_overlapping_other_configured_runners_are_refused()
+    {
+        using var fixture = new Fixture();
+        string shared = Path.Combine(fixture.Root, "shared");
+        string repo = Path.Combine(shared, "repo");
+        Directory.CreateDirectory(repo);
+        File.WriteAllText(Path.Combine(repo, "keep"), "keep");
+        Date(repo, -20);
+        fixture.Profile = fixture.Profile with { WorkDirectory = shared };
+        fixture.Others.Add(fixture.Profile with { Id = "other", InstallDirectory = Path.Combine(fixture.Root, "other"), WorkDirectory = shared });
+        CleanResult sharedResult = await fixture.Cleaner.CleanAsync(new(RunnerId: "r", OlderThanDays: 0), TestContext.Current.CancellationToken);
+        Assert.True(sharedResult.HasFailures);
+        Assert.Contains("other", sharedResult.Skipped[0].Reason);
+        Assert.True(File.Exists(Path.Combine(repo, "keep")));
+        fixture.Others.Clear();
+        fixture.Others.Add(fixture.Profile with { Id = "other", InstallDirectory = Path.Combine(shared, "runner"), WorkDirectory = "custom" });
+        Directory.CreateDirectory(Path.Combine(shared, "runner"));
+        CleanResult installation = await fixture.Cleaner.CleanAsync(new(RunnerId: "r", OlderThanDays: 0), TestContext.Current.CancellationToken);
+        Assert.True(installation.HasFailures);
+        Assert.Contains("installation", installation.Skipped[0].Reason);
+    }
+
+    [Fact]
+    public async Task Top_level_entries_containing_runner_files_are_preserved_even_when_not_configured()
+    {
+        using var fixture = new Fixture();
+        string nested = fixture.Folder("repo", "runner");
+        Directory.CreateDirectory(Path.Combine(nested, "bin"));
+        File.WriteAllText(Path.Combine(nested, ".runner"), "keep");
+        File.WriteAllText(Path.Combine(nested, "bin", "Runner.Listener.exe"), "keep");
+        Date(nested, -20);
+        Date(Path.GetDirectoryName(nested)!, -20);
+        string old = fixture.Folder("old");
+        File.WriteAllText(Path.Combine(old, "data"), "data"); Date(old, -20);
+        CleanResult result = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+        Assert.True(result.HasFailures);
+        Assert.Contains(result.Skipped, item => item.Path == Path.GetDirectoryName(nested) && item.Reason!.Contains("runner files", StringComparison.Ordinal));
+        Assert.True(File.Exists(Path.Combine(nested, ".runner")));
+        Assert.True(File.Exists(Path.Combine(nested, "bin", "Runner.Listener.exe")));
+        Assert.False(Directory.Exists(old));
+    }
+
+    [Fact]
+    public async Task Linked_parents_are_resolved_before_installation_and_reserved_comparisons()
+    {
+        using var fixture = new Fixture();
+        string parent = Path.Combine(fixture.Root, "alias");
+        Link(parent, fixture.Root);
+        string install = fixture.Profile.InstallDirectory;
+        foreach (string name in new[] { "externals", "bin", "_diag" })
+        {
+            string target = Path.Combine(install, name, "old");
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(target, "keep"), "keep");
+            Date(target, -20);
+            fixture.Profile = fixture.Profile with { WorkDirectory = Path.Combine(parent, "runner", name) };
+            CleanResult result = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+            Assert.True(result.HasFailures);
+            Assert.Contains("reserved", result.Skipped[0].Reason);
+            Assert.True(File.Exists(Path.Combine(target, "keep")));
+        }
+        fixture.Profile = fixture.Profile with { WorkDirectory = Path.Combine(parent, "runner") };
+        CleanResult installation = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+        Assert.True(installation.HasFailures);
+        Assert.Contains("installation", installation.Skipped[0].Reason);
+        Assert.True(Directory.Exists(Path.Combine(install, "externals", "old")));
+    }
+
+    [Fact]
+    public async Task External_activity_is_checked_after_lock_and_immediately_before_each_deletion()
+    {
+        using var fixture = new Fixture();
+        string first = fixture.Folder("first");
+        string second = fixture.Folder("second");
+        File.WriteAllText(Path.Combine(first, "keep"), "keep");
+        File.WriteAllText(Path.Combine(second, "keep"), "keep");
+        Date(first, -20); Date(second, -20);
+        int calls = 0;
+        fixture.Activity = _ => ++calls == 2;
+        CleanResult afterLock = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+        Assert.Equal(2, calls);
+        Assert.Contains("outside BuildPane", afterLock.Skipped[0].Reason);
+        Assert.True(Directory.Exists(first));
+        calls = 0;
+        fixture.Activity = _ => ++calls == 4;
+        CleanResult beforeDeletion = await fixture.Cleaner.CleanAsync(new(OlderThanDays: 0), TestContext.Current.CancellationToken);
+        Assert.Equal(4, calls);
+        Assert.Contains("outside BuildPane", beforeDeletion.Skipped[0].Reason);
+        Assert.True(Directory.Exists(first));
+        Assert.True(Directory.Exists(second));
+    }
+
+    [Fact]
+    public async Task Recent_top_level_folder_and_loose_files_are_preserved_and_reported()
+    {
+        using var fixture = new Fixture();
+        string recent = fixture.Folder("recent");
+        File.WriteAllText(Path.Combine(recent, "old"), "old");
+        Date(Path.Combine(recent, "old"), -20);
+        Date(recent, -1);
+        File.WriteAllText(Path.Combine(fixture.Work, "loose"), "keep");
+        CleanResult result = await fixture.Cleaner.CleanAsync(new(), TestContext.Current.CancellationToken);
+        Assert.False(result.HasFailures);
+        Assert.Contains(result.Skipped, item => item.Path == recent && item.Reason!.Contains("age", StringComparison.Ordinal));
+        Assert.Contains(result.Skipped, item => item.Path == Path.Combine(fixture.Work, "loose") && item.Reason!.Contains("Loose", StringComparison.Ordinal));
+        Assert.True(File.Exists(Path.Combine(recent, "old")));
+        Assert.True(File.Exists(Path.Combine(fixture.Work, "loose")));
+    }
+
+    [Fact]
+    public void External_activity_compares_real_paths_through_linked_parents()
+    {
+        using var fixture = new Fixture();
+        string alias = Path.Combine(fixture.Root, "alias");
+        Link(alias, fixture.Root);
+        string configured = Path.Combine(alias, "runner");
+        string executable = Path.Combine(fixture.Profile.InstallDirectory, "bin", "Runner.Listener.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
+        File.WriteAllText(executable, "fixture");
+        Assert.True(RunnerActivity.Matches(executable, configured));
+        Assert.True(RunnerActivity.Matches(Path.Combine(configured, "bin", "Runner.Listener.exe"), fixture.Profile.InstallDirectory));
+        Assert.False(RunnerActivity.Matches(executable, Path.Combine(fixture.Root, "runner-other")));
     }
 
     private static void Date(string path, int days)
@@ -147,12 +294,26 @@ public sealed class RunnerCleanerTests
         else File.SetLastWriteTimeUtc(path, value);
     }
 
+    private static void Link(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            ArgumentList = { "/d", "/c", "mklink", "/J", link, target },
+        }) ?? throw new InvalidOperationException("Could not start mklink.");
+        process.WaitForExit(5000);
+        Assert.Equal(0, process.ExitCode);
+    }
+
     private sealed class Fixture : IDisposable
     {
         internal string Root { get; } = Path.Combine(Path.GetTempPath(), "bp-" + Guid.NewGuid().ToString("N")[..10]);
         internal string Work => Path.Combine(Root, "runner", "_work");
         internal RunnerProfile Profile { get; set; }
+        internal List<RunnerProfile> Others { get; } = [];
         internal bool Active { get; set; }
+        internal Func<RunnerProfile, bool>? Activity { get; set; }
         internal FakeLock Lock { get; } = new();
         internal RunnerCleaner Cleaner { get; }
         internal Fixture()
@@ -160,17 +321,17 @@ public sealed class RunnerCleanerTests
             Directory.CreateDirectory(Root);
             Profile = new() { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(Root, "runner") };
             Directory.CreateDirectory(Work);
-            var config = new FakeConfig(() => Profile);
-            Cleaner = new(config, Lock, TimeProvider.System, _ => Active);
+            var config = new FakeConfig(() => [Profile, .. Others]);
+            Cleaner = new(config, Lock, TimeProvider.System, profile => Activity?.Invoke(profile) ?? Active);
         }
         internal string Folder(params string[] parts) { string path = Path.Combine([Work, .. parts]); Directory.CreateDirectory(path); return path; }
         internal string Diag(string name, int days) { string path = Path.Combine(Root, "runner", "_diag", name); Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, "log"); Date(path, days); return path; }
         public void Dispose() { if (Directory.Exists(Root)) Directory.Delete(Root, true); }
     }
 
-    private sealed class FakeConfig(Func<RunnerProfile> profile) : IConfigStore
+    private sealed class FakeConfig(Func<RunnerProfile[]> profiles) : IConfigStore
     {
-        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new BuildPaneConfig { Runners = [profile()] });
+        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new BuildPaneConfig { Runners = profiles() });
         public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
