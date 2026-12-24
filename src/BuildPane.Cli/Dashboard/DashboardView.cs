@@ -14,8 +14,8 @@ public static class DashboardView
         snapshot = snapshot with { CapturedAt = now };
         view.StampNotice(now);
         view.ExpireNotice(now);
-        int headerHeight = Math.Min(3, height);
-        int footerHeight = height > 3 ? 1 : 0;
+        int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
+        int footerHeight = height > headerHeight ? 1 : 0;
         int remaining = height - headerHeight - footerHeight;
         int logHeight = remaining >= 8
             ? width < 75 ? Math.Min(7, remaining - 5) : width < 120 ? Math.Min(11, remaining - 5)

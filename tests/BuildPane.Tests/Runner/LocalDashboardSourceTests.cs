@@ -142,6 +142,105 @@ public sealed class LocalDashboardSourceTests
         Assert.Equal(2, log.Count("History unavailable: same"));
     }
 
+    [Fact]
+    public async Task Release_check_is_background_cached_and_throttled_across_restarts()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-release-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));
+            var downloader = new Downloader { Version = "2.331.0", Block = true };
+            var log = new CapturingLog();
+            var metrics = new Metrics();
+            await using (var source = new LocalDashboardSource(new Fleet(), metrics, new FailingHistory(), log, new(), "1", time, downloader, paths))
+            {
+                await source.StartAsync(TestContext.Current.CancellationToken);
+                await WaitAsync(() => source.Current.Host is not null && downloader.Calls == 1);
+                Assert.Null(source.Current.LatestRunnerVersion);
+                downloader.Release.TrySetResult();
+                await WaitAsync(() => source.Current.LatestRunnerVersion == "2.331.0");
+            }
+            var next = new Downloader { Version = "2.332.0" };
+            await using (var source = new LocalDashboardSource(new Fleet(), metrics, new FailingHistory(), log, new(), "1", time, next, paths))
+            {
+                await source.StartAsync(TestContext.Current.CancellationToken);
+                await WaitAsync(() => source.Current.LatestRunnerVersion == "2.331.0");
+                Assert.Equal(0, next.Calls);
+                time.Advance(TimeSpan.FromHours(23));
+                Assert.Equal(0, next.Calls);
+                time.Advance(TimeSpan.FromHours(1));
+                await WaitAsync(() => source.Current.LatestRunnerVersion == "2.332.0");
+                Assert.Equal(1, next.Calls);
+                time.Advance(TimeSpan.FromHours(1));
+                Assert.Equal(1, next.Calls);
+            }
+            Assert.Contains("2.332.0", await File.ReadAllTextAsync(Path.Combine(paths.StateDirectory, "runner-release.json"), TestContext.Current.CancellationToken));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Release_failures_are_silent_and_throttled_even_after_restart()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-release-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));
+            var log = new CapturingLog();
+            var failed = new Downloader { Failure = true };
+            await using (var source = new LocalDashboardSource(new Fleet(), new Metrics(), new FailingHistory(), log, new(), "1", time, failed, paths))
+            {
+                await source.StartAsync(TestContext.Current.CancellationToken);
+                await WaitAsync(() => failed.Calls == 1 && File.Exists(Path.Combine(paths.StateDirectory, "runner-release.json")));
+                Assert.Null(source.Current.LatestRunnerVersion);
+            }
+            var next = new Downloader { Version = "2.332.0" };
+            await using (var source = new LocalDashboardSource(new Fleet(), new Metrics(), new FailingHistory(), log, new(), "1", time, next, paths))
+            {
+                await source.StartAsync(TestContext.Current.CancellationToken);
+                await WaitAsync(() => source.Current.Host is not null);
+                time.Advance(TimeSpan.FromHours(23));
+                Assert.Equal(0, next.Calls);
+                Assert.Null(source.Current.LatestRunnerVersion);
+                time.Advance(TimeSpan.FromHours(1));
+                await WaitAsync(() => source.Current.LatestRunnerVersion == "2.332.0");
+                Assert.Equal(1, next.Calls);
+            }
+            Assert.Equal(0, log.Count("release failed"));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Release_timeout_preserves_cached_version_and_never_blocks_metrics()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-release-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));
+            var first = new Downloader { Version = "2.331.0" };
+            await using (var source = new LocalDashboardSource(new Fleet(), new Metrics(), new FailingHistory(), new CapturingLog(), new(), "1", time, first, paths))
+            {
+                await source.StartAsync(TestContext.Current.CancellationToken);
+                await WaitAsync(() => source.Current.LatestRunnerVersion == "2.331.0");
+            }
+            time.Advance(TimeSpan.FromDays(1));
+            var failed = new Downloader { Block = true };
+            await using var next = new LocalDashboardSource(new Fleet(), new Metrics(), new FailingHistory(), new CapturingLog(), new(), "1", time, failed, paths);
+            await next.StartAsync(TestContext.Current.CancellationToken);
+            await WaitAsync(() => failed.Calls == 1 && next.Current.Host is not null);
+            Assert.Equal("2.331.0", next.Current.LatestRunnerVersion);
+            time.Advance(TimeSpan.FromSeconds(5));
+            await WaitAsync(() => failed.Canceled);
+            Assert.Equal("2.331.0", next.Current.LatestRunnerVersion);
+            Assert.Equal(1, failed.Calls);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private static T Fake<T>() where T : class => DispatchProxy.Create<T, EmptyProxy>();
     public class EmptyProxy : DispatchProxy
     {
@@ -168,6 +267,30 @@ public sealed class LocalDashboardSourceTests
             if (Fail) throw new IOException("sample failed");
             return ValueTask.FromResult(new HostMetricsSnapshot { SampledAt = DateTimeOffset.UtcNow });
         }
+    }
+
+    private sealed class Downloader : IRunnerDownloader
+    {
+        internal string Version = "2.330.0";
+        internal bool Failure;
+        internal bool Block;
+        internal volatile bool Canceled;
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int calls;
+        internal int Calls => Volatile.Read(ref calls);
+        public async Task<RunnerRelease> GetLatestReleaseAsync(CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref calls);
+            if (Failure) throw new IOException("release failed");
+            if (Block)
+            {
+                try { await Release.Task.WaitAsync(cancellationToken); }
+                catch (OperationCanceledException) { Canceled = true; throw; }
+            }
+            return new(Version, "win-x64", "runner.zip", new Uri("https://example.test/runner.zip"), 1, new string('0', 64));
+        }
+        public Task<string> DownloadAsync(RunnerRelease release, IProgress<DownloadProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task ExtractAsync(string archivePath, string destinationDirectory, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class WaitingMetrics : IHostMetricsProvider

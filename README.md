@@ -51,6 +51,8 @@ Use `buildpane watch --no-tui` for plain-text output when you don't want the das
 
 In the dashboard, `P` pauses log scrolling; use `↑`/`↓` to scroll one line, `PgUp`/`PgDn` to scroll one page, and `End` to resume at the live tail. The paused indicator shows lines back / matching lines. `N` cycles all runners and individual runners; `F` filters to warnings and errors.
 
+The dashboard shows `[runner update]` when a newer GitHub Actions runner release is known for an installed runner. The background check is cached for a day and never blocks startup.
+
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry the same command. BuildPane skips GitHub unregistration when it already completed. Use `--local-only` to remove local configuration without unregistering from GitHub.
 
 ## Start with your operating system

@@ -102,7 +102,7 @@ public sealed class DashboardTests
                 Assert.DoesNotContain(" 00:00 ", output);
                 if (width == 80)
                 {
-                    Assert.Contains("+6 more", output);
+                    Assert.Contains("+5 more", output);
                 }
                 else
                 {
@@ -128,6 +128,56 @@ public sealed class DashboardTests
         Assert.DoesNotContain("█", output);
     }
 
+    [Theory]
+    [InlineData(60)]
+    [InlineData(80)]
+    [InlineData(100)]
+    [InlineData(160)]
+    public void Header_keeps_brand_mode_status_and_fleet_or_resources_in_two_rows(int width)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        foreach (DashboardMode mode in Enum.GetValues<DashboardMode>())
+        {
+            var view = new DashboardViewState { Mode = mode };
+            string[] lines = Frame(snapshot, view, width, 24).Split('\n');
+            Assert.Contains("BuildPane v1.2.3", lines[0]);
+            Assert.Contains("Building", lines[0]);
+            Assert.Contains(mode == DashboardMode.Local ? "Local" : "Attached to Daemon", lines[0]);
+            if (width < 100) Assert.Contains("CPU 91%", lines[1]);
+            else Assert.Contains("Runners: 3", lines[1]);
+            Assert.Contains("Active Job", lines[2]);
+            Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+        }
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(80)]
+    [InlineData(100)]
+    [InlineData(160)]
+    public void Runner_update_is_literal_subtle_and_only_shown_for_known_outdated_versions(int width)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState runner = snapshot.Runners[0] with { RunnerVersion = "2.330.0" };
+        snapshot = snapshot with { Runners = [runner, snapshot.Runners[1], snapshot.Runners[2]] };
+        Assert.DoesNotContain("[runner update]", Frame(snapshot, new(), width, 24));
+        foreach (string latest in new[] { "2.330.0", "2.329.1", "invalid" })
+            Assert.DoesNotContain("[runner update]", Frame(snapshot with { LatestRunnerVersion = latest }, new(), width, 24));
+        Assert.DoesNotContain("[runner update]", Frame(snapshot with { Runners = [runner with { RunnerVersion = null }], LatestRunnerVersion = "2.331.0" }, new(), width, 24));
+        snapshot = snapshot with { LatestRunnerVersion = "2.331.0" };
+        string[] lines = Frame(snapshot, new(), width, 24).Split('\n');
+        Assert.Contains("[runner update]", lines[width < 100 ? 2 : 1]);
+        if (width < 100) Assert.Contains("CPU 91%", lines[1]);
+        else Assert.Contains("Runners: 3", lines[1]);
+        var view = new DashboardViewState();
+        view.SetNotice("NOTICE-75");
+        lines = Frame(snapshot, view, width, 24).Split('\n');
+        Assert.Contains("NOTICE-75", lines[2]);
+        Assert.Contains("[runner update]", lines[width < 100 ? 2 : 1]);
+        Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+        Assert.DoesNotContain("[runner update]", Frame(snapshot with { Runners = [] }, new(), width, 24));
+    }
+
     [Fact]
     public void Active_step_stays_visible_when_the_window_is_small()
     {
@@ -136,7 +186,7 @@ public sealed class DashboardTests
         PopulateLogs(view);
         string output = Frame(snapshot, view, 60, 20);
         Assert.Contains("Run tests", output);
-        Assert.Contains("+6 more", output);
+        Assert.Contains("+5 more", output);
         Assert.DoesNotContain("Checkout", output);
         Assert.DoesNotContain("Publish artifacts", output);
     }
