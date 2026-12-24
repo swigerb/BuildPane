@@ -103,7 +103,16 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         bool start = false;
         lock (gate)
         {
-            if (this.paused == paused) return;
+            if (this.paused == paused)
+            {
+                // Repeating resume retries a start that failed, but leaves a working runner alone.
+                if (paused || stopping) return;
+                if (loop is not null && !loop.IsCompleted)
+                {
+                    if (state.Status == RunnerStatus.Faulted) restart = true;
+                    return;
+                }
+            }
             this.paused = paused;
             if (paused)
             {

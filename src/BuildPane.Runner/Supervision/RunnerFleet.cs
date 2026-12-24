@@ -7,6 +7,8 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
 {
     private readonly List<IRunnerSupervisor> runners = [];
     private readonly object gate = new();
+    // Covers reading or saving the pause setting together with applying it, so an older read can't undo a newer command.
+    private readonly SemaphoreSlim pauseGate = new(1, 1);
     private CancellationTokenSource? watcherCancellation;
     private Task? watcher;
     private int disposed;
@@ -53,13 +55,18 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
 
     public async Task<bool> SetPausedAsync(string runnerId, bool paused, CancellationToken cancellationToken = default)
     {
-        BuildPaneConfig updated = await config.UpdateAsync(value => value.Runners.Any(runner => runner.Id == runnerId)
-            ? value with { Runners = value.Runners.Select(runner => runner.Id == runnerId ? runner with { Paused = paused } : runner).ToArray() } : value, cancellationToken);
-        if (!updated.Runners.Any(runner => runner.Id == runnerId)) return false;
-        IRunnerSupervisor? runner;
-        lock (gate) runner = runners.FirstOrDefault(runner => runner.Profile.Id == runnerId);
-        if (runner is not null) await runner.SetPausedAsync(paused, cancellationToken);
-        return true;
+        await pauseGate.WaitAsync(cancellationToken);
+        try
+        {
+            BuildPaneConfig updated = await config.UpdateAsync(value => value.Runners.Any(runner => runner.Id == runnerId)
+                ? value with { Runners = value.Runners.Select(runner => runner.Id == runnerId ? runner with { Paused = paused } : runner).ToArray() } : value, cancellationToken);
+            if (!updated.Runners.Any(runner => runner.Id == runnerId)) return false;
+            IRunnerSupervisor? runner;
+            lock (gate) runner = runners.FirstOrDefault(runner => runner.Profile.Id == runnerId);
+            if (runner is not null) await runner.SetPausedAsync(paused, cancellationToken);
+            return true;
+        }
+        finally { pauseGate.Release(); }
     }
 
     private async Task WatchConfigAsync(CancellationToken token)
@@ -69,20 +76,23 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         {
             while (await timer.WaitForNextTickAsync(token))
             {
-                BuildPaneConfig current;
-                try { current = await config.LoadAsync(token); }
+                await pauseGate.WaitAsync(token);
+                try
+                {
+                    BuildPaneConfig current = await config.LoadAsync(token);
+                    IRunnerSupervisor[] snapshot;
+                    lock (gate) snapshot = runners.ToArray();
+                    foreach (IRunnerSupervisor runner in snapshot)
+                    {
+                        RunnerProfile? profile = current.Runners.FirstOrDefault(value => value.Id == runner.Profile.Id);
+                        if (profile is not null && profile.Paused != runner.Profile.Paused) await runner.SetPausedAsync(profile.Paused, token);
+                    }
+                }
                 catch (ConfigException error)
                 {
                     services.Log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "Could not watch runner pause settings: " + services.Redactor.Redact(error.Message));
-                    continue;
                 }
-                IRunnerSupervisor[] snapshot;
-                lock (gate) snapshot = runners.ToArray();
-                foreach (IRunnerSupervisor runner in snapshot)
-                {
-                    RunnerProfile? profile = current.Runners.FirstOrDefault(value => value.Id == runner.Profile.Id);
-                    if (profile is not null && profile.Paused != runner.Profile.Paused) await runner.SetPausedAsync(profile.Paused, token);
-                }
+                finally { pauseGate.Release(); }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
