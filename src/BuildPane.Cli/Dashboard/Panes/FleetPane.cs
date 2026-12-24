@@ -46,17 +46,19 @@ internal static class FleetPane
         }
         else
         {
-            lines.Add(Gauge("CPU ", host.CpuPercent, width));
-            lines.Add(Gauge("RAM ", Display.MemoryPercent(host), width, memory: host));
-            if (host.Disks.Count == 0)
+            DiskMetrics[] disks = host.Disks.Take(available >= 15 ? 2 : 1).ToArray();
+            int size = GaugeSize(host, disks, width, contentWidth);
+            lines.Add(Gauge("CPU ", host.CpuPercent, size, width, contentWidth));
+            lines.Add(Gauge("RAM ", Display.MemoryPercent(host), size, width, contentWidth, memory: host));
+            if (disks.Length == 0)
             {
-                lines.Add(Gauge("Disk", null, width));
+                lines.Add(Gauge("Disk", null, size, width, contentWidth));
             }
             else
             {
-                foreach (DiskMetrics disk in host.Disks.Take(available >= 15 ? 2 : 1))
+                foreach (DiskMetrics disk in disks)
                 {
-                    lines.Add(Gauge("Disk", Display.DiskPercent(disk), width, disk: disk));
+                    lines.Add(Gauge("Disk", Display.DiskPercent(disk), size, width, contentWidth, disk: disk));
                     if (width < 52 && lines.Count < available)
                         lines.Add(PaneLine.Text($" _work: {Display.WorkSize(disk.WorkBytes)}", Color.Grey));
                 }
@@ -90,11 +92,18 @@ internal static class FleetPane
         return PaneContent.Shorten(job, width);
     }
 
-    private static PaneLine Gauge(string label, double? value, int width, HostMetricsSnapshot? memory = null, DiskMetrics? disk = null)
+    private static int GaugeSize(HostMetricsSnapshot host, DiskMetrics[] disks, int width, int contentWidth)
     {
-        Color color = Display.ResourceColor(value);
-        int size = width < 52 ? 4 : 10;
-        int filled = value.HasValue ? (int)Math.Clamp(Math.Round(value.Value * size / 100), 0, size) : 0;
+        int longest = Math.Max(PaneContent.Cells(" CPU  " + GaugeDescription("CPU ", host.CpuPercent, width)),
+            PaneContent.Cells(" RAM  " + GaugeDescription("RAM ", Display.MemoryPercent(host), width, memory: host)));
+        if (disks.Length == 0) longest = Math.Max(longest, PaneContent.Cells(" Disk " + GaugeDescription("Disk", null, width)));
+        foreach (DiskMetrics disk in disks)
+            longest = Math.Max(longest, PaneContent.Cells(" Disk " + GaugeDescription("Disk", Display.DiskPercent(disk), width, disk: disk)));
+        return longest + 10 <= contentWidth ? 10 : 4;
+    }
+
+    private static string GaugeDescription(string label, double? value, int width, HostMetricsSnapshot? memory = null, DiskMetrics? disk = null)
+    {
         string description = Display.ResourcePercent(value);
         if (memory?.MemoryUsedBytes is long used && memory.MemoryTotalBytes is long total && width >= 52)
             description = $"{Display.Bytes(used)}/{Display.Bytes(total)} ({description})";
@@ -111,7 +120,21 @@ internal static class FleetPane
             if (width >= 52) description += $" (_work: {Display.WorkSize(disk.WorkBytes)})";
         }
         if (label == "Disk" && disk is null) description = "--";
-        return new(new Fragment($" {label} ", Color.Grey), new Fragment(value.HasValue ? new string('█', filled) + new string('░', size - filled) : new string('░', size), color),
-            new Fragment(label == "Disk" ? $" {description}" : $" {description} ", color, Right: true));
+        return label == "Disk" ? $" {description}" : $" {description} ";
+    }
+
+    private static PaneLine Gauge(string label, double? value, int size, int width, int contentWidth, HostMetricsSnapshot? memory = null, DiskMetrics? disk = null)
+    {
+        Color color = Display.ResourceColor(value);
+        int filled = value.HasValue ? (int)Math.Clamp(Math.Round(value.Value * size / 100), 0, size) : 0;
+        string description = GaugeDescription(label, value, width, memory, disk);
+        string prefix = $" {label} ";
+        if (PaneContent.Cells(prefix + description) + size > contentWidth)
+        {
+            if (disk is not null) description = description.TrimStart().Replace(" · ", " ", StringComparison.Ordinal);
+            else description = description.Trim();
+        }
+        return new(new Fragment(prefix, Color.Grey), new Fragment(value.HasValue ? new string('█', filled) + new string('░', size - filled) : new string('░', size), color),
+            new Fragment(description, color, Right: true));
     }
 }
