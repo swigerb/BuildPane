@@ -85,6 +85,40 @@ public sealed class WorkFolderScannerTests
             await WaitFor(() => cache.Get([root]) == 20);
             Assert.Null(cache.Get([Path.Combine(root, "missing")]));
             await WaitFor(() => cache.Get([Path.Combine(root, "missing")]) is null);
+            string nested = Path.Combine(root, "nested");
+            Directory.CreateDirectory(nested);
+            await File.WriteAllBytesAsync(Path.Combine(nested, "b"), new byte[5], TestContext.Current.CancellationToken);
+            time.Advance(TimeSpan.FromSeconds(30));
+            await WaitFor(() => cache.Get([root, nested]) == 25);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Host_metrics_measures_each_runner_without_delaying_the_snapshot()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-work-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string first = Path.Combine(root, "first");
+            string second = Path.Combine(root, "second");
+            Directory.CreateDirectory(first);
+            Directory.CreateDirectory(second);
+            await File.WriteAllBytesAsync(Path.Combine(first, "a"), new byte[10], TestContext.Current.CancellationToken);
+            await File.WriteAllBytesAsync(Path.Combine(second, "b"), new byte[20], TestContext.Current.CancellationToken);
+            var time = new FakeTimeProvider();
+            using var metrics = new HostMetricsProvider(time);
+            var snapshot = await metrics.SampleAsync([first, second], 0, TestContext.Current.CancellationToken);
+            Assert.Equal(2, snapshot.Disks.Count);
+            for (int i = 0; i < 100; i++)
+            {
+                snapshot = await metrics.SampleAsync([first, second], 0, TestContext.Current.CancellationToken);
+                if (snapshot.Disks.All(disk => disk.WorkBytes.HasValue)) break;
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
+            Assert.Equal(10, snapshot.Disks[0].WorkBytes);
+            Assert.Equal(20, snapshot.Disks[1].WorkBytes);
         }
         finally { Directory.Delete(root, true); }
     }
