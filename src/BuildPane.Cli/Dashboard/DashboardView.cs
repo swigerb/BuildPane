@@ -44,7 +44,7 @@ public static class DashboardView
             }
             else
             {
-                main.Update(JobPane.Render(snapshot, view, mainHeight, true));
+                main.Update(JobPane.Render(snapshot, view, mainHeight, true, width));
             }
             rows.Add(main.Size(mainHeight));
         }

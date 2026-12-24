@@ -38,8 +38,8 @@ public sealed class DashboardImageTests
             Assert.Contains("#39c5cf", svg);
             Assert.Contains("#3fb950", svg);
             Assert.Contains("[runner update]", svg);
-            Assert.DoesNotContain("~", svg);
-            if (!history) Assert.Contains("+2 more", svg);
+            Assert.DoesNotContain("~", svg.Replace("~02:00", "", StringComparison.Ordinal));
+            if (!history) Assert.Contains("+1 more", svg);
             Assert.DoesNotContain("\u001b", svg);
             Assert.Equal("svg", XDocument.Parse(svg).Root!.Name.LocalName);
             if (destination is not null)

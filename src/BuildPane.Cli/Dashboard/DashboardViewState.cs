@@ -27,6 +27,8 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public RunnerState? FocusedRunner(DashboardSnapshot snapshot)
     {
         return snapshot.Runners.FirstOrDefault(runner => runner.RunnerId == FocusedRunnerId)
+            ?? snapshot.Runners.FirstOrDefault(runner => runner.Status is RunnerStatus.Busy or RunnerStatus.Draining && runner.CurrentJob is not null)
+            ?? snapshot.Runners.FirstOrDefault(runner => runner.Status is RunnerStatus.Busy or RunnerStatus.Draining)
             ?? (snapshot.Runners.Count > 0 ? snapshot.Runners[0] : null);
     }
 

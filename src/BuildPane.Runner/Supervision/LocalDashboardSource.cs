@@ -28,6 +28,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     private TaskCompletionSource<DashboardCommandResult>? drain;
     private TaskCompletionSource<DashboardCommandResult>? force;
     private readonly Dictionary<string, string> backgroundErrors = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, (string Repository, string Workflow, string Key, TimeSpan? Average)> jobAverages = [];
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time,
         IRunnerDownloader? downloader = null, IAppPaths? paths = null)
@@ -168,7 +169,36 @@ public sealed class LocalDashboardSource : IDashboardSource
                 catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("history", "History unavailable", e); }
                 try { totals = await history.SummarizeAsync(new() { Limit = int.MaxValue }, token); BackgroundRecovered("summary"); }
                 catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("summary", "History summary unavailable", e); }
-                UpdateSnapshot(snapshot => snapshot with { CapturedAt = time.GetUtcNow(), Runners = fleet.States, Host = host, RecentRuns = runs, Totals = totals });
+                IReadOnlyList<RunnerState> runners = fleet.States;
+                foreach (RunnerState runner in runners)
+                {
+                    JobExecution? job = runner.CurrentJob;
+                    if (job is null || job.AverageDuration is not null || job.Repository is not { } repository || job.Workflow is not { } workflow)
+                    {
+                        continue;
+                    }
+                    string key = job.JobKey ?? job.JobName;
+                    if (jobAverages.TryGetValue(job.Id, out var cached) && cached.Repository == repository && cached.Workflow == workflow && cached.Key == key)
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        TimeSpan? average = await history.AverageDurationAsync(repository, workflow, key, token);
+                        jobAverages[job.Id] = (repository, workflow, key, average);
+                        BackgroundRecovered("average");
+                    }
+                    catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("average", "Job duration history unavailable", e); }
+                }
+                runners = fleet.States;
+                foreach (Guid id in jobAverages.Keys.Where(id => runners.All(runner => runner.CurrentJob?.Id != id)).ToArray()) jobAverages.Remove(id);
+                RunnerState[] withAverages = runners.Select(runner =>
+                {
+                    JobExecution? job = runner.CurrentJob;
+                    if (job is null || job.AverageDuration is not null || !jobAverages.TryGetValue(job.Id, out var cached) || cached.Average is not { } average) return runner;
+                    return runner with { CurrentJob = job with { AverageDuration = average } };
+                }).ToArray();
+                UpdateSnapshot(snapshot => snapshot with { CapturedAt = time.GetUtcNow(), Runners = withAverages, Host = host, RecentRuns = runs, Totals = totals });
                 if (!await timer.WaitForNextTickAsync(token)) break;
             }
         }
