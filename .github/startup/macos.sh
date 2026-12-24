@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p startup-logs
+home=$(mktemp -d)
+label=com.swigerb.buildpane
+domain="gui/$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+export BUILDPANE_HOME="$home"
+binary="$PWD/publish/buildpane"
+cleanup() {
+  "$binary" startup disable >/dev/null 2>&1 || true
+  launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+  rm -rf "$home"
+}
+trap cleanup EXIT
+wait_for() {
+  local label=$1; shift
+  for ((i=0;i<60;i++)); do
+    if "$@" > startup-logs/condition.log 2>&1; then return 0; fi
+    sleep 2
+  done
+  echo "Timed out: $label" >&2
+  cat startup-logs/condition.log >&2 || true
+  launchctl print "$domain/$label" >&2 || true
+  return 1
+}
+status() { "$binary" status --json | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["daemonRunning"] is True; print(data["snapshot"]["processId"])'; }
+down() { "$binary" status --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["daemonRunning"] is False'; }
+pid() { status 2>/dev/null; }
+running() { [[ $(pid) =~ ^[0-9]+$ ]]; }
+changed() { local current; current=$(pid); [[ $current =~ ^[0-9]+$ && $current != "$1" ]]; }
+stopped() { down && launchctl print "$domain/$label" | grep -Eq 'state = (waiting|not running)'; }
+[[ ! -e $plist ]] || { echo 'Unexpected pre-existing BuildPane startup registration.' >&2; exit 1; }
+"$binary" startup enable --mode background
+wait_for 'launchd initial start' running
+first=$(pid)
+echo "initial daemon PID $first"
+kill -9 "$first"
+wait_for 'launchd crash recovery' changed "$first"
+second=$(pid)
+echo "restarted daemon PID $second"
+"$binary" stop --force
+wait_for 'clean stop stays stopped' stopped
+sleep 12
+stopped
+launchctl bootout "$domain/$label"
+launchctl bootstrap "$domain" "$plist"
+wait_for 'bootstrap simulates a new login' running
+third=$(pid)
+echo "bootstrap daemon PID $third"
+"$binary" startup disable
+[[ ! -e $plist ]]
+launchctl print-disabled "$domain" | grep -F "\"$label\" => disabled"
+"$binary" stop --force || true
+wait_for 'disabled daemon stops' down
+launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+sleep 12
+down
+if launchctl print "$domain/$label" 2>/dev/null | grep -q 'state = running'; then
+  echo 'Disabled launch agent is still running.' >&2
+  exit 1
+fi
+echo 'macOS launchd enable, crash, clean stop, bootstrap and disable checks passed.'
+echo 'A true macOS login or reboot is not available on GitHub-hosted runners; bootstrap is the closest equivalent.'

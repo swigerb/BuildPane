@@ -1,0 +1,177 @@
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+New-Item -ItemType Directory -Force startup-logs | Out-Null
+$binary = (Resolve-Path publish/buildpane.exe).Path
+$binaryDirectory = 'C:\Users\Public\BuildPaneStartup'
+New-Item -ItemType Directory -Force $binaryDirectory | Out-Null
+Copy-Item $binary "$binaryDirectory\buildpane.exe" -Force
+$binary = "$binaryDirectory\buildpane.exe"
+$username = 'bpstartup'
+$home = 'C:\Users\Public\bp-startup-home'
+$credential = $null
+$client = $null
+$created = $false
+$original = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections
+$rdp = Get-Service TermService
+$firewall = Get-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue | Where-Object Enabled -eq 'True'
+$password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)) + 'aA1!'
+Write-Output "::add-mask::$password"
+function Log($message) { Add-Content startup-logs/windows.log $message }
+function Run($file, [string[]] $arguments) {
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $file
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.CreateNoWindow = $true
+    foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    $output = $process.StandardOutput.ReadToEndAsync()
+    $error = $process.StandardError.ReadToEndAsync()
+    if (!$process.WaitForExit(30000)) { $process.Kill($true); throw "Timed out: $file" }
+    return [pscustomobject]@{ ExitCode=$process.ExitCode; Output=$output.GetAwaiter().GetResult(); Error=$error.GetAwaiter().GetResult() }
+}
+function UserRun([string[]] $arguments) {
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $binary
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.LoadUserProfile = $true
+    $start.UserName = $username
+    $start.Domain = $env:COMPUTERNAME
+    $start.Password = $credential.Password
+    $start.Environment['BUILDPANE_HOME'] = $home
+    foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    $output = $process.StandardOutput.ReadToEndAsync()
+    $error = $process.StandardError.ReadToEndAsync()
+    if (!$process.WaitForExit(30000)) { $process.Kill($true); throw 'Timed out running BuildPane as temporary user' }
+    $result = [pscustomobject]@{ ExitCode=$process.ExitCode; Output=$output.GetAwaiter().GetResult(); Error=$error.GetAwaiter().GetResult() }
+    if ($result.ExitCode -ne 0) { throw "User command failed ($($result.ExitCode)): $($result.Error)" }
+    return $result.Output
+}
+function Wait-Condition($name, [scriptblock] $condition, $seconds = 90) {
+    $limit = (Get-Date).AddSeconds($seconds)
+    do {
+        try { if (& $condition) { return } } catch { Log $_.ToString() }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $limit)
+    throw "Timed out: $name"
+}
+function Sessions {
+    $result = Run 'query.exe' @('user')
+    $result.Output -split "`n" | Where-Object { $_ -match $username }
+}
+function Connect-Logon {
+    $file = Join-Path $env:RUNNER_TEMP 'buildpane-startup.rdp'
+    @(
+        'full address:s:127.0.0.1'
+        'username:s:.\bpstartup'
+        'authentication level:i:0'
+        'enablecredsspsupport:i:0'
+        'prompt for credentials:i:0'
+        'redirectclipboard:i:0'
+        'screen mode id:i:1'
+    ) | Set-Content $file
+    $entry = Run 'cmdkey.exe' @('/generic:TERMSRV/127.0.0.1', "/user:$env:COMPUTERNAME\$username", "/pass:$password")
+    if ($entry.ExitCode -ne 0) { throw "Could not save temporary RDP credential: $($entry.Error)" }
+    $client = Start-Process "$env:SystemRoot\System32\mstsc.exe" -ArgumentList $file -PassThru
+    Wait-Condition 'loopback RDP logon' { (Sessions) -match 'Active' } 45
+}
+function Disconnect-Logon {
+    $sessions = Sessions
+    foreach ($line in $sessions) {
+        if ($line -match '\s+(\d+)\s+(Active|Disc)') {
+            $id = $Matches[1]
+            $result = Run 'logoff.exe' @($id)
+            if ($result.ExitCode -ne 0) { Log "logoff: $($result.Error)" }
+        }
+    }
+    if ($client -and !$client.HasExited) { $client.CloseMainWindow() | Out-Null; Start-Sleep 2; if (!$client.HasExited) { $client.Kill() } }
+    Run 'cmdkey.exe' @('/delete:TERMSRV/127.0.0.1') | Out-Null
+    Wait-Condition 'temporary user logoff' { !(Sessions) } 30
+}
+function Daemon {
+    try { $value = UserRun @('status', '--json') | ConvertFrom-Json; return $value.daemonRunning } catch { return $false }
+}
+function Dashboard {
+    $processes = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'buildpane.exe' -and $_.CommandLine -match 'start.*--watch|watch' }
+    foreach ($process in $processes) {
+        $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner
+        if ($owner.User -eq $username) { return $true }
+    }
+    return $false
+}
+function Stop-Probe {
+    foreach ($process in Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'buildpane.exe' }) {
+        $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner
+        if ($owner.User -eq $username) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+}
+try {
+    $credential = [pscredential]::new($username, (ConvertTo-SecureString $password -AsPlainText -Force))
+    $null = New-LocalUser -Name $username -Password $credential.Password -PasswordNeverExpires -AccountNeverExpires
+    $created = $true
+    Add-LocalGroupMember -Group 'Remote Desktop Users' -Member $username
+    New-Item -ItemType Directory -Force $home | Out-Null
+    $acl = Get-Acl $home
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule("$env:COMPUTERNAME\$username",'Modify','ContainerInherit,ObjectInherit','None','Allow')
+    $acl.AddAccessRule($rule)
+    Set-Acl $home $acl
+    $binaryAcl = Get-Acl (Split-Path $binary)
+    $read = New-Object System.Security.AccessControl.FileSystemAccessRule("$env:COMPUTERNAME\$username",'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow')
+    $binaryAcl.AddAccessRule($read)
+    Set-Acl (Split-Path $binary) $binaryAcl
+    Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
+    if (@($firewall).Count -eq 0) {
+        Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'
+    }
+    if ($rdp.Status -ne 'Running') { Start-Service TermService }
+    Log 'RDP availability and temporary local user configured.'
+    UserRun @('startup', 'enable', '--mode', 'background') | Out-Null
+    $registration = UserRun @('startup', 'status', '--json') | ConvertFrom-Json
+    if (!$registration.isEnabled -or !$registration.isHealthy) { throw 'Background startup registration is unhealthy.' }
+    Connect-Logon
+    Wait-Condition 'background daemon from real logon' { Daemon }
+    Disconnect-Logon
+    Stop-Probe
+    UserRun @('startup', 'disable') | Out-Null
+    Connect-Logon
+    Start-Sleep 12
+    if (Daemon) { throw 'Disabled background daemon started on the next logon.' }
+    Disconnect-Logon
+    UserRun @('startup', 'enable', '--mode', 'interactive') | Out-Null
+    $registration = UserRun @('startup', 'status', '--json') | ConvertFrom-Json
+    if (!$registration.isEnabled -or $registration.mode -ne 'Interactive') { throw 'Interactive startup registration is unhealthy.' }
+    Connect-Logon
+    Wait-Condition 'interactive dashboard from real logon' { Dashboard }
+    Disconnect-Logon
+    Stop-Probe
+    UserRun @('startup', 'disable') | Out-Null
+    Connect-Logon
+    Start-Sleep 12
+    if (Dashboard) { throw 'Disabled interactive dashboard started on the next logon.' }
+    if (Daemon) { throw 'Disabled interactive startup also started a daemon.' }
+    Disconnect-Logon
+    Log 'Windows real logon checks passed for background and interactive startup and disable.'
+} catch {
+    Log $_.ToString()
+    try { Get-Service TermService | Out-String | Add-Content startup-logs/windows.log } catch {}
+    try { Run 'query.exe' @('user') | Out-String | Add-Content startup-logs/windows.log } catch {}
+    throw
+} finally {
+    try { Disconnect-Logon } catch {}
+    try { Stop-Probe } catch {}
+    try { UserRun @('startup', 'disable') | Out-Null } catch {}
+    if ($created) {
+        try { Remove-LocalGroupMember -Group 'Remote Desktop Users' -Member $username -ErrorAction SilentlyContinue } catch {}
+        try { Remove-LocalUser -Name $username -ErrorAction SilentlyContinue } catch {}
+    }
+    if ($original.fDenyTSConnections -eq 1) { Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 1 }
+    if ($rdp.Status -ne 'Running') { Stop-Service TermService -ErrorAction SilentlyContinue }
+    if (@($firewall).Count -eq 0) { Disable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue }
+    if (Test-Path $home) { Remove-Item $home -Recurse -Force }
+    if (Test-Path $binaryDirectory) { Remove-Item $binaryDirectory -Recurse -Force }
+    if (Test-Path "$env:RUNNER_TEMP\buildpane-startup.rdp") { Remove-Item "$env:RUNNER_TEMP\buildpane-startup.rdp" -Force }
+}
