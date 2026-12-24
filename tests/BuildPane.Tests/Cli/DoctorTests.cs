@@ -80,10 +80,14 @@ public sealed class DoctorTests
         Assert.Equal(DoctorSeverity.Warning, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
         hooks.Status = new HookStatus(HookInstallState.Damaged);
         Assert.Equal(DoctorSeverity.Failed, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
-        hooks.Status = new HookStatus(HookInstallState.Installed, true);
+        hooks.Status = new HookStatus(HookInstallState.Installed, true, "Existing hooks are chained; their failures block jobs (hooks.ignoreChainedHookExitCode=false).");
         DoctorResult chained = await check.CheckAsync(TestContext.Current.CancellationToken);
         Assert.Equal(DoctorSeverity.Warning, chained.Severity);
-        Assert.Contains("no longer block jobs", chained.Message);
+        Assert.Contains("failures block jobs", chained.Message);
+        hooks.Status = new HookStatus(HookInstallState.Outdated, false, "BuildPane-owned hook scripts are outdated");
+        DoctorResult outdated = await check.CheckAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(DoctorSeverity.Warning, outdated.Severity);
+        Assert.Contains("outdated", outdated.Message);
     }
 
     [Fact]

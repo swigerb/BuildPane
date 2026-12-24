@@ -16,6 +16,8 @@ BuildPane does not store GitHub credentials or registration tokens. It passes re
 
 BuildPane masks known secrets registered through `::add-mask::`, GitHub personal access token prefixes, Bearer tokens and common key/token patterns before buffering, displaying, storing or sending log text. The runner also masks known secrets. Redaction is best effort, not a guarantee: do not print secrets, and treat hook events and workflow-controlled text as untrusted.
 
+BuildPane's job-hook telemetry is fail-open, but pre-existing hooks chained by BuildPane retain their exit codes and can block jobs by default. A missing configured hook also fails. Only opt out of chained hook failures when that is acceptable for your machine or repository policy: set `"hooks": { "ignoreChainedHookExitCode": true }` in `config.json`. The default is `false`; changes apply when supervision starts or `buildpane runner update <runner>` runs.
+
 ## Runner downloads
 
 BuildPane verifies the official `actions/runner` archive against its release asset's SHA-256 digest or, if absent, the matching `BEGIN SHA <rid>` marker in the release notes. A missing digest or mismatch stops installation. Cached archives are hashed again before use, and extraction rejects absolute paths, traversal and links that escape the installation directory.
