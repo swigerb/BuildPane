@@ -152,6 +152,40 @@ public sealed class CommandTests
         Assert.False(setup.Startup.Enabled);
     }
 
+    [Fact]
+    public async Task Init_rejects_platform_unsupported_startup_before_contacting_github_or_registering()
+    {
+        var setup = new Setup();
+        setup.Startup.Modes = [StartupMode.Background];
+        var result = await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--startup", "INTERACTIVE"], TestContext.Current.CancellationToken);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Startup mode 'interactive' is not supported on this platform. Supported modes: background.", setup.Errors.ToString());
+        Assert.Equal(0, setup.GitHub.VisibilityCalls);
+        Assert.Null(setup.Manager.Request);
+        Assert.False(setup.Startup.Enabled);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Init_prompt_offers_only_platform_supported_modes(bool windows)
+    {
+        var setup = new Setup();
+        setup.Startup.Modes = windows ? [StartupMode.Background, StartupMode.Interactive] : [StartupMode.Background];
+        setup.Console.Interactive();
+        setup.Console.Input.PushTextWithEnter("n");
+        setup.Console.Input.PushTextWithEnter("y");
+        if (windows) setup.Console.Input.PushKey(ConsoleKey.DownArrow);
+        setup.Console.Input.PushKey(ConsoleKey.Enter);
+        var result = await setup.Tester.RunAsync(["init", "--repo", "owner/repo", "--name", "wizard", "--ephemeral", "--labels", "one"], TestContext.Current.CancellationToken);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("Startup mode", setup.Console.Output);
+        Assert.Contains("background", setup.Console.Output);
+        if (windows) Assert.Contains("interactive", setup.Console.Output);
+        else Assert.DoesNotContain("interactive", setup.Console.Output);
+        Assert.Equal(windows ? StartupMode.Interactive : StartupMode.Background, setup.Startup.Mode);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData(" \r\n\t")]
@@ -483,6 +517,8 @@ public sealed class CommandTests
 
     private sealed class FakeStartup : IStartupManager
     {
+        internal IReadOnlyList<StartupMode> Modes { get; set; } = [StartupMode.Background, StartupMode.Interactive];
+        public IReadOnlyList<StartupMode> SupportedModes => Modes;
         internal bool Enabled { get; private set; }
         internal StartupMode? Mode { get; private set; }
         public Task EnableAsync(StartupMode mode, CancellationToken cancellationToken = default) { Enabled = true; Mode = mode; return Task.CompletedTask; }
