@@ -1,6 +1,7 @@
 using BuildPane.Core.Abstractions;
 using BuildPane.Cli.Composition;
 using BuildPane.Core.Models;
+using BuildPane.Platform.Metrics;
 using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
@@ -44,4 +45,38 @@ internal static class CommandHelpers
         configuration.Runners.Count == 0 ? [configuration.Settings.RunnersDirectory ?? paths.RunnersDirectory]
             : configuration.Runners.Select(runner => Path.IsPathRooted(runner.WorkDirectory)
                 ? runner.WorkDirectory : Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray();
+
+    internal static long? MeasuredWorkSize(BuildPaneConfig configuration, DashboardSnapshot? snapshot)
+    {
+        if (configuration.Runners.Count == 0) return 0;
+        if (snapshot?.Host is not { } host) return null;
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        string[] names = configuration.Runners.Select(runner => Path.GetFullPath(Path.Combine(runner.InstallDirectory, runner.WorkDirectory)))
+            .Distinct(comparer).ToArray();
+        long total = 0;
+        foreach (string name in names)
+        {
+            if (names.Any(other => !comparer.Equals(name, other) && name.StartsWith(Path.EndsInDirectorySeparator(other) ? other : other + Path.DirectorySeparatorChar,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))) continue;
+            DiskMetrics? disk = host.Disks.FirstOrDefault(disk => comparer.Equals(Path.GetFullPath(disk.Path), name));
+            if (disk?.WorkBytes is not { } bytes) return null;
+            total += bytes;
+        }
+        return total;
+    }
+
+    internal static async Task<long?> WorkSizeAsync(BuildPaneConfig configuration, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    {
+        if (configuration.Runners.Count == 0) return 0;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        TimeSpan window = timeout ?? TimeSpan.FromMilliseconds(250);
+        if (window <= TimeSpan.Zero) { cancellationToken.ThrowIfCancellationRequested(); return null; }
+        limit.CancelAfter(window);
+        try
+        {
+            return await WorkFolderScanner.MeasureAsync(configuration.Runners.Select(runner =>
+                Path.GetFullPath(Path.Combine(runner.InstallDirectory, runner.WorkDirectory))).ToArray(), limit.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && limit.IsCancellationRequested) { return null; }
+    }
 }

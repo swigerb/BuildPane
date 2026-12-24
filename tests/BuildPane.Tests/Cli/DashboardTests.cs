@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using BuildPane.Cli.Commands;
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using Microsoft.Extensions.Time.Testing;
@@ -288,6 +289,52 @@ public sealed class DashboardTests
         Assert.Contains("Windows 3x", output);
         Assert.Contains("macOS 8x", output);
         Assert.All(output.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Theory]
+    [InlineData(69.9, "Green")]
+    [InlineData(70, "Yellow")]
+    [InlineData(89.9, "Yellow")]
+    [InlineData(90, "Red")]
+    public void Resource_thresholds_are_consistent_at_the_edges(double percent, string color)
+    {
+        Assert.Equal(color.ToLowerInvariant(), Display.ResourceColor(percent).ToString());
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(100, 30)]
+    [InlineData(160, 45)]
+    public void Disk_used_percentage_and_low_warning_are_visible_at_terminal_sizes(int width, int height)
+    {
+        var snapshot = Snapshot("idle") with { Host = new() { SampledAt = Now, CpuPercent = 69.9, MemoryUsedBytes = 70, MemoryTotalBytes = 100,
+            Disks = [new("work", 48, 100, true) { WorkBytes = 4_500_000_000 }] } };
+        string output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.All(output.Split('\n', StringSplitOptions.RemoveEmptyEntries), line => Assert.True(new Segment(line.TrimEnd('\r')).CellCount() <= width));
+        if (width >= 100)
+        {
+            Assert.Contains("69.9%", output);
+            Assert.Contains("70%", output);
+            Assert.Contains(width == 160 ? "52% used" : "52%", output);
+            Assert.Contains("48 B free", output);
+            Assert.Contains("! LOW", output);
+            Assert.Contains("4.2 GiB", output);
+        }
+        else
+        {
+            Assert.Contains("Disk 52% used", output);
+            Assert.Contains("!", output);
+            Assert.Contains("_work: 4.2 GiB", output);
+        }
+        snapshot = snapshot with { Host = snapshot.Host with { Disks = [new("work", 48, 100, false)] } };
+        output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.Contains("unavailable", output);
+        Assert.DoesNotContain("0 B", output);
+        snapshot = snapshot with { Host = snapshot.Host with { Disks = [] } };
+        output = Frame(snapshot, new DashboardViewState(), width, height);
+        Assert.DoesNotContain("0% used", output);
+        Assert.Contains("Disk", output);
+        Assert.Contains("--", output);
     }
 
     [Fact]
@@ -594,6 +641,41 @@ public sealed class DashboardTests
         Assert.Equal(DashboardCommandKind.RestartRunner, command.Kind);
         Assert.Equal("first", command.RunnerId);
         Assert.True(controller.QuitRequested);
+    }
+
+    [Fact]
+    public void D_targets_one_runner_or_explicit_focus_and_renders_at_both_widths()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        var view = new DashboardViewState();
+        var controller = new HotkeyController(new FakeKeys('d'));
+        Assert.Empty(controller.Poll(snapshot, view));
+        Assert.Contains("Select a runner", view.Notice);
+        view.CycleRunner(snapshot);
+        view.CycleRunner(snapshot);
+        DashboardSnapshot replaced = snapshot with { Runners = [snapshot.Runners[0], snapshot.Runners[1] with { RunnerId = "third" }] };
+        Assert.Empty(new HotkeyController(new FakeKeys('d')).Poll(replaced, view));
+        DashboardCommand pause = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
+        Assert.Equal(DashboardCommandKind.PauseRunner, pause.Kind);
+        Assert.Equal("second", pause.RunnerId);
+        snapshot = snapshot with { Runners = [snapshot.Runners[1] with { Status = RunnerStatus.Paused }] };
+        DashboardCommand resume = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
+        Assert.Equal(DashboardCommandKind.ResumeRunner, resume.Kind);
+        foreach (int width in new[] { 80, 160 })
+        {
+            string frame = Frame(snapshot, new(), width, width == 80 ? 24 : 45);
+            Assert.Contains("[D]", frame);
+            Assert.Contains("Paused", frame);
+            Assert.All(frame.Split('\n'), line => Assert.True(line.Length <= width));
+        }
+        snapshot = Snapshot("multi");
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { Status = RunnerStatus.Draining }, snapshot.Runners[1] with { Status = RunnerStatus.Paused }] };
+        foreach (int width in new[] { 80, 160 })
+        {
+            string[] lines = Frame(snapshot, new(), width, width == 80 ? 24 : 45).Split('\n');
+            Assert.Contains("1 draining", lines[1]);
+            Assert.Contains("1 paused", lines[1]);
+        }
     }
 
     [Fact]
