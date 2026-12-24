@@ -33,13 +33,14 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 {
                     view.StampNotice(time.GetUtcNow());
                     view.ExpireNotice(time.GetUtcNow());
+                    view.SyncHistory(source.Current);
                     foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                     {
                         commands.Add(Send(command, linked.Token));
                     }
-                    if (hotkeys.HistoryRequested)
+                    foreach (Guid id in hotkeys.HistoryRequests)
                     {
-                        JobExecution? selected = source.Current.RecentRuns.ElementAtOrDefault(view.HistoryIndex);
+                        JobExecution? selected = view.SelectedHistoryJob(source.Current, id);
                         if (selected is not null)
                         {
                             if (history is null) view.SetHistoryDetail(selected.Id, selected);
@@ -49,17 +50,17 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                             }
                         }
                     }
-                    if (hotkeys.RerunRequested)
+                    foreach (Guid id in hotkeys.RerunRequests)
                     {
-                        view.SetHistoryConfirmation(false);
-                        JobExecution? selected = view.HistoryDetail ?? source.Current.RecentRuns.ElementAtOrDefault(view.HistoryIndex);
-                        if (selected?.RunId is not long run) view.SetHistoryAction("This run has no GitHub run ID.");
-                        else if (rerun is null) view.SetHistoryAction("Rerun is unavailable.");
+                        JobExecution? selected = view.SelectedHistoryJob(source.Current, id);
+                        if (selected?.RunId is not long run) view.SetHistoryAction(id, "This run has no GitHub run ID.");
+                        else if (rerun is null) view.SetHistoryAction(id, "Rerun is unavailable.");
                         else if (rerunTask is null || rerunTask.IsCompleted)
                         {
-                            view.SetHistoryAction("Requesting rerun of failed jobs...");
-                            rerunTask = RerunAsync(run, linked.Token);
+                            view.SetHistoryAction(id, "Requesting rerun of failed jobs...");
+                            rerunTask = RerunAsync(id, run, linked.Token);
                         }
+                        else view.SetHistoryAction(id, "Another rerun is already in progress; wait for it to finish.");
                     }
                     hotkeys.ResetHistoryRequests();
                     if (historyTask is { IsCompleted: true }) { await historyTask; historyTask = null; }
@@ -156,16 +157,16 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         }
 
-        async Task RerunAsync(long run, CancellationToken token)
+        async Task RerunAsync(Guid id, long run, CancellationToken token)
         {
             try
             {
                 await Task.Run(() => rerun!.RerunAsync(run, token), token);
-                view.SetHistoryAction("Requested rerun of failed jobs.");
+                view.SetHistoryAction(id, "Requested rerun of failed jobs.");
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
             {
-                view.SetHistoryAction(exception.Message);
+                view.SetHistoryAction(id, exception.Message);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         }

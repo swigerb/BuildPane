@@ -21,7 +21,7 @@ internal static class HistoryPane
             lines.Add(PaneLine.Text($" {repository.Repository ?? "(unknown)"}: {repository.Succeeded}/{repository.TotalRuns} passed  {new string('#', Math.Clamp(repository.TotalRuns, 0, 20))}", Color.Cyan1));
         }
         int rows = Math.Max(1, height - 3 - lines.Count);
-        int selected = Math.Clamp(view.HistoryIndex, 0, Math.Max(0, snapshot.RecentRuns.Count - 1));
+        int selected = view.HistoryIndexFor(snapshot);
         int start = Math.Max(0, Math.Min(selected - rows / 2, snapshot.RecentRuns.Count - rows));
         for (int index = start; index < Math.Min(snapshot.RecentRuns.Count, start + rows); index++)
         {
@@ -40,8 +40,7 @@ internal static class HistoryPane
 
     private static PaneContent Detail(DashboardSnapshot snapshot, DashboardViewState view, int height)
     {
-        JobExecution? selected = snapshot.RecentRuns.FirstOrDefault(job => job.Id == view.HistorySelection);
-        JobExecution? job = view.HistoryDetail ?? selected;
+        JobExecution? job = view.SelectedHistoryJob(snapshot);
         var lines = new List<PaneLine>();
         if (job is not null)
             lines.Add(PaneLine.Text($" {job.RunId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}  {job.JobName}  {job.Result}", Color.White, true));
