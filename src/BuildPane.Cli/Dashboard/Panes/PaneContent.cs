@@ -235,4 +235,26 @@ internal sealed class PaneContent(string title, IReadOnlyList<PaneLine> lines, i
         }
         return builder.ToString();
     }
+
+    internal static int Cells(string text) => new Segment(Clean(text)).CellCount();
+
+    internal static string Shorten(string text, int width)
+    {
+        text = Clean(text);
+        if (width <= 0) return "";
+        if (Cells(text) <= width) return text;
+        if (width == 1) return "…";
+        var builder = new StringBuilder();
+        int used = 0;
+        TextElementEnumerator elements = StringInfo.GetTextElementEnumerator(text);
+        while (elements.MoveNext())
+        {
+            string element = elements.GetTextElement();
+            int cells = Cells(element);
+            if (used + cells > width - 1) break;
+            builder.Append(element);
+            used += cells;
+        }
+        return builder.Append('…').ToString();
+    }
 }

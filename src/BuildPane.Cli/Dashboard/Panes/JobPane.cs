@@ -30,15 +30,23 @@ internal static class JobPane
                 lines.Add(PaneLine.Text($" {job.Repository ?? runner.Target}  /  {job.Workflow ?? "-"}{owner}"));
                 TimeSpan elapsed = job.ElapsedAt(snapshot.CapturedAt);
                 TimeSpan? average = Display.JobAverage(job, snapshot.RecentRuns);
-                int nameBudget = Math.Clamp((narrow ? width : (int)Math.Round(width * 0.6)) - 38, 8, 40);
-                string jobName = job.JobName.Length > nameBudget ? job.JobName[..(nameBudget - 1)] + "…" : job.JobName;
-                var timing = new List<Fragment> { new(" Job: ", Color.White, true), new(jobName, Color.White, true),
-                    new($"  |  {Display.Duration(elapsed)}", average is { } expected && elapsed > expected + TimeSpan.FromTicks(expected.Ticks / 2) ? Color.Yellow : Color.White, true) };
-                if (average is { } known) timing.Add(new Fragment($" / ~{Display.Duration(known)} avg", Color.Grey));
-                if (job.RunNumber is > 0)
+                int paneWidth = narrow ? width : (int)Math.Round(width * 0.6);
+                int contentWidth = Math.Max(0, paneWidth - (height >= 3 && paneWidth >= 3 ? 2 : 0));
+                string prefix = " Job: ";
+                string elapsedText = $"  |  {Display.Duration(elapsed)}";
+                string averageText = average is { } known ? $" / ~{Display.Duration(known)} avg" : "";
+                string runText = job.RunNumber is > 0 ? $"  #{job.RunNumber.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : "";
+                int fixedWidth = PaneContent.Cells(prefix + elapsedText + runText);
+                const int minimumNameCells = 8;
+                if (fixedWidth + PaneContent.Cells(averageText) + minimumNameCells > contentWidth) averageText = "";
+                int nameBudget = Math.Max(0, contentWidth - fixedWidth - PaneContent.Cells(averageText));
+                string jobName = PaneContent.Shorten(job.JobName, nameBudget);
+                var timing = new List<Fragment> { new(prefix, Color.White, true), new(jobName, Color.White, true),
+                    new(elapsedText, average is { } expected && elapsed > expected + TimeSpan.FromTicks(expected.Ticks / 2) ? Color.Yellow : Color.White, true) };
+                if (averageText.Length > 0) timing.Add(new Fragment(averageText, Color.Grey));
+                if (runText.Length > 0)
                 {
-                    timing.Add(new Fragment($"  #{job.RunNumber.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}", Color.Cyan1,
-                        Link: Display.RunLink(job)));
+                    timing.Add(new Fragment(runText, Color.Cyan1, Link: Display.RunLink(job)));
                 }
                 lines.Add(new(timing.ToArray()));
                 if (narrow || width < 120)
