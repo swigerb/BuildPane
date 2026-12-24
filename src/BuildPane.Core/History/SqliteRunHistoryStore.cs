@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -8,6 +9,7 @@ namespace BuildPane.Core.History;
 public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, IDisposable
 {
     private const int SchemaVersion = 2;
+    private const int SqliteBusy = 5, SqliteLocked = 6;
     private const string Columns = "id,runner,name,started,completed,result,repository,workflow,jobkey,runid,runnumber,branch,sha,actor,visibility,billable,equivalent,failingstep,runurl";
     private readonly SemaphoreSlim gate = new(1, 1);
     private bool initialized;
@@ -134,9 +136,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
                 {
                     if (!initialized)
                     {
-                        await using SqliteCommand command = connection.CreateCommand();
-                        command.CommandText = "PRAGMA journal_mode=WAL";
-                        await command.ExecuteNonQueryAsync(cancellationToken);
+                        await EnableWalAsync(connection, cancellationToken);
                         if (await VersionAsync(connection, null, cancellationToken) < SchemaVersion) await MigrateAsync(connection, cancellationToken);
                         initialized = true;
                     }
@@ -149,6 +149,33 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         finally
         {
             if (!ready) await connection.DisposeAsync();
+        }
+    }
+
+    private static async Task EnableWalAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await using SqliteCommand command = connection.CreateCommand();
+                command.CommandTimeout = 1;
+                command.CommandText = "PRAGMA journal_mode";
+                if (string.Equals(await command.ExecuteScalarAsync(cancellationToken) as string, "wal", StringComparison.OrdinalIgnoreCase)) return;
+                command.CommandText = "PRAGMA journal_mode=WAL";
+                string? mode = await command.ExecuteScalarAsync(cancellationToken) as string;
+                if (!string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Could not enable WAL for run history: journal mode is '{mode}'.");
+                return;
+            }
+            catch (SqliteException exception) when ((exception.SqliteErrorCode & 0xff) is SqliteBusy or SqliteLocked)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (elapsed.Elapsed >= TimeSpan.FromSeconds(10)) throw;
+                await Task.Delay(25, cancellationToken);
+            }
         }
     }
 
