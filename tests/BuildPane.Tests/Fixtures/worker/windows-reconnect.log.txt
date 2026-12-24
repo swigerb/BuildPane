@@ -1,11 +1,11 @@
 [2026-12-23 21:20:26Z INFO Worker] Job message:
-  {
-   "jobId": "55555555-5555-5555-5555-555555555555",
-   "jobDisplayName": "build",
-   "variables": {
-     "system.github.workspace": "C:\\actions-runner\\_work\\sample\\sample"
-   }
- }
+ {
+  "jobId": "55555555-5555-5555-5555-555555555555",
+  "jobDisplayName": "build",
+  "variables": {
+    "system.github.workspace": "C:\\actions-runner\\_work\\sample\\sample"
+  }
+}
 [2026-12-23 21:20:27Z INFO StepsRunner] Processing step: DisplayName='Checkout'
 [2026-12-23 21:20:28Z INFO StepsRunner] Step result: Succeeded
 [2026-12-23 21:20:29Z INFO StepsRunner] Processing step: DisplayName='Build'
