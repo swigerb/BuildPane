@@ -72,7 +72,7 @@ Existing job hooks still run but can no longer block a job, because BuildPane's 
 
 ## Real GitHub job tests
 
-The opt-in end-to-end test registers temporary runners on a **private test repository** and runs passing, failing and cancelled jobs. It requires GitHub CLI authentication and the `Scenario` workflow in that repository. Run it with:
+The opt-in end-to-end test registers temporary runners on a **private test repository** and runs passing, failing and cancelled jobs. It checks history, statistics, secret redaction and the interactive dashboard. It requires GitHub CLI authentication and the `Scenario` workflow in that repository. Run it with:
 
 ```sh
 dotnet build BuildPane.slnx -c Release

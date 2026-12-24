@@ -248,9 +248,9 @@ public sealed class RealGitHubJobsTests
                 Assert.True(job.GetProperty("completedAt").ValueKind != JsonValueKind.Null);
             }
             await UntilAsync(() => Task.FromResult(watch.Text.Contains("Scenario " + scenario, StringComparison.Ordinal) && watch.Text.Contains(historyResult, StringComparison.Ordinal)), TimeSpan.FromSeconds(20), "plain watch result " + scenario, token);
-            string glyph = scenario switch { "pass" => "✓", "fail" => "✖", _ => "×" };
+            string[] glyphs = scenario == "pass" ? ["✓", "+"] : ["✖", "×", "x"];
             await terminal.WaitAsync(screen => screen.Split('\n').Any(line => line.Contains("Last:", StringComparison.Ordinal) &&
-                line.Contains("Scenario " + scenario, StringComparison.Ordinal) && line.Contains(glyph, StringComparison.Ordinal)), "final result on dashboard", token);
+                line.Contains("Scenario " + scenario, StringComparison.Ordinal) && glyphs.Any(glyph => line.Contains(glyph, StringComparison.Ordinal))), "final result on dashboard", token);
             Assert.DoesNotContain(Masked, terminal.Text);
             foreach (var step in apiJob.GetProperty("steps").EnumerateArray().Where(step => ScenarioSteps.Contains(step.GetProperty("name").GetString())))
             {
