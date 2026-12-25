@@ -62,6 +62,24 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Logs_prints_excerpt_lines_separately_and_removes_controls()
+    {
+        using var setup = new Setup();
+        setup.History.Jobs = [new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "job", StartedAt = DateTimeOffset.UtcNow,
+            RunId = 42, Result = JobResult.Failed, LogExcerpt = "first\u001b[31m red\u001b[0m\r\nsecond\u0007 line\n\nlast line" }];
+        int offset = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["logs", "--last-failed"], TestContext.Current.CancellationToken)).ExitCode);
+        string text = setup.Console.Output[offset..].ReplaceLineEndings("\n");
+        Assert.Contains("first red\nsecond line\n\nlast line\n", text);
+        Assert.DoesNotContain("\u001b", text);
+        Assert.DoesNotContain("\u0007", text);
+        offset = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["logs", "42", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var json = JsonDocument.Parse(setup.Console.Output[offset..]);
+        Assert.Equal(setup.History.Jobs[0].LogExcerpt, json.RootElement[0].GetProperty("logExcerpt").GetString());
+    }
+
+    [Fact]
     public async Task Stored_history_and_logs_json_omit_steps_even_if_the_store_supplies_them()
     {
         using var setup = new Setup();
