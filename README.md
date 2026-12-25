@@ -19,7 +19,7 @@ buildpane init
 buildpane watch
 ```
 
-Install the .NET global tool from NuGet.org with the .NET 11 runtime:
+Or, if you have the .NET 11 SDK, install the global tool from NuGet.org:
 
 ```sh
 dotnet tool install -g BuildPane
