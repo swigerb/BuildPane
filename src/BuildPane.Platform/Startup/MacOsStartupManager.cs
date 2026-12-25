@@ -17,13 +17,17 @@ public sealed class MacOsStartupManager(IProcessRunner processes, IAppPaths path
         if (mode != StartupMode.Background) throw new BuildPaneException("macOS startup supports only --mode background.");
         paths.EnsureCreated();
         StartupHelpers.PrivateDirectory(DirectoryPath);
+        var current = await StartupHelpers.RunAsync(processes, "launchctl", ["print", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
+        string plist = BuildPlist(launch);
+        if (current.ExitCode == 0 && current.StandardOutput.Contains("state = running", StringComparison.Ordinal) &&
+            File.Exists(PlistPath) && await File.ReadAllTextAsync(PlistPath, cancellationToken) != plist)
+            throw new BuildPaneException("Startup configuration changed, but the running daemon was not restarted. Run 'buildpane stop', then 'buildpane startup enable' to apply it.");
+        await StartupHelpers.RunAsync(processes, "launchctl", ["enable", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
         string file = PlistPath + "." + Guid.NewGuid().ToString("N");
         try
         {
-            await File.WriteAllTextAsync(file, BuildPlist(launch), cancellationToken);
+            await File.WriteAllTextAsync(file, plist, cancellationToken);
             File.Move(file, PlistPath, true);
-            await StartupHelpers.RunAsync(processes, "launchctl", ["enable", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
-            var current = await StartupHelpers.RunAsync(processes, "launchctl", ["print", Domain + "/" + StartupHelpers.Label], cancellationToken, optional: true);
             if (current.ExitCode == 0 && current.StandardOutput.Contains("state = running", StringComparison.Ordinal))
                 return;
             if (current.ExitCode == 0)
