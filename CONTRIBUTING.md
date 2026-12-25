@@ -21,6 +21,13 @@ The solution uses .NET 11. Tests run with xUnit v3 on Microsoft.Testing.Platform
 dotnet test --project tests/BuildPane.Tests --filter-class "BuildPane.Tests.Core.*"
 ```
 
+To pack and install the CLI from source, run:
+
+```sh
+dotnet pack src/BuildPane.Cli -c Release -o artifacts
+dotnet tool install -g BuildPane --source ./artifacts
+```
+
 ### Real GitHub jobs
 
 [`RealGitHubJobsTests.cs`](tests/BuildPane.Tests/EndToEnd/RealGitHubJobsTests.cs) registers and removes real runners and dispatches jobs. Set `BUILDPANE_E2E_REPOSITORY` to a separate private repository in `owner/repository` format. For local runs, use an isolated GitHub CLI login or set `BUILDPANE_E2E_TOKEN` to a dedicated credential with access to that repository; do not use the owner's personal `gh` token as a secret. The test skips if the repository variable is unset.

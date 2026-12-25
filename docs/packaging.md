@@ -1,6 +1,6 @@
 # Packaging and installation
 
-BuildPane publishes self-contained, single-file binaries for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64 and x64. They do not require .NET 11. The .NET global tool is separate and does require .NET 11. The tool is not on NuGet.org yet; see [NuGet](#nuget) for how to publish it.
+BuildPane publishes self-contained, single-file binaries for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64 and x64. They do not require .NET 11. The .NET global tool requires the .NET 11 runtime and is available from [NuGet.org](https://www.nuget.org/packages/BuildPane).
 
 Download a binary and `SHA256SUMS` from [GitHub Releases](https://github.com/swigerb/BuildPane/releases), verify the archive, and extract it. The executable is `buildpane.exe` on Windows or `buildpane` on Linux/macOS, at the archive root beside `LICENSE`; do not look in a nested directory. The Unix archives preserve the executable bit. Put the binary in a directory on `PATH`.
 
@@ -17,6 +17,13 @@ Get-FileHash .\buildpane-<version>-win-x64.zip -Algorithm SHA256
 The self-contained executables are **unsigned**. Windows SmartScreen or Defender can warn about an unsigned archive or executable; macOS Gatekeeper can quarantine downloaded unsigned binaries. Only proceed if you trust the release and its checksum. The GitHub Release archive is not a Homebrew bottle or a signed Windows installer. See [code signing](signing.md) for the options.
 
 ## NuGet
+
+Install or update the .NET global tool:
+
+```sh
+dotnet tool install -g BuildPane
+dotnet tool update -g BuildPane
+```
 
 The release workflow can publish the `BuildPane` .NET tool to NuGet.org with [Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing), so there is no API key to create or store. The owner sets it up once.
 
