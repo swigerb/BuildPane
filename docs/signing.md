@@ -27,7 +27,7 @@ SignPath Foundation signs open-source projects at no cost. Windows shows **SignP
 **3. After approval, set up SignPath** using its [GitHub guide](https://docs.signpath.io/trusted-build-systems/github):
 
 1. Add the predefined **GitHub.com** trusted build system and link it to the project.
-2. Create an artifact configuration that signs `buildpane.exe`. GitHub artifacts are ZIP files, so its root element is `<zip-file>`.
+2. Create an artifact configuration that signs `buildpane.exe`. GitHub artifacts are ZIP files, so its root element is `<zip-file>`. It must also enforce the product name and version; the product name is currently `buildpane`, in lowercase.
 3. Create a release signing policy with yourself as approver.
 4. Create an API token for submitting requests and store it in GitHub. The command prompts for the value:
 
@@ -38,7 +38,7 @@ SignPath Foundation signs open-source projects at no cost. Windows shows **SignP
 **4. Add signing to `.github/workflows/release.yml`.** This isn't built yet. For both Windows builds:
 
 1. Upload the unsigned `buildpane.exe` with `actions/upload-artifact`.
-2. Submit it with `signpath/github-action-submit-signing-request@v3`, wait for completion, and allow enough time for the manual approval. The default wait is 10 minutes.
+2. Submit it with `signpath/github-action-submit-signing-request` (v3, pinned to a commit like the other actions), wait for completion, and allow enough time for the manual approval. The default wait is 10 minutes.
 3. Put the signed file in the ZIP **before** creating `SHA256SUMS` and the Winget manifests. Signing changes the hash.
 
 **5. Check a signed download:**
