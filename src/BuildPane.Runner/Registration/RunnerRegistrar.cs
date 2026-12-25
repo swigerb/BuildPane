@@ -99,24 +99,30 @@ public sealed class RunnerRegistrar(IProcessRunner processes, ISecretRedactor re
                 }
                 if (line.StartsWith('{'))
                 {
-                    string body = line;
-                    for (int end = next + 1; end < lines.Length && !body.TrimEnd().EndsWith('}'); end++)
+                    var body = new System.Text.StringBuilder(line);
+                    for (int end = next; end < lines.Length; end++)
                     {
-                        string part = lines[end].Trim();
-                        if (part.Length == 0 || part[0] is not ('"' or '}' or ',')) break;
-                        body += "\n" + part;
-                    }
-                    try
-                    {
-                        using JsonDocument json = JsonDocument.Parse(body);
-                        if (json.RootElement.TryGetProperty("message", out JsonElement message) && message.ValueKind == JsonValueKind.String)
+                        if (end != next)
                         {
-                            string? reason = message.GetString();
-                            if (!string.IsNullOrWhiteSpace(reason)) return reason;
+                            string part = lines[end].Trim();
+                            if (HttpResponse.IsMatch(part) || part.StartsWith("Response status code does not indicate success", StringComparison.OrdinalIgnoreCase) ||
+                                part.StartsWith("Failed: ", StringComparison.OrdinalIgnoreCase) || part.StartsWith("at ", StringComparison.Ordinal)) break;
+                            body.Append('\n').Append(part);
                         }
-                        break;
+                        if (end != next && !lines[end].TrimEnd().EndsWith('}')) continue;
+                        try
+                        {
+                            using JsonDocument json = JsonDocument.Parse(body.ToString());
+                            if (json.RootElement.TryGetProperty("message", out JsonElement message) && message.ValueKind == JsonValueKind.String)
+                            {
+                                string? reason = message.GetString();
+                                if (!string.IsNullOrWhiteSpace(reason)) return reason;
+                            }
+                            return null;
+                        }
+                        catch (JsonException) { }
                     }
-                    catch (JsonException) { }
+                    return line.Length > 1 ? line : null;
                 }
                 return line.Length == 0 ? null : line;
             }

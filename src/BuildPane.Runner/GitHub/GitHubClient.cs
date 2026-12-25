@@ -42,11 +42,33 @@ public sealed class GitHubClient(IProcessRunner processes, HttpClient http, ISec
 
     public async Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default)
     {
-        if (await GetCliStatusAsync(gitHubUrl, cancellationToken) == GitHubCliStatus.Authenticated)
+        Task<RepositoryVisibility> authenticated = AuthenticatedVisibilityAsync(repository, gitHubUrl, cancellationToken);
+        Task delay = Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+        Task first = await Task.WhenAny(authenticated, delay);
+        if (first == authenticated && await authenticated != RepositoryVisibility.Unknown) return await authenticated;
+        Task<RepositoryVisibility> anonymous = AnonymousVisibilityAsync(repository, gitHubUrl, cancellationToken);
+        Task<RepositoryVisibility> completed = await Task.WhenAny(authenticated, anonymous);
+        RepositoryVisibility result = await completed;
+        if (result != RepositoryVisibility.Unknown) return result;
+        return await (completed == authenticated ? anonymous : authenticated);
+    }
+
+    private async Task<RepositoryVisibility> AuthenticatedVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken)
+    {
+        try
         {
-            ProcessResult result = await processes.RunAsync(new("gh", ["api", "--hostname", new Uri(gitHubUrl).Host, $"repos/{repository}", "--jq", ".visibility // (if .private then \"private\" else \"public\" end)"]), TimeSpan.FromSeconds(20), cancellationToken);
-            if (result.ExitCode == 0 && Visibility(result.StandardOutput.Trim()) is RepositoryVisibility found) return found;
+            if (await GetCliStatusAsync(gitHubUrl, cancellationToken) == GitHubCliStatus.Authenticated)
+            {
+                ProcessResult result = await processes.RunAsync(new("gh", ["api", "--hostname", new Uri(gitHubUrl).Host, $"repos/{repository}", "--jq", ".visibility // (if .private then \"private\" else \"public\" end)"]), TimeSpan.FromSeconds(20), cancellationToken);
+                if (result.ExitCode == 0 && Visibility(result.StandardOutput.Trim()) is RepositoryVisibility found) return found;
+            }
         }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException) { }
+        return RepositoryVisibility.Unknown;
+    }
+
+    private async Task<RepositoryVisibility> AnonymousVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken)
+    {
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, Api(gitHubUrl, "repos/" + repository));

@@ -28,6 +28,20 @@ public sealed class GitHubClientTests
         await Assert.ThrowsAsync<RegistrationTokenRequiredException>(() => client.CreateRunnerTokenAsync(RunnerTokenKind.Registration, RunnerScope.Repository, "o/r", "https://github.com", TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task Anonymous_fallback_finds_public_visibility_when_authenticated_cli_never_returns()
+    {
+        using var handler = new Handler(HttpStatusCode.OK, """{"private":false}""");
+        using var http = new HttpClient(handler);
+        var processes = new Processes { Authenticated = true, HoldVisibility = true };
+        var client = new GitHubClient(processes, http, new SecretRedactor());
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        Assert.Equal(RepositoryVisibility.Public, await client.GetVisibilityAsync("o/r", "https://github.com", timeout.Token));
+        Assert.True(processes.VisibilityRequested);
+        timeout.Cancel();
+    }
+
     private sealed class Handler(HttpStatusCode status = HttpStatusCode.NotFound, string body = "") : HttpMessageHandler
     {
         public string? UserAgent { get; private set; }
@@ -40,7 +54,16 @@ public sealed class GitHubClientTests
 
     private sealed class Processes : IProcessRunner
     {
-        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(new ProcessResult(1, "", ""));
+        public bool Authenticated { get; init; }
+        public bool HoldVisibility { get; init; }
+        public bool VisibilityRequested { get; private set; }
+        public async Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default)
+        {
+            if (spec.Arguments[0] == "auth") return new(Authenticated ? 0 : 1, "", "");
+            VisibilityRequested = true;
+            if (HoldVisibility) await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new(1, "", "");
+        }
         public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
         public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
