@@ -144,6 +144,39 @@ public sealed class RunnerManagerTests
     }
 
     [Fact]
+    public async Task Failed_hook_refresh_restores_work_out_of_the_installed_folder_before_rollback()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r",
+                InstallDirectory = Path.Combine(root, "r"), WorkDirectory = Path.Combine("work", "build") };
+            string work = Path.Combine(profile.InstallDirectory, profile.WorkDirectory);
+            Directory.CreateDirectory(work);
+            File.WriteAllText(Path.Combine(work, "keep"), "user work");
+            File.WriteAllText(Path.Combine(profile.InstallDirectory, "original"), "old runner");
+            await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
+            var hooks = new Hooks
+            {
+                FailRefresh = true,
+                OnRefresh = () => Assert.Equal("user work", File.ReadAllText(Path.Combine(work, "keep")))
+            };
+            var manager = new RunnerManager(config, new Downloader(), new Registrar(), new GitHub(), hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+
+            var failure = await Assert.ThrowsAsync<BuildPaneException>(() => manager.UpdateAsync("r", cancellationToken: TestContext.Current.CancellationToken));
+
+            Assert.Equal("hook refresh failed", failure.Message);
+            Assert.Equal("user work", File.ReadAllText(Path.Combine(work, "keep")));
+            Assert.Equal("old runner", File.ReadAllText(Path.Combine(profile.InstallDirectory, "original")));
+            Assert.False(File.Exists(Path.Combine(profile.InstallDirectory, "new")));
+            Assert.DoesNotContain(Directory.GetDirectories(root), path => path.Contains(".backup-", StringComparison.Ordinal));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Update_creates_nested_work_parent_and_preserves_external_absolute_work()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
