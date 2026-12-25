@@ -37,4 +37,7 @@ public interface IGitHubClient
         string repository,
         string gitHubUrl,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Gets public release metadata through signed-in gh, or returns null when gh is unavailable.</summary>
+    Task<string?> GetLatestRunnerReleaseAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
 }
