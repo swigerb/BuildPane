@@ -54,7 +54,10 @@ dotnet tool install -g BuildPane --version <version>
 buildpane --version
 ```
 
+If publishing fails, the GitHub Release is already out but the NuGet package isn't. Fix the policy or `NUGET_USER`, then choose **Re-run failed jobs** on the workflow run within 7 days. You don't need a new version.
+
 If a new policy shows as temporarily active, publish within 7 days or restart the window on nuget.org. To stop publishing, run `gh variable delete NUGET_USER -R swigerb/BuildPane`; GitHub Releases continue as normal.
+
 ## Winget
 
 The release attaches the `Swigerb.BuildPane.yaml`, `Swigerb.BuildPane.locale.en-US.yaml` and `Swigerb.BuildPane.installer.yaml` files. Keep them together in one directory. Their portable ZIP installers target `buildpane.exe` at the ZIP root and expose `buildpane` as the command. The identifier is `Swigerb.BuildPane`.
