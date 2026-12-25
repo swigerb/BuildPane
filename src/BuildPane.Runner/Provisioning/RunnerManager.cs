@@ -90,6 +90,10 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             }
             catch (Exception error) when (localOnly && (error is FileNotFoundException or DirectoryNotFoundException ||
                 error is System.ComponentModel.Win32Exception native && native.NativeErrorCode is 2 or 3)) { }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                throw new BuildPaneException($"Could not run the runner configuration executable for '{runnerId}'. Check that the runner files are present and accessible; use --local-only if the runner is already gone from GitHub.", error);
+            }
         }
         await hooks.UninstallAsync(profile, cancellationToken);
         string owned = Path.Combine(paths.StateDirectory, runnerId + ".owned");
@@ -114,8 +118,10 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         string backup = profile.InstallDirectory + ".backup-" + Guid.NewGuid().ToString("N");
         progress?.Report(new(ProvisioningStage.Verifying));
         progress?.Report(new(ProvisioningStage.Extracting));
-        bool installed = false, workMoved = false;
+        bool installed = false, workMoved = false, workRestored = true;
         string? workSource = null, workDestination = null;
+        Exception? failure = null;
+        List<string> cleanup = [];
         try
         {
             await downloader.ExtractAsync(archive, temporary, cancellationToken);
@@ -140,29 +146,58 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             }
             await MoveAsync(temporary, profile.InstallDirectory, cancellationToken);
             installed = true;
+            if (workMoved && workDestination is not null)
+                workDestination = Path.Combine(profile.InstallDirectory, Path.GetRelativePath(temporary, workDestination));
             await hooks.RefreshAsync(profile, cancellationToken);
             return release.Version;
         }
-        catch
+        catch (Exception error)
         {
-            if (workMoved && workSource is not null && workDestination is not null && Directory.Exists(workDestination))
+            failure = error;
+            if (workMoved && workSource is not null && workDestination is not null)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(workSource)!);
-                await MoveAsync(workDestination, workSource, CancellationToken.None);
+                try
+                {
+                    if (Directory.Exists(workDestination))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(workSource)!);
+                        await MoveAsync(workDestination, workSource, CancellationToken.None);
+                    }
+                    else throw new DirectoryNotFoundException("The moved runner work folder is missing: " + workDestination);
+                }
+                catch (Exception rollback) when (rollback is not OutOfMemoryException) { workRestored = false; cleanup.Add("Could not restore runner work: " + rollback.Message); }
             }
-            if (installed && Directory.Exists(backup) && Directory.Exists(profile.InstallDirectory))
+            if (installed && workRestored && Directory.Exists(backup) && Directory.Exists(profile.InstallDirectory))
             {
-                await DeleteAsync(profile.InstallDirectory);
-                installed = false;
+                try { await DeleteAsync(profile.InstallDirectory); installed = false; }
+                catch (Exception rollback) when (rollback is not OutOfMemoryException) { cleanup.Add(rollback.Message); }
             }
-            if (Directory.Exists(backup) && !Directory.Exists(profile.InstallDirectory)) await MoveAsync(backup, profile.InstallDirectory, CancellationToken.None);
+            if (Directory.Exists(backup) && !Directory.Exists(profile.InstallDirectory))
+            {
+                try { await MoveAsync(backup, profile.InstallDirectory, CancellationToken.None); }
+                catch (Exception rollback) when (rollback is not OutOfMemoryException) { cleanup.Add("Could not restore the previous runner: " + rollback.Message); }
+            }
             throw;
         }
         finally
         {
-            await DeleteAsync(temporary);
-            if (installed) await DeleteAsync(backup);
+            try { await DeleteAsync(temporary); }
+            catch (Exception rollback) when (rollback is not OutOfMemoryException) { cleanup.Add(rollback.Message); }
+            if (installed && failure is null)
+            {
+                try { await DeleteAsync(backup); }
+                catch (Exception rollback) when (rollback is not OutOfMemoryException) { cleanup.Add(rollback.Message); }
+            }
+            if (cleanup.Count > 0) ThrowCleanup(failure, cleanup);
         }
+    }
+
+    private static void ThrowCleanup(Exception? failure, List<string> cleanup)
+    {
+        if (failure is null) throw new BuildPaneException(string.Join(" ", cleanup));
+        string message = failure.Message + " " + string.Join(" ", cleanup);
+        if (failure is OperationCanceledException canceled) throw new OperationCanceledException(message, canceled, canceled.CancellationToken);
+        throw new BuildPaneException(message, failure);
     }
 
     private static Task MoveAsync(string source, string destination, CancellationToken cancellationToken) =>

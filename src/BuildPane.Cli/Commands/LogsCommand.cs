@@ -21,7 +21,7 @@ public sealed class LogsCommand(CommandOutput output, IRunHistoryStore history) 
         var jobs = await history.QueryAsync(settings.LastFailed
             ? new() { Result = JobResult.Failed, Limit = 1, IncludeExcerpt = true }
             : new() { RunId = run, Limit = int.MaxValue, IncludeExcerpt = true }, cancellationToken);
-        if (settings.Json) Output.Json<IReadOnlyList<JobExecution>>(jobs);
+        if (settings.Json) Output.HistoryJson(jobs);
         else if (jobs.Count == 0) Output.Line("No matching runs found.");
         else
         {
@@ -30,7 +30,8 @@ public sealed class LogsCommand(CommandOutput output, IRunHistoryStore history) 
                 Output.Line($"Run: {job.RunId?.ToString(CultureInfo.InvariantCulture) ?? "unknown"} | Job: {job.JobName} | Result: {job.Result}");
                 if (job.RunUrl is not null) Output.Line("URL: " + job.RunUrl);
                 if (job.FailingStep is not null) Output.Line("Failing step: " + job.FailingStep);
-                if (job.LogExcerpt is not null) Output.Line(job.LogExcerpt);
+                if (job.LogExcerpt is not null)
+                    foreach (string line in job.LogExcerpt.ReplaceLineEndings("\n").Split('\n')) Output.Line(line);
             }
         }
         return 0;
