@@ -1,6 +1,6 @@
 # Packaging and installation
 
-BuildPane publishes self-contained, single-file binaries for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64 and x64. They do not require .NET 11. The .NET global tool requires the .NET 11 runtime and is available from [NuGet.org](https://www.nuget.org/packages/BuildPane).
+BuildPane publishes self-contained, single-file binaries for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64 and x64. They do not require .NET 11. The .NET global tool is available from [NuGet.org](https://www.nuget.org/packages/BuildPane); installing it requires the .NET 11 SDK.
 
 Download a binary and `SHA256SUMS` from [GitHub Releases](https://github.com/swigerb/BuildPane/releases), verify the archive, and extract it. The executable is `buildpane.exe` on Windows or `buildpane` on Linux/macOS, at the archive root beside `LICENSE`; do not look in a nested directory. The Unix archives preserve the executable bit. Put the binary in a directory on `PATH`.
 
