@@ -28,6 +28,8 @@ public abstract class BuildPaneCommand<T>(CommandOutput output) : AsyncCommand<T
 
 internal static class CommandHelpers
 {
+    internal sealed record WorkSizeResult(long? Bytes, bool TimedOut = false);
+
     internal static bool Interactive(CommandOutput output) => output.Console.Profile.Capabilities.Interactive;
 
     internal static string Required(string? value, string message) =>
@@ -65,18 +67,25 @@ internal static class CommandHelpers
         return total;
     }
 
-    internal static async Task<long?> WorkSizeAsync(BuildPaneConfig configuration, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    internal static async Task<long?> WorkSizeAsync(BuildPaneConfig configuration, CancellationToken cancellationToken, TimeSpan? timeout = null,
+        TimeProvider? time = null, Func<IReadOnlyList<string>, CancellationToken, Task<long?>>? measure = null) =>
+        (await WorkSizeResultAsync(configuration, cancellationToken, timeout, time, measure)).Bytes;
+
+    internal static async Task<WorkSizeResult> WorkSizeResultAsync(BuildPaneConfig configuration, CancellationToken cancellationToken, TimeSpan? timeout = null,
+        TimeProvider? time = null, Func<IReadOnlyList<string>, CancellationToken, Task<long?>>? measure = null)
     {
-        if (configuration.Runners.Count == 0) return 0;
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (configuration.Runners.Count == 0) return new(0);
+        cancellationToken.ThrowIfCancellationRequested();
         TimeSpan window = timeout ?? TimeSpan.FromMilliseconds(250);
-        if (window <= TimeSpan.Zero) { cancellationToken.ThrowIfCancellationRequested(); return null; }
-        limit.CancelAfter(window);
+        if (window <= TimeSpan.Zero) return new(null, true);
+        using var limit = new CancellationTokenSource(window, time ?? TimeProvider.System);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit.Token);
         try
         {
-            return await WorkFolderScanner.MeasureAsync(configuration.Runners.Select(runner =>
-                Path.GetFullPath(Path.Combine(runner.InstallDirectory, runner.WorkDirectory))).ToArray(), limit.Token);
+            long? bytes = await (measure ?? WorkFolderScanner.MeasureAsync)(configuration.Runners.Select(runner =>
+                Path.GetFullPath(Path.Combine(runner.InstallDirectory, runner.WorkDirectory))).ToArray(), linked.Token);
+            return new(bytes);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && limit.IsCancellationRequested) { return null; }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && limit.IsCancellationRequested) { return new(null, true); }
     }
 }
