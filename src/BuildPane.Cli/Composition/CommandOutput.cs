@@ -32,6 +32,21 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 
     internal void Json<T>(T value) => Writer.WriteLine(JsonSerializer.Serialize(value, typeof(T), CliJsonContext.Default));
 
+    internal void HistoryJson(IReadOnlyList<JobExecution> jobs)
+    {
+        JsonArray json = JsonSerializer.SerializeToNode(jobs, CliJsonContext.Default.IReadOnlyListJobExecution)!.AsArray();
+        foreach (JsonNode? job in json) job?.AsObject().Remove("steps");
+        Json(json);
+    }
+
+    internal void StatusJson(StatusOutput status)
+    {
+        JsonObject json = JsonSerializer.SerializeToNode(status, CliJsonContext.Default.StatusOutput)!.AsObject();
+        if (json["snapshot"]?["recentRuns"] is JsonArray recent)
+            foreach (JsonNode? job in recent) job?.AsObject().Remove("steps");
+        Json(json);
+    }
+
     internal void Table(string[] headers, IEnumerable<string?[]> rows)
     {
         var table = new Table().Border(TableBorder.Simple);
@@ -50,6 +65,7 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 [JsonSerializable(typeof(RunHistorySummary))]
 [JsonSerializable(typeof(MinuteMultipliers))]
 [JsonSerializable(typeof(JsonObject))]
+[JsonSerializable(typeof(JsonArray))]
 [JsonSerializable(typeof(CommandMessage))]
 [JsonSerializable(typeof(CleanResult))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;
