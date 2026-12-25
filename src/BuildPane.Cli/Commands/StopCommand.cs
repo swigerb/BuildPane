@@ -13,7 +13,11 @@ public sealed class StopCommand(CommandOutput outputService, IRunnerBridge bridg
         {
             if (OperatingSystem.IsLinux() && startup is not null)
             {
-                Output.Line(NotRunningMessage(await startup.GetStatusAsync(cancellationToken)));
+                StartupStatus? status = null;
+                try { status = await startup.GetStatusAsync(cancellationToken); }
+                catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
+                    error is TimeoutException or BuildPaneException or IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+                Output.Line(NotRunningMessage(status));
                 return 0;
             }
             Output.Line(NotRunningMessage(null));

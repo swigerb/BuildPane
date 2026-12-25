@@ -78,6 +78,38 @@ public sealed class DaemonConnectionTests
         Assert.True(startup.Checked);
     }
 
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("lock")]
+    public async Task Linux_stop_still_succeeds_when_optional_startup_status_fails(string failure)
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Skip("This state is reported by the Linux startup manager.");
+        var time = new FakeTimeProvider();
+        var console = new TestConsole();
+        var startup = new WaitingStartup
+        {
+            Failure = failure == "timeout" ? new TimeoutException("systemctl timed out") :
+                new BuildPaneException("Cannot access supervisor lock", new UnauthorizedAccessException())
+        };
+        var command = new StopCommand(new CommandOutput(console), new Bridge(time), time, startup);
+
+        Assert.Equal(0, await command.ExecuteAsync(null!, new(), TestContext.Current.CancellationToken));
+        Assert.Equal("No daemon is running.", console.Output.Trim());
+        Assert.True(startup.Checked);
+    }
+
+    [Fact]
+    public async Task Linux_stop_propagates_caller_cancellation_during_startup_status()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Skip("This state is reported by the Linux startup manager.");
+        var time = new FakeTimeProvider();
+        using var cancellation = new CancellationTokenSource();
+        var startup = new WaitingStartup { Failure = new OperationCanceledException(), Cancel = cancellation };
+        var command = new StopCommand(new CommandOutput(new TestConsole()), new Bridge(time), time, startup);
+
+        Assert.Equal(130, await command.ExecuteAsync(null!, new(), cancellation.Token));
+    }
+
     [Fact]
     public async Task Not_running_after_an_unresponsive_attempt_stops_retrying()
     {
@@ -253,12 +285,16 @@ public sealed class DaemonConnectionTests
     private sealed class WaitingStartup : IStartupManager
     {
         internal bool Checked { get; private set; }
+        internal Exception? Failure { get; init; }
+        internal CancellationTokenSource? Cancel { get; init; }
         public IReadOnlyList<StartupMode> SupportedModes => [StartupMode.Background];
         public Task EnableAsync(StartupMode mode, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task DisableAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<StartupStatus> GetStatusAsync(CancellationToken cancellationToken = default)
         {
             Checked = true;
+            Cancel?.Cancel();
+            if (Failure is not null) return Task.FromException<StartupStatus>(Failure);
             return Task.FromResult(new StartupStatus(true, StartupMode.Background, true, WaitingForLocalWatch: true));
         }
     }
