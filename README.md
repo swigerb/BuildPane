@@ -63,6 +63,8 @@ The active job shows known steps, elapsed time and a historical average when ava
 
 `buildpane clean --dry-run` previews deletion. The default `--older-than 7` requires work and its newest entry to be at least seven days old; `--older-than 0` allows any age. Use `--runner <id>` for one runner or `--diag-only` to leave work folders untouched. The tool cache, runner bookkeeping and current logs are preserved. A daemon-supervised runner can be cleaned once fully paused and its runner lock is free: run `buildpane runner pause <runner>` first. Draining, busy and idle supervised runners, local `watch`, external listeners or workers, and paused runners whose lock is held are skipped; use `buildpane stop` to stop supervision and stop external runners before retrying. Cleanup or access failures return `1`. `status` and `doctor` report total `_work` size, including the tool cache.
 
+`doctor` allows up to 15 seconds to measure `_work` and warns if the measurement times out or the folders are missing or unreadable. `status` keeps its fallback scan short.
+
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry. Use `--local-only` to remove local configuration without unregistering from GitHub.
 
 ## Start with your operating system
