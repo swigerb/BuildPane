@@ -145,6 +145,28 @@ public sealed class JobLogCaptureTests
     }
 
     [Fact]
+    public void Failure_with_error_message_outlives_later_duration_only_candidates()
+    {
+        var capture = new JobLogCapture();
+        var redactor = new SecretRedactor();
+        capture.Add("  Failed Real.Test [52 ms]", LogSeverity.Info, redactor);
+        capture.Add("  Error Message:", LogSeverity.Info, redactor);
+        capture.Add("   real failure detail", LogSeverity.Info, redactor);
+        for (int i = 0; i < 8; i++)
+        {
+            capture.Add($"  Failed request GET /endpoint{i} (3ms)", LogSeverity.Info, redactor);
+            capture.Add($"   request detail {i}", LogSeverity.Info, redactor);
+        }
+        for (int i = 0; i < 300; i++) capture.Add($"checkout cleanup {i}", LogSeverity.Info, redactor);
+
+        string excerpt = capture.Excerpt(redactor);
+        Assert.Contains("Failed Real.Test [52 ms]\n  Error Message:\n   real failure detail", excerpt);
+        Assert.DoesNotContain("request GET /endpoint0", excerpt);
+        Assert.Contains("request GET /endpoint7", excerpt);
+        Assert.True(excerpt.Split('\n').Length <= JobExecution.MaxExcerptLines);
+    }
+
+    [Fact]
     public void Late_masks_redact_previous_lines_and_do_not_leak()
     {
         var capture = new JobLogCapture();
