@@ -44,3 +44,4 @@ esac
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
+exit 0
