@@ -40,13 +40,13 @@ public sealed class MacOsStartupManagerTests
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
             string file = Path.Combine(paths.Root, "Library", "LaunchAgents", "com.swigerb.buildpane.plist");
             Assert.Equal(plist, File.ReadAllText(file));
-            Assert.Equal(["enable", "print", "bootstrap"], fake.Calls.Select(call => call.Arguments[0]));
+            Assert.Equal(["print", "enable", "bootstrap"], fake.Calls.Select(call => call.Arguments[0]));
             registered = true;
             var status = await manager.GetStatusAsync(TestContext.Current.CancellationToken);
             Assert.True(status.IsHealthy);
             fake.Calls.Clear();
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
-            Assert.Equal(["enable", "print"], fake.Calls.Select(call => call.Arguments[0]));
+            Assert.Equal(["print", "enable"], fake.Calls.Select(call => call.Arguments[0]));
             fake.Calls.Clear();
             await manager.DisableAsync(TestContext.Current.CancellationToken);
             Assert.False(File.Exists(file));
@@ -68,7 +68,7 @@ public sealed class MacOsStartupManagerTests
             var fake = new FakeProcesses { Result = spec => spec.Arguments.Contains("print") ? new(0, "state = waiting\n", "") : new(0, "", "") };
             var manager = new MacOsStartupManager(fake, paths, new LaunchCommand("buildpane", []), paths.Root);
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
-            Assert.Equal(["enable", "print", "bootout", "bootstrap"], fake.Calls.Select(x => x.Arguments[0]));
+            Assert.Equal(["print", "enable", "bootout", "bootstrap"], fake.Calls.Select(x => x.Arguments[0]));
         }
         finally { paths.Delete(); }
     }
@@ -92,11 +92,11 @@ public sealed class MacOsStartupManagerTests
             Assert.Contains("buildpane stop", error.Message);
             Assert.Contains("buildpane startup enable", error.Message);
             Assert.Equal(previous, File.ReadAllText(plist));
-            Assert.Equal(["enable", "print"], fake.Calls.Select(call => call.Arguments[0]));
+            Assert.Equal(["print"], fake.Calls.Select(call => call.Arguments[0]));
             fake.Calls.Clear();
             fake.Result = spec => spec.Arguments.Contains("print") ? new(0, "state = waiting\n", "") : new(0, "", "");
             await changed.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
-            Assert.Equal(["enable", "print", "bootout", "bootstrap"], fake.Calls.Select(call => call.Arguments[0]));
+            Assert.Equal(["print", "enable", "bootout", "bootstrap"], fake.Calls.Select(call => call.Arguments[0]));
             Assert.Contains("new-buildpane", File.ReadAllText(plist));
         }
         finally { paths.Delete(); }
@@ -128,7 +128,7 @@ public sealed class MacOsStartupManagerTests
 
             Assert.Contains("buildpane stop", error.Message);
             Assert.Equal(old, File.ReadAllText(plist));
-            Assert.Equal(["enable", "print"], fake.Calls.Select(call => call.Arguments[0]));
+            Assert.Equal(["print"], fake.Calls.Select(call => call.Arguments[0]));
         }
         finally { paths.Delete(); }
     }
