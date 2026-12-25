@@ -62,6 +62,57 @@ public sealed class CommandTests
     }
 
     [Fact]
+    public async Task Stored_history_and_logs_json_omit_steps_even_if_the_store_supplies_them()
+    {
+        using var setup = new Setup();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        setup.History.Jobs = [
+            new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "one", StartedAt = now, RunId = 42, Result = JobResult.Failed,
+                FailingStep = "test", LogExcerpt = "error excerpt", Steps = [new(1, "test", StepStatus.Failed, now)] },
+            new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "two", StartedAt = now, RunId = 42, Result = JobResult.Canceled }];
+        foreach (string[] command in new[] { new[] { "history", "--json" }, new[] { "logs", "42", "--json" }, new[] { "logs", "--last-failed", "--json" } })
+        {
+            int offset = setup.Console.Output.Length;
+            Assert.Equal(0, (await setup.Tester.RunAsync(command, TestContext.Current.CancellationToken)).ExitCode);
+            using var json = JsonDocument.Parse(setup.Console.Output[offset..]);
+            Assert.True(json.RootElement.GetArrayLength() > 0);
+            foreach (JsonElement job in json.RootElement.EnumerateArray())
+            {
+                Assert.False(job.TryGetProperty("steps", out _));
+                Assert.Equal("r", job.GetProperty("runnerId").GetString());
+            }
+            if (command[0] == "logs") Assert.Equal("error excerpt", json.RootElement[0].GetProperty("logExcerpt").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Status_json_omits_recent_steps_but_preserves_empty_and_populated_live_current_job_steps()
+    {
+        using var setup = new Setup();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        JobExecution current = new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "live", StartedAt = now };
+        JobExecution recent = current with { Id = Guid.NewGuid(), JobName = "stored", Steps = [new(1, "stored-step", StepStatus.Succeeded, now)] };
+        RunnerState runner = new() { RunnerId = "configured", Name = "Configured", Target = "owner/repo", Status = RunnerStatus.Busy,
+            ChangedAt = now, CurrentJob = current, LastJob = recent };
+        setup.Bridge.Source.Current = setup.Bridge.Source.Current with { Runners = [runner], RecentRuns = [recent, recent with { Id = Guid.NewGuid(), Steps = [] }] };
+        foreach (bool populated in new[] { false, true })
+        {
+            setup.Bridge.Source.Current = setup.Bridge.Source.Current with { Runners = [runner with { CurrentJob = populated
+                ? current with { Steps = [new(1, "live-step", StepStatus.Running, now)] } : current }] };
+            int offset = setup.Console.Output.Length;
+            Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+            using var json = JsonDocument.Parse(setup.Console.Output[offset..]);
+            JsonElement snapshot = json.RootElement.GetProperty("snapshot");
+            foreach (JsonElement job in snapshot.GetProperty("recentRuns").EnumerateArray()) Assert.False(job.TryGetProperty("steps", out _));
+            JsonElement live = snapshot.GetProperty("runners")[0].GetProperty("currentJob");
+            Assert.True(live.TryGetProperty("steps", out JsonElement steps));
+            Assert.Equal(populated ? 1 : 0, steps.GetArrayLength());
+            if (populated) Assert.Equal("live-step", steps[0].GetProperty("name").GetString());
+            Assert.Equal("stored-step", snapshot.GetProperty("runners")[0].GetProperty("lastJob").GetProperty("steps")[0].GetProperty("name").GetString());
+        }
+    }
+
+    [Fact]
     public async Task Rerun_requires_authentication_and_passes_repository_and_id_separately()
     {
         using var setup = new Setup();

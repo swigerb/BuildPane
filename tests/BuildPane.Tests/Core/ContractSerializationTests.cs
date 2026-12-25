@@ -83,4 +83,23 @@ public class ContractSerializationTests
         Assert.Equal(job.Steps, runner.CurrentJob.Steps);
         Assert.DoesNotContain('\n', json);
     }
+
+    [Fact]
+    public void Bridge_retains_empty_steps_for_old_and_new_peers()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = "api", JobName = "build", StartedAt = now };
+        var message = new SnapshotMessage(new() { CapturedAt = now, StartedAt = now, Version = "1", ProcessId = 1,
+            Runners = [new() { RunnerId = "api", Name = "API", Target = "octo/api", Status = RunnerStatus.Busy, ChangedAt = now, CurrentJob = job }],
+            RecentRuns = [job] });
+        string json = JsonSerializer.Serialize(message, WireJsonContext.Default.BridgeMessage);
+        using var document = JsonDocument.Parse(json);
+        JsonElement snapshot = document.RootElement.GetProperty("snapshot");
+        Assert.Equal(0, snapshot.GetProperty("runners")[0].GetProperty("currentJob").GetProperty("steps").GetArrayLength());
+        Assert.Equal(0, snapshot.GetProperty("recentRuns")[0].GetProperty("steps").GetArrayLength());
+        string older = json.Replace("\"steps\":[],", "", StringComparison.Ordinal).Replace(",\"steps\":[]", "", StringComparison.Ordinal);
+        var restored = Assert.IsType<SnapshotMessage>(JsonSerializer.Deserialize(older, WireJsonContext.Default.BridgeMessage));
+        Assert.Empty(Assert.Single(restored.Snapshot.Runners).CurrentJob!.Steps);
+        Assert.Empty(Assert.Single(restored.Snapshot.RecentRuns).Steps);
+    }
 }

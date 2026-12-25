@@ -9,7 +9,7 @@ public sealed class HistoryCommand(CommandOutput outputService, IRunHistoryStore
     protected override async Task<int> RunAsync(HistorySettings settings, CancellationToken cancellationToken)
     {
         var jobs = await history.QueryAsync(Query(settings, 50), cancellationToken);
-        if (settings.Json) Output.Json<IReadOnlyList<JobExecution>>(jobs);
+        if (settings.Json) Output.HistoryJson(jobs);
         else if (jobs.Count == 0) Output.Line("No runs found.");
         else Output.Table(["Started", "Runner", "Repository", "Job", "Result", "Duration"], jobs.Select(job =>
             new string?[] { job.StartedAt.ToString("u"), job.RunnerId, job.Repository, job.JobName, job.Result.ToString(),
