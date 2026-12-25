@@ -70,11 +70,11 @@ If `buildpane runner remove <runner>` cannot delete the installation folder, clo
 
 ## Start with your operating system
 
-On Windows, `buildpane startup enable --mode interactive` opens a terminal at login; `buildpane startup enable --mode background` runs headlessly. macOS (`launchd`) and Linux (`systemd --user`) support only `buildpane startup enable --mode background`. Use `buildpane startup status` to check registration and `buildpane startup disable` to remove it. Startup saves the current `PATH` and `DOTNET_ROOT` for your jobs; after changing them, run `buildpane stop`, then `startup enable` again. On Windows, also run `buildpane start`.
+On Windows, `buildpane startup enable --mode interactive` opens a terminal at login; `buildpane startup enable --mode background` runs headlessly. macOS (`launchd`) and Linux (`systemd --user`) support only `buildpane startup enable --mode background`. Use `buildpane startup status` to check registration and `buildpane startup disable` to remove it. Startup saves the current `PATH` and `DOTNET_ROOT` for your jobs; after changing them, run `buildpane stop`, then `startup enable` again. On Windows, also run `buildpane start`. On macOS, if `enable` detects changed settings while the daemon is running, it leaves them unapplied and asks you to stop and enable again; it never interrupts a job to reload them.
 
 On macOS and Linux, the background service restarts after an unsuccessful exit, not after a clean `buildpane stop`. If a daemon is already running, enabling startup keeps the service active alongside it; if that daemon disconnects unexpectedly or ends with an error, the service restarts supervision. Invalid configuration is logged and does not restart repeatedly; fix `config.json` and start the service again.
 
-On Linux, if a local `watch` holds supervision when the service starts, it retries every 10 seconds until it can take over after the watch closes.
+On Linux, if a local `watch` holds supervision when the service starts, it retries every 10 seconds until it can take over after the watch closes. `startup status` and `stop` explain this wait; `stop` does not stop the watch.
 
 On macOS and Linux, Unix daemon sockets have short path limits. If `start`, `daemon` or `doctor` reports that the path is too long, set `BUILDPANE_HOME` to a shorter path. On Linux, when `BUILDPANE_HOME` is unset, you can also set `XDG_RUNTIME_DIR` to a short absolute directory.
 
