@@ -790,18 +790,19 @@ public sealed class RunnerSupervisorTests
 
             hooks.Publish("o/stale", "111", started.AddSeconds(-6));
             await UntilAsync(() => hooks.Consumed >= 1);
-            Assert.Null(supervisor.State.CurrentJob.Repository);
+            Assert.Null(supervisor.State.CurrentJob?.Repository);
             Assert.Equal(0, github.VisibilityCalls);
             hooks.Publish("o/current", "222", started.AddSeconds(-2));
-            await UntilAsync(() => supervisor.State.CurrentJob?.RunId == 222 && supervisor.State.CurrentJob.Visibility == RepositoryVisibility.Public);
+            await UntilAsync(() => supervisor.State.CurrentJob is { RunId: 222, Visibility: RepositoryVisibility.Public });
             hooks.Publish("o/duplicate", "333", started.AddSeconds(1));
             await UntilAsync(() => hooks.Consumed >= 3);
             child.Publish("Job build completed with result: Succeeded");
             await UntilAsync(() => supervisor.State.LastJob is not null);
 
-            Assert.Equal("o/current", supervisor.State.LastJob.Repository);
-            Assert.Equal(222, supervisor.State.LastJob.RunId);
-            Assert.Equal(RepositoryVisibility.Public, supervisor.State.LastJob.Visibility);
+            var completed = Assert.IsType<JobExecution>(supervisor.State.LastJob);
+            Assert.Equal("o/current", completed.Repository);
+            Assert.Equal(222, completed.RunId);
+            Assert.Equal(RepositoryVisibility.Public, completed.Visibility);
             Assert.Equal(["o/current"], github.VisibilityRepositories);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
