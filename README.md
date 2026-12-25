@@ -19,16 +19,15 @@ buildpane init
 buildpane watch
 ```
 
-The .NET global tool is not on NuGet.org yet. Once published, it will be installable with `dotnet tool install -g BuildPane` and requires the .NET 11 runtime. To build from source now, install the .NET SDK pinned in [global.json](https://github.com/swigerb/BuildPane/blob/main/global.json), then run:
+Install the .NET global tool from NuGet.org with the .NET 11 runtime:
 
 ```sh
-dotnet pack src/BuildPane.Cli -c Release -o artifacts
-dotnet tool install -g BuildPane --source ./artifacts
+dotnet tool install -g BuildPane
 buildpane init
 buildpane watch
 ```
 
-Self-contained downloads and the starter Winget and Homebrew packaging are described in the [packaging guide](https://github.com/swigerb/BuildPane/blob/main/docs/packaging.md). Winget and Homebrew installs are not available until the owner submits the manifests and publishes a tap.
+To build from source, see [Contributing](https://github.com/swigerb/BuildPane/blob/main/CONTRIBUTING.md). Self-contained downloads and the starter Winget and Homebrew packaging are described in the [packaging guide](https://github.com/swigerb/BuildPane/blob/main/docs/packaging.md). Winget and Homebrew installs are not available until the owner submits the manifests and publishes a tap.
 
 Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is optional; setup also supports manual registration tokens. `buildpane init --help` lists options such as `--repo`, `--ephemeral` and `--token-stdin`.
 
