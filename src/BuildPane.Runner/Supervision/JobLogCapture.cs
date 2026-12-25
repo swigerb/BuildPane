@@ -74,24 +74,40 @@ internal sealed class JobLogCapture
                 bool strong = !name.StartsWith("executing ", StringComparison.OrdinalIgnoreCase) && ResultDuration.IsMatch(name);
                 var block = new FailureBlock(strong) { AwaitingMessage = true };
                 block.Lines.Add(entry);
-                Keep(strong ? strongFailures : weakFailures, block, strong ? MaxStrongFailures : MaxWeakFailures);
+                if (strong) KeepStrong(block);
+                else Keep(weakFailures, block, MaxWeakFailures);
                 activeFailure = block;
             }
             return;
         }
         if (activeFailure is null) return;
+        bool errorMessage = ErrorMessage.IsMatch(entry.Text);
+        if (errorMessage) activeFailure.HasErrorMessage = true;
         if (activeFailure.AwaitingMessage)
         {
             activeFailure.AwaitingMessage = false;
-            if (!activeFailure.Strong && ErrorMessage.IsMatch(entry.Text))
+            if (!activeFailure.Strong && errorMessage)
             {
                 activeFailure.Strong = true;
                 weakFailures.Remove(activeFailure);
-                Keep(strongFailures, activeFailure, MaxStrongFailures);
             }
         }
+        if (activeFailure.Strong && errorMessage) KeepStrong(activeFailure);
         if (activeFailure.Lines.Count < MaxFailureLines) activeFailure.Lines.Add(entry);
         if (activeFailure.Lines.Count == MaxFailureLines) activeFailure = null;
+    }
+
+    private void KeepStrong(FailureBlock block)
+    {
+        if (strongFailures.Contains(block)) return;
+        if (strongFailures.Count == MaxStrongFailures)
+        {
+            int eviction = strongFailures.FindIndex(candidate => !candidate.HasErrorMessage);
+            if (eviction >= 0) strongFailures.RemoveAt(eviction);
+            else if (block.HasErrorMessage) strongFailures.RemoveAt(0);
+            else return;
+        }
+        strongFailures.Add(block);
     }
 
     private static void Keep(List<FailureBlock> blocks, FailureBlock block, int limit)
@@ -186,6 +202,7 @@ internal sealed class JobLogCapture
     private sealed class FailureBlock(bool strong)
     {
         internal bool Strong { get; set; } = strong;
+        internal bool HasErrorMessage { get; set; }
         internal bool AwaitingMessage { get; set; }
         internal List<Entry> Lines { get; } = [];
     }

@@ -36,7 +36,7 @@ public sealed class StatusCommand(CommandOutput outputService, IConfigStore conf
         snapshot = snapshot with { Runners = [.. snapshot.Runners, .. configuration.Runners.Where(runner => runner.Enabled && runner.Paused && !snapshot.Runners.Any(state => state.RunnerId == runner.Id))
             .Select(runner => new RunnerState { RunnerId = runner.Id, Name = runner.Name, Target = runner.Target, Status = RunnerStatus.Paused, ChangedAt = snapshot.CapturedAt, Labels = runner.Labels, Ephemeral = runner.Ephemeral })] };
         long? workBytes = CommandHelpers.MeasuredWorkSize(configuration, snapshot) ?? await CommandHelpers.WorkSizeAsync(configuration, cancellationToken);
-        if (settings.Json) Output.Json(new StatusOutput(source is not null, configuration.Runners, snapshot, workBytes));
+        if (settings.Json) Output.StatusJson(new StatusOutput(source is not null, configuration.Runners, snapshot, workBytes));
         else
         {
             Output.Line(source is null ? supervisorLock.IsHeld() ? "Daemon: not running; local watch is supervising." : "Daemon: not running" :
