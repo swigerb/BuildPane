@@ -42,12 +42,29 @@ public sealed class GitHubClientTests
         timeout.Cancel();
     }
 
+    [Fact]
+    public async Task Malformed_anonymous_response_does_not_discard_authenticated_visibility()
+    {
+        using var handler = new Handler(HttpStatusCode.OK, "{");
+        using var http = new HttpClient(handler);
+        var processes = new Processes { Authenticated = true, WaitForVisibility = true, Visibility = "private" };
+        var client = new GitHubClient(processes, http, new SecretRedactor());
+        Task<RepositoryVisibility> lookup = client.GetVisibilityAsync("o/r", "https://github.com", TestContext.Current.CancellationToken);
+        await processes.VisibilityStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await handler.Requested.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        processes.ReleaseVisibility.TrySetResult();
+
+        Assert.Equal(RepositoryVisibility.Private, await lookup.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
     private sealed class Handler(HttpStatusCode status = HttpStatusCode.NotFound, string body = "") : HttpMessageHandler
     {
         public string? UserAgent { get; private set; }
+        public TaskCompletionSource Requested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             UserAgent = request.Headers.UserAgent.ToString();
+            Requested.TrySetResult();
             return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
         }
     }
@@ -56,13 +73,19 @@ public sealed class GitHubClientTests
     {
         public bool Authenticated { get; init; }
         public bool HoldVisibility { get; init; }
+        public bool WaitForVisibility { get; init; }
+        public string Visibility { get; init; } = "";
         public bool VisibilityRequested { get; private set; }
+        public TaskCompletionSource VisibilityStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseVisibility { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default)
         {
             if (spec.Arguments[0] == "auth") return new(Authenticated ? 0 : 1, "", "");
             VisibilityRequested = true;
+            VisibilityStarted.TrySetResult();
             if (HoldVisibility) await Task.Delay(Timeout.Infinite, cancellationToken);
-            return new(1, "", "");
+            if (WaitForVisibility) await ReleaseVisibility.Task.WaitAsync(cancellationToken);
+            return new(Visibility.Length == 0 ? 1 : 0, Visibility, "");
         }
         public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
         public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();

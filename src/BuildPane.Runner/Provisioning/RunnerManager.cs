@@ -146,18 +146,24 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             }
             await MoveAsync(temporary, profile.InstallDirectory, cancellationToken);
             installed = true;
+            if (workMoved && workDestination is not null)
+                workDestination = Path.Combine(profile.InstallDirectory, Path.GetRelativePath(temporary, workDestination));
             await hooks.RefreshAsync(profile, cancellationToken);
             return release.Version;
         }
         catch (Exception error)
         {
             failure = error;
-            if (workMoved && workSource is not null && workDestination is not null && Directory.Exists(workDestination))
+            if (workMoved && workSource is not null && workDestination is not null)
             {
                 try
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(workSource)!);
-                    await MoveAsync(workDestination, workSource, CancellationToken.None);
+                    if (Directory.Exists(workDestination))
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(workSource)!);
+                        await MoveAsync(workDestination, workSource, CancellationToken.None);
+                    }
+                    else throw new DirectoryNotFoundException("The moved runner work folder is missing: " + workDestination);
                 }
                 catch (Exception rollback) when (rollback is not OutOfMemoryException) { workRestored = false; cleanup.Add("Could not restore runner work: " + rollback.Message); }
             }

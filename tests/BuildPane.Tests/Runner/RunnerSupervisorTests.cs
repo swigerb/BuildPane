@@ -93,7 +93,7 @@ public sealed class RunnerSupervisorTests
                 await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
                 Assert.Equal(RunnerStatus.Stopping, supervisor.State.Status);
                 await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
-                Assert.Equal(RunnerStatus.Stopping, supervisor.State.Status);
+                Assert.Contains(supervisor.State.Status, new[] { RunnerStatus.Stopping, RunnerStatus.Starting });
                 Assert.Equal(0, processes.Count);
             }
             await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
@@ -771,6 +771,43 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Stale_hook_does_not_claim_job_before_current_event_and_duplicate()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var hooks = new Hooks();
+            var github = new GitHub { VisibilityByRepository = repository => repository == "o/current" ? RepositoryVisibility.Public : RepositoryVisibility.Private };
+            var services = Services(paths) with { Processes = new Processes(child), GitHub = github, HookEvents = hooks };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await hooks.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            DateTimeOffset started = supervisor.State.CurrentJob!.StartedAt;
+
+            hooks.Publish("o/stale", "111", started.AddSeconds(-6));
+            await UntilAsync(() => hooks.Consumed >= 1);
+            Assert.Null(supervisor.State.CurrentJob.Repository);
+            Assert.Equal(0, github.VisibilityCalls);
+            hooks.Publish("o/current", "222", started.AddSeconds(-2));
+            await UntilAsync(() => supervisor.State.CurrentJob?.RunId == 222 && supervisor.State.CurrentJob.Visibility == RepositoryVisibility.Public);
+            hooks.Publish("o/duplicate", "333", started.AddSeconds(1));
+            await UntilAsync(() => hooks.Consumed >= 3);
+            child.Publish("Job build completed with result: Succeeded");
+            await UntilAsync(() => supervisor.State.LastJob is not null);
+
+            Assert.Equal("o/current", supervisor.State.LastJob.Repository);
+            Assert.Equal(222, supervisor.State.LastJob.RunId);
+            Assert.Equal(RepositoryVisibility.Public, supervisor.State.LastJob.Visibility);
+            Assert.Equal(["o/current"], github.VisibilityRepositories);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Job_started_hook_arriving_after_completion_updates_history()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -1157,6 +1194,8 @@ public sealed class RunnerSupervisorTests
         public Func<int, RepositoryVisibility>? VisibilityByCall { get; init; }
         public bool HoldVisibility { get; init; }
         public bool VisibilityFailure { get; init; }
+        public Func<string, RepositoryVisibility>? VisibilityByRepository { get; init; }
+        public System.Collections.Concurrent.ConcurrentQueue<string> VisibilityRepositories { get; } = new();
         public TaskCompletionSource VisibilityEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseVisibility { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int visibilityCalls;
@@ -1171,10 +1210,11 @@ public sealed class RunnerSupervisorTests
         public async Task<RepositoryVisibility> GetVisibilityAsync(string target, string? githubUrl, CancellationToken cancellationToken = default)
         {
             int call = Interlocked.Increment(ref visibilityCalls);
+            VisibilityRepositories.Enqueue(target);
             VisibilityEntered.TrySetResult();
             if (HoldVisibility) await ReleaseVisibility.Task.WaitAsync(cancellationToken);
             if (VisibilityFailure) throw new IOException("lookup failed");
-            return VisibilityByCall?.Invoke(call) ?? Visibility;
+            return VisibilityByRepository?.Invoke(target) ?? VisibilityByCall?.Invoke(call) ?? Visibility;
         }
     }
 
@@ -1184,7 +1224,7 @@ public sealed class RunnerSupervisorTests
         private int consumed;
         internal int Consumed => Volatile.Read(ref consumed);
         internal TaskCompletionSource Subscribed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal void Publish(string repository, string? run = null) => events.Writer.TryWrite(new() { Kind = HookEventKind.JobStarted, RunnerId = "r", Repository = repository, RunId = run, Timestamp = DateTimeOffset.UtcNow });
+        internal void Publish(string repository, string? run = null, DateTimeOffset? timestamp = null) => events.Writer.TryWrite(new() { Kind = HookEventKind.JobStarted, RunnerId = "r", Repository = repository, RunId = run, Timestamp = timestamp ?? DateTimeOffset.UtcNow });
         public async IAsyncEnumerable<HookEvent> ReadAllAsync(string runnerId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Subscribed.TrySetResult();

@@ -190,8 +190,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     catch (RegistrationTokenRequiredException exception) { Set(RunnerStatus.NeedsRegistration, services.Redactor.Redact(exception.Message)); break; }
                     jobFinished = false;
                 }
-                lock (gate) if (stopping || paused) break;
-                Set(RunnerStatus.Starting);
+                lock (gate)
+                {
+                    if (stopping || paused) break;
+                    Set(RunnerStatus.Starting);
+                }
                 var environment = new Dictionary<string, string?>(StringComparer.Ordinal) { ["ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE"] = "1", ["GH_TOKEN"] = null, ["GITHUB_TOKEN"] = null, ["GH_CONFIG_DIR"] = null, ["BUILDPANE_SERVICE"] = null };
                 foreach (string key in Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(key => key.StartsWith("ACTIONS_RUNNER_INPUT_", StringComparison.OrdinalIgnoreCase))) environment[key] = null;
                 bool windows = OperatingSystem.IsWindows();
@@ -376,6 +379,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             await foreach (HookEvent value in services.HookEvents.ReadAllAsync(profile.Id, token))
             {
                 if (value.Kind != HookEventKind.JobStarted || started) continue;
+                if (job.StartedAt - DateTimeOffset.MinValue >= TimeSpan.FromSeconds(5) &&
+                    value.Timestamp < job.StartedAt - TimeSpan.FromSeconds(5)) continue;
                 lock (gate)
                 {
                     JobExecution? current = state.CurrentJob?.Id == job.Id ? state.CurrentJob : state.LastJob?.Id == job.Id ? state.LastJob : null;
