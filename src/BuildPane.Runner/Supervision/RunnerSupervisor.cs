@@ -190,8 +190,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     catch (RegistrationTokenRequiredException exception) { Set(RunnerStatus.NeedsRegistration, services.Redactor.Redact(exception.Message)); break; }
                     jobFinished = false;
                 }
-                lock (gate) if (stopping || paused) break;
-                Set(RunnerStatus.Starting);
+                lock (gate)
+                {
+                    if (stopping || paused) break;
+                    Set(RunnerStatus.Starting);
+                }
                 var environment = new Dictionary<string, string?>(StringComparer.Ordinal) { ["ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE"] = "1", ["GH_TOKEN"] = null, ["GITHUB_TOKEN"] = null, ["GH_CONFIG_DIR"] = null, ["BUILDPANE_SERVICE"] = null };
                 foreach (string key in Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(key => key.StartsWith("ACTIONS_RUNNER_INPUT_", StringComparison.OrdinalIgnoreCase))) environment[key] = null;
                 bool windows = OperatingSystem.IsWindows();
@@ -370,16 +373,20 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
 
     private async Task ObserveHooksAsync(JobExecution job, JobLogCapture jobCapture, CancellationToken token)
     {
+        bool started = false;
         try
         {
             await foreach (HookEvent value in services.HookEvents.ReadAllAsync(profile.Id, token))
             {
-                if (value.Kind != HookEventKind.JobStarted) continue;
+                if (value.Kind != HookEventKind.JobStarted || started) continue;
+                if (job.StartedAt - DateTimeOffset.MinValue >= TimeSpan.FromSeconds(5) &&
+                    value.Timestamp < job.StartedAt - TimeSpan.FromSeconds(5)) continue;
                 lock (gate)
                 {
                     JobExecution? current = state.CurrentJob?.Id == job.Id ? state.CurrentJob : state.LastJob?.Id == job.Id ? state.LastJob : null;
                     if (current is not null)
                     {
+                        started = true;
                         string? repository = Clean(value.Repository);
                         current = current with { Repository = repository, Workflow = Clean(value.Workflow), JobKey = Clean(value.Job),
                             RunId = long.TryParse(value.RunId, out long run) ? run : null, RunNumber = long.TryParse(value.RunNumber, out long number) ? number : null,
@@ -403,19 +410,29 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
 
     private async Task ObserveVisibilityAsync(Guid id, string repository)
     {
-        RepositoryVisibility visibility = await services.GetRepositoryVisibilityAsync(repository, profile.GitHubUrl);
-        lock (gate)
+        for (int attempt = 0; ; attempt++)
         {
-            if (!visibilityJobs.Remove(id, out JobLogCapture? jobCapture) || visibility == RepositoryVisibility.Unknown) return;
-            if (state.CurrentJob?.Id == id)
-                state = state with { CurrentJob = state.CurrentJob with { Visibility = visibility } };
-            if (jobCapture.Job is not JobExecution job) return;
-            // Late diagnostics may have added lines or masks since the job completed.
-            job = job with { Visibility = visibility, LogExcerpt = job.LogExcerpt is null ? null : jobCapture.Excerpt(services.Redactor) };
-            job = job with { Saved = services.Minutes.Estimate(job, multipliers) };
-            jobCapture.Job = job;
-            if (state.LastJob?.Id == id) state = state with { LastJob = job };
-            QueueSave(job);
+            RepositoryVisibility visibility = await services.GetRepositoryVisibilityAsync(repository, profile.GitHubUrl);
+            lock (gate)
+            {
+                if (!visibilityJobs.TryGetValue(id, out JobLogCapture? jobCapture)) return;
+                if (visibility != RepositoryVisibility.Unknown)
+                {
+                    visibilityJobs.Remove(id);
+                    if (state.CurrentJob?.Id == id)
+                        state = state with { CurrentJob = state.CurrentJob with { Visibility = visibility } };
+                    if (jobCapture.Job is not JobExecution job) return;
+                    // Late diagnostics may have added lines or masks since the job completed.
+                    job = job with { Visibility = visibility, LogExcerpt = job.LogExcerpt is null ? null : jobCapture.Excerpt(services.Redactor) };
+                    job = job with { Saved = services.Minutes.Estimate(job, multipliers) };
+                    jobCapture.Job = job;
+                    if (state.LastJob?.Id == id) state = state with { LastJob = job };
+                    QueueSave(job);
+                    return;
+                }
+                if (attempt == 2) { visibilityJobs.Remove(id); return; }
+            }
+            await Task.Delay(TimeSpan.FromSeconds(1), services.Time);
         }
     }
 

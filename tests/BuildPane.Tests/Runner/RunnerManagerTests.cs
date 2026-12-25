@@ -144,6 +144,39 @@ public sealed class RunnerManagerTests
     }
 
     [Fact]
+    public async Task Failed_hook_refresh_restores_work_out_of_the_installed_folder_before_rollback()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r",
+                InstallDirectory = Path.Combine(root, "r"), WorkDirectory = Path.Combine("work", "build") };
+            string work = Path.Combine(profile.InstallDirectory, profile.WorkDirectory);
+            Directory.CreateDirectory(work);
+            File.WriteAllText(Path.Combine(work, "keep"), "user work");
+            File.WriteAllText(Path.Combine(profile.InstallDirectory, "original"), "old runner");
+            await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
+            var hooks = new Hooks
+            {
+                FailRefresh = true,
+                OnRefresh = () => Assert.Equal("user work", File.ReadAllText(Path.Combine(work, "keep")))
+            };
+            var manager = new RunnerManager(config, new Downloader(), new Registrar(), new GitHub(), hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+
+            var failure = await Assert.ThrowsAsync<BuildPaneException>(() => manager.UpdateAsync("r", cancellationToken: TestContext.Current.CancellationToken));
+
+            Assert.Equal("hook refresh failed", failure.Message);
+            Assert.Equal("user work", File.ReadAllText(Path.Combine(work, "keep")));
+            Assert.Equal("old runner", File.ReadAllText(Path.Combine(profile.InstallDirectory, "original")));
+            Assert.False(File.Exists(Path.Combine(profile.InstallDirectory, "new")));
+            Assert.DoesNotContain(Directory.GetDirectories(root), path => path.Contains(".backup-", StringComparison.Ordinal));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Update_creates_nested_work_parent_and_preserves_external_absolute_work()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -354,6 +387,50 @@ public sealed class RunnerManagerTests
     }
 
     [Fact]
+    public async Task Removal_reports_executable_failure_without_a_raw_native_message()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var (_, config, profile, paths, _, github) = await RemovalAsync(root);
+            var registrar = new Registrar { FileRegistration = true, NativeFailure = 5 };
+            var manager = new RunnerManager(config, new Downloader(), registrar, github, new Hooks(), new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+            var failure = await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, TestContext.Current.CancellationToken));
+            Assert.Contains("configuration executable", failure.Message);
+            Assert.Contains("--local-only", failure.Message);
+            Assert.IsType<System.ComponentModel.Win32Exception>(failure.InnerException);
+            Assert.Single((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
+            await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken));
+            registrar.NativeFailure = 2;
+            await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
+            Assert.Empty((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
+        }
+        finally { Cleanup(root); }
+    }
+
+    [Fact]
+    public async Task Update_keeps_original_failure_and_backup_when_rollback_cannot_delete_new_files()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Skip("A held file prevents deletion on Windows.");
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        FileStream? locked = null;
+        try
+        {
+            var (_, config, profile, paths, _, github) = await RemovalAsync(root);
+            File.WriteAllText(Path.Combine(profile.InstallDirectory, "original"), "backup");
+            var hooks = new Hooks { FailRefresh = true, OnRefresh = () => locked = new FileStream(Path.Combine(profile.InstallDirectory, "new"), FileMode.Open, FileAccess.ReadWrite, FileShare.None) };
+            var manager = new RunnerManager(config, new Downloader(), new Registrar(), github, hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
+            var failure = await Assert.ThrowsAsync<BuildPaneException>(() => manager.UpdateAsync("r", cancellationToken: TestContext.Current.CancellationToken));
+            Assert.Contains("hook refresh failed", failure.Message);
+            Assert.Contains("Could not remove runner folder", failure.Message);
+            Assert.IsType<BuildPaneException>(failure.InnerException);
+            string backup = Assert.Single(Directory.GetDirectories(root, "*.backup-*"));
+            Assert.Equal("backup", File.ReadAllText(Path.Combine(backup, "original")));
+        }
+        finally { locked?.Dispose(); Cleanup(root); }
+    }
+
+    [Fact]
     public async Task Update_and_add_rollback_remove_read_only_files()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -472,6 +549,7 @@ public sealed class RunnerManagerTests
         public bool RemovalAttempted { get; private set; }
         public bool FileRegistration { get; init; }
         public bool MissingExecutable { get; set; }
+        public int? NativeFailure { get; set; }
         public int UnregisterCalls { get; private set; }
         public bool FailRemoval { get; init; }
         public Action? OnRemoval { get; set; }
@@ -484,6 +562,7 @@ public sealed class RunnerManagerTests
             UnregisterCalls++;
             OnRemoval?.Invoke();
             if (MissingExecutable) throw new FileNotFoundException("runner executable missing");
+            if (NativeFailure is int native) throw new System.ComponentModel.Win32Exception(native);
             if (FailRemoval) throw new BuildPaneException("unregister failed");
             Removed = true;
             if (FileRegistration) File.Delete(Path.Combine(profile.InstallDirectory, ".runner"));
@@ -521,6 +600,7 @@ public sealed class RunnerManagerTests
         public bool Refreshed { get; private set; }
         public HookInstallState State { get; private set; } = HookInstallState.Installed;
         public Action? OnUninstall { get; set; }
+        public Action? OnRefresh { get; set; }
         public CancellationTokenSource Cancellation { get; } = new();
         public Task<HookStatus> InstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
         {
@@ -538,6 +618,7 @@ public sealed class RunnerManagerTests
         public Task<HookStatus> RefreshAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
         {
             Refreshed = true;
+            OnRefresh?.Invoke();
             if (FailRefresh) throw new BuildPaneException("hook refresh failed");
             return GetStatusAsync(profile, cancellationToken);
         }
