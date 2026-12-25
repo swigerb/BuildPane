@@ -107,7 +107,7 @@ public sealed class SupervisorLockTests
     }
 
     [Fact]
-    public void Test_cleanup_deletes_only_its_runner_lock_in_the_default_shared_directory()
+    public void Test_cleanup_deletes_only_its_runner_lock_in_the_isolated_directory()
     {
         string root = Path.Combine(Path.GetTempPath(), "bp-lock-" + Guid.NewGuid().ToString("N"));
         string install = Path.Combine(root, "runner");
@@ -116,11 +116,12 @@ public sealed class SupervisorLockTests
         var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = install };
         try
         {
-            var supervisor = new SupervisorLock(paths);
+            var supervisor = new SupervisorLock(paths, TestRunnerLocks.DirectoryFor(root));
             using (var lease = supervisor.TryAcquireRunner(profile))
             {
                 Assert.NotNull(lease);
                 Assert.True(File.Exists(file));
+                Assert.Equal(TestRunnerLocks.DirectoryFor(root), Path.GetDirectoryName(file));
             }
             TestRunnerLocks.Delete(root, install);
             Assert.False(File.Exists(file));
@@ -131,6 +132,7 @@ public sealed class SupervisorLockTests
         {
             TestRunnerLocks.Delete(root, install);
             TestRunnerLocks.Delete(root, Path.Combine(root, "other"));
+            if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
 

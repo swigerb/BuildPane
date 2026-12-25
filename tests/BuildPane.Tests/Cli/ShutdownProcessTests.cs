@@ -535,6 +535,7 @@ public sealed class ShutdownProcessTests
             var info = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (string arg in args) info.ArgumentList.Add(arg);
             info.Environment["BUILDPANE_HOME"] = root;
+            info.Environment[TestRunnerLocks.EnvironmentVariable] = TestRunnerLocks.DirectoryFor(root);
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
             info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
             if (finish) info.Environment["FAKE_LISTENER_FINISH_FILE"] = Path.Combine(root, "finish");
@@ -591,6 +592,7 @@ public sealed class ShutdownProcessTests
             info.Environment.Remove("GITHUB_ACTIONS");
             info.Environment.Remove("CI");
             info.Environment["BUILDPANE_HOME"] = root;
+            info.Environment[TestRunnerLocks.EnvironmentVariable] = TestRunnerLocks.DirectoryFor(root);
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
             info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
             var process = Process.Start(info)!;
@@ -628,6 +630,7 @@ public sealed class ShutdownProcessTests
             foreach (string value in new[] { "/d", "/s", "/c", "start", title, Path.Combine(fixture, "buildpane.exe"), "daemon" })
                 info.ArgumentList.Add(value);
             info.Environment["BUILDPANE_HOME"] = root;
+            info.Environment[TestRunnerLocks.EnvironmentVariable] = TestRunnerLocks.DirectoryFor(root);
             info.Environment["FAKE_LISTENER_SCENARIO"] = "drain";
             info.Environment["FAKE_LISTENER_STATE"] = Path.Combine(root, "listener-state");
             var process = Process.Start(info)!;
@@ -638,6 +641,7 @@ public sealed class ShutdownProcessTests
         internal async Task<int> WaitForBusyAsync(TimeSpan? timeout = null, Func<CancellationToken, Task<JsonDocument>>? status = null)
         {
             string marker = Path.Combine(root, "listener-state", "started");
+            bool realStatus = status is null;
             status ??= StatusAsync;
             using var deadline = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(30));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, TestContext.Current.CancellationToken);
@@ -653,7 +657,10 @@ public sealed class ShutdownProcessTests
                         last = snapshot.RootElement.ToString();
                         if (runners.GetArrayLength() > 0 && runners[0].GetProperty("status").GetString() == "Busy" &&
                             int.TryParse(await File.ReadAllTextAsync(marker, linked.Token), out int listener))
+                        {
+                            if (realStatus) Assert.True(File.Exists(TestRunnerLocks.PathFor(root, Path.Combine(root, "runner"))));
                             return listener;
+                        }
                     }
                     catch (Exception e) when (e is TimeoutException or InvalidOperationException or IOException or JsonException or KeyNotFoundException) { last = e.ToString(); }
                     catch (OperationCanceledException e) when (deadline.IsCancellationRequested && !TestContext.Current.CancellationToken.IsCancellationRequested)

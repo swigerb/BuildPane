@@ -36,9 +36,14 @@ try {
 
     Set-Content -LiteralPath (Join-Path $root 'extra.txt') -Value 'extra'
     Assert-Failure 'omits a downloaded file'
+    Write-Manifest ($names + 'extra.txt')
+    Assert-Failure 'lists an unexpected release asset'
     Remove-Item -LiteralPath (Join-Path $root 'extra.txt')
     Write-Manifest $names[0..($names.Length - 2)]
     Assert-Failure 'omits a downloaded file'
+    Remove-Item -LiteralPath (Join-Path $root $names[-1])
+    Assert-Failure 'omits a required release asset'
+    Set-Content -LiteralPath (Join-Path $root $names[-1]) -Value $names[-1]
     Write-Manifest $names
     Remove-Item -LiteralPath (Join-Path $root $names[0])
     Assert-Failure 'lists a missing downloaded file'

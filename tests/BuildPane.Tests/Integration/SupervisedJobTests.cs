@@ -103,7 +103,8 @@ public sealed class SupervisedJobTests
         await new JsonConfigStore(paths).UpdateAsync(_ => new() { Runners = [profile] }, TestContext.Current.CancellationToken);
         string finish = Path.Combine(temp.Root, "finish");
         string start = Path.Combine(temp.Root, "start");
-        var environment = new Dictionary<string, string?> { ["BUILDPANE_HOME"] = temp.Root, ["FAKE_LISTENER_SCENARIO"] = "success", ["FAKE_LISTENER_START_FILE"] = start, ["FAKE_LISTENER_FINISH_FILE"] = finish, ["FAKE_LISTENER_STATE"] = Path.Combine(temp.Root, "fake-state") };
+        var environment = new Dictionary<string, string?> { ["BUILDPANE_HOME"] = temp.Root, ["FAKE_LISTENER_SCENARIO"] = "success", ["FAKE_LISTENER_START_FILE"] = start, ["FAKE_LISTENER_FINISH_FILE"] = finish, ["FAKE_LISTENER_STATE"] = Path.Combine(temp.Root, "fake-state"),
+            [TestRunnerLocks.EnvironmentVariable] = TestRunnerLocks.DirectoryFor(temp.Root) };
         using var daemon = StartCli(["daemon"], environment, true);
         Process? watcher = null;
         string lastStatus = "status has not run";
@@ -120,6 +121,7 @@ public sealed class SupervisedJobTests
         {
             await UntilAsync(async () => await StatusAsync() == "Listening", () => lastStatus);
             Assert.False(daemon.HasExited);
+            Assert.True(File.Exists(TestRunnerLocks.PathFor(temp.Root, profile.InstallDirectory)));
             watcher = StartCli(["watch", "--no-tui"], environment, true);
             await UntilAsync(async () =>
             {
