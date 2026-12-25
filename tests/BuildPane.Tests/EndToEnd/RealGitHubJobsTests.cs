@@ -89,10 +89,10 @@ public sealed class RealGitHubJobsTests
                 await ScenarioAsync(scenario, persistent, watch, daemon, terminal);
             await StatsAsync(3, 1, 1, 1);
             await StopAsync(token);
+            await WaitForWatchAsync(watch);
+            await CloseTerminalAsync(terminal, sendQuit: false);
             await RemoveAsync(persistent, token);
             registrations.Remove(persistent);
-            watch = null!;
-            await CloseTerminalAsync(terminal);
 
             string ephemeral = runnerPrefix + "-e";
             registrations.Add(ephemeral);
@@ -114,8 +114,9 @@ public sealed class RealGitHubJobsTests
                     runner.GetProperty("status").GetString() == "online" && await StatusAsync("Listening");
             }, TimeSpan.FromMinutes(3), "ephemeral runner re-registration", token);
             await StatsAsync(4, 2, 1, 1);
-            await CloseTerminalAsync(terminal);
+            await CloseTerminalAsync(terminal, sendQuit: true);
             await StopAsync(token);
+            await WaitForWatchAsync(watch);
             await RemoveAsync(ephemeral, token);
             registrations.Remove(ephemeral);
         }
@@ -196,12 +197,18 @@ public sealed class RealGitHubJobsTests
             return terminal;
         }
 
-        async Task CloseTerminalAsync(PseudoTerminal terminal)
+        async Task CloseTerminalAsync(PseudoTerminal terminal, bool sendQuit)
         {
-            await terminal.SendAsync("q");
+            if (sendQuit) await terminal.SendAsync("q");
             Assert.Equal(0, await terminal.WaitForExitAsync(token));
             terminals.Remove(terminal);
             await terminal.DisposeAsync();
+        }
+
+        async Task WaitForWatchAsync(Child watch)
+        {
+            await watch.Completion.WaitAsync(token);
+            Assert.True(watch.Process.ExitCode == 0, watch.Text);
         }
 
         async Task<bool> StatusAsync(string expected)
