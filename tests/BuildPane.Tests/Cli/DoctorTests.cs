@@ -164,7 +164,10 @@ public sealed class DoctorTests
         {
             var config = new FakeConfig(root);
             var check = new WorkFolderChecks(config);
-            Assert.Equal(DoctorSeverity.Warning, (await check.CheckAsync(TestContext.Current.CancellationToken)).Severity);
+            DoctorResult missing = await check.CheckAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(DoctorSeverity.Warning, missing.Severity);
+            Assert.Contains("missing or unreadable", missing.Message);
+            Assert.DoesNotContain("timed out", missing.Message);
             Directory.CreateDirectory(Path.Combine(root, "_work"));
             File.WriteAllText(Path.Combine(root, "_work", "file"), "12345");
             var result = await check.CheckAsync(TestContext.Current.CancellationToken);
@@ -172,6 +175,82 @@ public sealed class DoctorTests
             Assert.Contains("5 B", result.Message);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Doctor_waits_beyond_status_limit_for_work_size()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var check = new WorkFolderChecks(new FakeConfig(), time, (paths, token) =>
+        {
+            Assert.Single(paths);
+            time.Advance(TimeSpan.FromSeconds(1));
+            return Task.FromResult<long?>(5);
+        });
+
+        DoctorResult result = await check.CheckAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(DoctorSeverity.Passed, result.Severity);
+        Assert.Contains("5 B", result.Message);
+    }
+
+    [Fact]
+    public async Task Doctor_reports_a_work_size_timeout_but_status_keeps_its_short_limit()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var check = new WorkFolderChecks(new FakeConfig(), time, async (_, token) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, time, token);
+            return null;
+        });
+        Task<DoctorResult> checking = check.CheckAsync(TestContext.Current.CancellationToken);
+        await entered.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        time.Advance(TimeSpan.FromMilliseconds(250));
+        Assert.False(checking.IsCompleted);
+        time.Advance(TimeSpan.FromSeconds(14));
+        Assert.False(checking.IsCompleted);
+        time.Advance(TimeSpan.FromMilliseconds(750));
+
+        DoctorResult result = await checking.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(DoctorSeverity.Warning, result.Severity);
+        Assert.Contains("timed out", result.Message);
+        Assert.Contains("15 seconds", result.Message);
+
+        var config = await new FakeConfig().LoadAsync(TestContext.Current.CancellationToken);
+        var statusEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<long?> status = BuildPane.Cli.Commands.CommandHelpers.WorkSizeAsync(config, TestContext.Current.CancellationToken, time: time, measure: async (_, token) =>
+        {
+            statusEntered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, time, token);
+            return null;
+        });
+        await statusEntered.Task.WaitAsync(TestContext.Current.CancellationToken);
+        time.Advance(TimeSpan.FromMilliseconds(249));
+        Assert.False(status.IsCompleted);
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Null(await status.WaitAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Doctor_propagates_cancellation_while_measuring_work_size()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var check = new WorkFolderChecks(new FakeConfig(), time, async (_, token) =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, time, token);
+            return null;
+        });
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        Task<DoctorResult> checking = check.CheckAsync(cancellation.Token);
+        await entered.Task.WaitAsync(TestContext.Current.CancellationToken);
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => checking);
     }
 
     private sealed class FakeCheck(string name, Func<DoctorResult> action) : IDoctorCheck
