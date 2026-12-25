@@ -19,6 +19,17 @@ public sealed class GitHubClient(IProcessRunner processes, HttpClient http, ISec
         catch (System.ComponentModel.Win32Exception) { return GitHubCliStatus.NotInstalled; }
     }
 
+    public async Task<string?> GetLatestRunnerReleaseAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (await GetCliStatusAsync("https://github.com", cancellationToken) != GitHubCliStatus.Authenticated) return null;
+            ProcessResult result = await processes.RunAsync(new("gh", ["api", "--hostname", "github.com", "repos/actions/runner/releases/latest"]), TimeSpan.FromSeconds(30), cancellationToken);
+            return result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.StandardOutput) ? result.StandardOutput : null;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or TimeoutException or IOException) { return null; }
+    }
+
     public async Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default)
     {
         if (await GetCliStatusAsync(gitHubUrl, cancellationToken) != GitHubCliStatus.Authenticated)
