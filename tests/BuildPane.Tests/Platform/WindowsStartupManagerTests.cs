@@ -205,6 +205,9 @@ public sealed class WindowsStartupManagerTests
     {
         Assert.False(StartupHelpers.EnvironmentValues(null, "", "").ContainsKey("DOTNET_ROOT"));
         Assert.Equal("/custom/dotnet", StartupHelpers.EnvironmentValues("/custom/dotnet", "", "")["DOTNET_ROOT"]);
+        Assert.False(StartupHelpers.EnvironmentValues(null, "", "").ContainsKey("BUILDPANE_RUNNER_LOCK_DIRECTORY"));
+        Assert.False(StartupHelpers.EnvironmentValues(null, "", "", " ").ContainsKey("BUILDPANE_RUNNER_LOCK_DIRECTORY"));
+        Assert.Equal("/custom/locks", StartupHelpers.EnvironmentValues(null, "", "", "/custom/locks")["BUILDPANE_RUNNER_LOCK_DIRECTORY"]);
     }
 
     [Fact]
