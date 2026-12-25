@@ -12,7 +12,7 @@ BuildPane manages GitHub's official `actions/runner` on Windows, macOS and Linux
 
 Download the self-contained binary for your operating system and architecture from [GitHub Releases](https://github.com/swigerb/BuildPane/releases). No .NET installation is needed. Extract it and put `buildpane` (`buildpane.exe` on Windows) on your `PATH`. To verify the download, compare its SHA-256 checksum with `SHA256SUMS` from the same release.
 
-The binaries aren't code-signed yet. After verifying the checksum, on macOS you can clear the browser's quarantine flag with `xattr -d com.apple.quarantine buildpane`; on Windows, SmartScreen may warn—choose **More info**, then **Run anyway**.
+The binaries aren't [code-signed](https://github.com/swigerb/BuildPane/blob/main/docs/signing.md) yet. After verifying the checksum, on macOS you can clear the browser's quarantine flag with `xattr -d com.apple.quarantine buildpane`; on Windows, SmartScreen may warn—choose **More info**, then **Run anyway**.
 
 ```sh
 buildpane init
@@ -67,7 +67,7 @@ If `buildpane runner remove <runner>` cannot delete the installation folder, clo
 
 ## Start with your operating system
 
-On Windows, `buildpane startup enable --mode interactive` opens a terminal at login; `buildpane startup enable --mode background` runs headlessly. macOS (`launchd`) and Linux (`systemd --user`) support only `buildpane startup enable --mode background`. Use `buildpane startup status` to check registration and `buildpane startup disable` to remove it.
+On Windows, `buildpane startup enable --mode interactive` opens a terminal at login; `buildpane startup enable --mode background` runs headlessly. macOS (`launchd`) and Linux (`systemd --user`) support only `buildpane startup enable --mode background`. Use `buildpane startup status` to check registration and `buildpane startup disable` to remove it. Startup saves the current `PATH` and `DOTNET_ROOT` for your jobs; after changing them, run `buildpane stop`, then `startup enable` again. On Windows, also run `buildpane start`.
 
 On macOS and Linux, the background service restarts after an unsuccessful exit, not after a clean `buildpane stop`. If a daemon is already running, enabling startup keeps the service active alongside it; if that daemon disconnects unexpectedly or ends with an error, the service restarts supervision. Invalid configuration is logged and does not restart repeatedly; fix `config.json` and start the service again.
 
