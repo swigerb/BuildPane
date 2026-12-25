@@ -54,6 +54,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
+Stored runs omit `steps` from `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns`: step lists are live-only. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
 
 Use `buildpane watch --notify` for terminal notifications when jobs finish. Set `notifications.onFailure` or `notifications.onComplete` to `true` in `config.json` to enable them by default; both are off initially. They are never emitted in plain text, JSON or redirected output. `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
