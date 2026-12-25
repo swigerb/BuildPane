@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+
+PackageIdentifier: Swigerb.BuildPane
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: Brian Swiger
+PublisherUrl: https://github.com/swigerb
+PackageName: BuildPane
+PackageUrl: https://github.com/swigerb/BuildPane
+License: MIT
+LicenseUrl: https://github.com/swigerb/BuildPane/blob/main/LICENSE
+ShortDescription: Manage local GitHub Actions runners with a live terminal dashboard.
+Moniker: buildpane
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0
