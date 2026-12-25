@@ -69,6 +69,14 @@ function Stop-BuildPane() {
     }
 }
 
+function Write-DaemonLog() {
+    $log = Join-Path $smokeHome 'logs/daemon.log'
+    if (Test-Path -LiteralPath $log -PathType Leaf) {
+        Write-Host "Daemon log ($log):"
+        Get-Content -LiteralPath $log -Tail 50 | ForEach-Object { Write-Host $_ }
+    }
+}
+
 try {
     if ($Rid) {
         $platform, $architecture = $Rid -split '-'
@@ -86,6 +94,9 @@ try {
     Invoke-BuildPane @('start')
     $started = $true
     Invoke-BuildPane @('status')
+} catch {
+    Write-DaemonLog
+    throw
 } finally {
     try {
         if ($started) { Stop-BuildPane }

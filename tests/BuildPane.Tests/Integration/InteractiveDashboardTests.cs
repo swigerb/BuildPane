@@ -187,7 +187,8 @@ public sealed class InteractiveDashboardTests
         internal string Page => Path.Combine(Root, "first", "_diag", "pages", $"1_{JobId:D}_1.log");
         internal Guid JobId { get; } = Guid.NewGuid();
         internal Dictionary<string, string?> Environment => new() { ["BUILDPANE_HOME"] = Root, ["FAKE_LISTENER_SCENARIO"] = "success",
-            ["FAKE_LISTENER_START_FILE"] = Start, ["FAKE_LISTENER_FINISH_FILE"] = Finish, ["FAKE_LISTENER_STATE"] = Path.Combine(Root, "listener") };
+            ["FAKE_LISTENER_START_FILE"] = Start, ["FAKE_LISTENER_FINISH_FILE"] = Finish, ["FAKE_LISTENER_STATE"] = Path.Combine(Root, "listener"),
+            [TestRunnerLocks.EnvironmentVariable] = TestRunnerLocks.DirectoryFor(Root) };
         private readonly AppPaths paths;
 
         internal Home()
@@ -251,7 +252,8 @@ public sealed class InteractiveDashboardTests
         internal bool ListenersStarted()
         {
             string directory = Path.Combine(Root, "listener");
-            return Directory.Exists(directory) && Directory.EnumerateFiles(directory, "pid-*").Count() >= 2;
+            return Directory.Exists(directory) && Directory.EnumerateFiles(directory, "pid-*").Count() >= 2 &&
+                RunnerNames.All(name => File.Exists(TestRunnerLocks.PathFor(Root, Path.Combine(Root, name))));
         }
 
         internal async Task StopDaemonAsync(CancellationToken token)

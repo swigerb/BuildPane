@@ -27,6 +27,7 @@ foreach ($line in Get-Content -LiteralPath $manifest) {
     $hash, $name = $Matches[1], $Matches[2]
     if ($name -ceq 'SHA256SUMS' -or [IO.Path]::GetFileName($name) -cne $name) { throw "Invalid SHA256SUMS filename: '$name'" }
     if (-not $listed.Add($name)) { throw "Duplicate SHA256SUMS entry: '$name'" }
+    if ($expected -cnotcontains $name) { throw "SHA256SUMS lists an unexpected release asset: '$name'" }
     if (-not $downloaded.ContainsKey($name)) { throw "SHA256SUMS lists a missing downloaded file: '$name'" }
     $actual = (Get-FileHash -LiteralPath $downloaded[$name] -Algorithm SHA256).Hash
     if ($actual -ine $hash) { throw "SHA-256 mismatch for '$name': expected '$hash', got '$actual'." }
