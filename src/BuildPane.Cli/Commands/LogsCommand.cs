@@ -21,7 +21,7 @@ public sealed class LogsCommand(CommandOutput output, IRunHistoryStore history) 
         var jobs = await history.QueryAsync(settings.LastFailed
             ? new() { Result = JobResult.Failed, Limit = 1, IncludeExcerpt = true }
             : new() { RunId = run, Limit = int.MaxValue, IncludeExcerpt = true }, cancellationToken);
-        if (settings.Json) Output.Json<IReadOnlyList<JobExecution>>(jobs);
+        if (settings.Json) Output.HistoryJson(jobs);
         else if (jobs.Count == 0) Output.Line("No matching runs found.");
         else
         {

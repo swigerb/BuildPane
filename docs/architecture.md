@@ -290,6 +290,8 @@ Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in eve
 
 A job is saved several times as its metadata arrives. The columns of version 2 keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
 
+Steps are live-only and are not stored in history. CLI JSON omits `steps` from `history`, `logs` and `status`'s `snapshot.recentRuns`; it remains present for live `currentJob` values, even when empty. The daemon wire format keeps its existing step field for compatibility.
+
 Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
 
 The dashboard's `H` overlay opens recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner and `D` drains/pauses or resumes the focused runner. With several runners, `R` and `D` require an explicit selection.
