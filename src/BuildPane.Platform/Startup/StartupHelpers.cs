@@ -16,7 +16,7 @@ internal static class StartupHelpers
     internal static IReadOnlyDictionary<string, string> EnvironmentValues()
     {
         return EnvironmentValues(Environment.GetEnvironmentVariable("DOTNET_ROOT"), Environment.GetEnvironmentVariable("PATH"),
-            Environment.GetEnvironmentVariable("BUILDPANE_HOME"));
+            Environment.GetEnvironmentVariable("BUILDPANE_HOME"), Environment.GetEnvironmentVariable("BUILDPANE_RUNNER_LOCK_DIRECTORY"));
     }
 
     internal static IReadOnlyDictionary<string, string> ServiceEnvironmentValues()
@@ -25,7 +25,7 @@ internal static class StartupHelpers
         return values;
     }
 
-    internal static IReadOnlyDictionary<string, string> EnvironmentValues(string? root, string? path, string? buildHome)
+    internal static IReadOnlyDictionary<string, string> EnvironmentValues(string? root, string? path, string? buildHome, string? runnerLockDirectory = null)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         string separator = OperatingSystem.IsWindows() ? ";" : ":";
@@ -38,6 +38,7 @@ internal static class StartupHelpers
         values["PATH"] = string.Join(separator, parts);
         if (!string.IsNullOrEmpty(root)) values["DOTNET_ROOT"] = root;
         if (!string.IsNullOrEmpty(buildHome)) values["BUILDPANE_HOME"] = buildHome;
+        if (!string.IsNullOrWhiteSpace(runnerLockDirectory)) values["BUILDPANE_RUNNER_LOCK_DIRECTORY"] = runnerLockDirectory;
         return values;
     }
 

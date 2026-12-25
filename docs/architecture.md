@@ -66,7 +66,7 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 <hooks>/<runner-id>/   generated hook scripts
 ```
 
-`BUILDPANE_HOME` moves everything below one directory. On Unix these directories are created with mode `0700`.
+`BUILDPANE_HOME` moves everything below one directory. On Unix these directories are created with mode `0700`. Runner and cleanup locks default to `%LOCALAPPDATA%\BuildPane\locks` on Windows (the corresponding local application-data directory on Unix), shared across homes to protect the same installation. `BUILDPANE_RUNNER_LOCK_DIRECTORY` overrides that directory with an absolute path for isolated runs; processes using the same installations must share it.
 
 `settings.logBufferLines` controls how many recent log lines the daemon and dashboard retain (default `2000`). `buildpane history` defaults to the latest `50` matching runs; `buildpane stats` and the dashboard summary include all matching retained history. Both commands accept `--limit` to select only the newest matching runs.
 

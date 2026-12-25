@@ -42,6 +42,7 @@ jobs:
         run: |
           ./.github/scripts/release-version-tests.ps1
           ./.github/scripts/release-assets-tests.ps1
+          ./.github/scripts/release-smoke-tests.ps1
           ./.github/scripts/release-packaging-tests.ps1
       - name: Validate the SemVer tag or generate a rehearsal version
         id: version

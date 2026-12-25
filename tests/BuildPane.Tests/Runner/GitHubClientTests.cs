@@ -52,8 +52,13 @@ public sealed class GitHubClientTests
         Task<RepositoryVisibility> lookup = client.GetVisibilityAsync("o/r", "https://github.com", TestContext.Current.CancellationToken);
         await processes.VisibilityStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await handler.Requested.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        processes.ReleaseVisibility.TrySetResult();
-
+        await handler.BodyBuffered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        try
+        {
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            Assert.False(lookup.IsCompleted);
+        }
+        finally { processes.ReleaseVisibility.TrySetResult(); }
         Assert.Equal(RepositoryVisibility.Private, await lookup.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
     }
 
@@ -61,11 +66,26 @@ public sealed class GitHubClientTests
     {
         public string? UserAgent { get; private set; }
         public TaskCompletionSource Requested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource BodyBuffered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             UserAgent = request.Headers.UserAgent.ToString();
             Requested.TrySetResult();
-            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new ObservedContent(body, BodyBuffered) });
+        }
+    }
+
+    private sealed class ObservedContent(string body, TaskCompletionSource buffered) : StringContent(body)
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await base.SerializeToStreamAsync(stream, context);
+            buffered.TrySetResult();
+        }
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+        {
+            await base.SerializeToStreamAsync(stream, context, cancellationToken);
+            buffered.TrySetResult();
         }
     }
 

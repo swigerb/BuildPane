@@ -60,7 +60,9 @@ public sealed class RealGitHubJobsTests
         Exception? failure = null;
         string? credential = Environment.GetEnvironmentVariable("BUILDPANE_E2E_TOKEN");
         string? ghConfig = string.IsNullOrWhiteSpace(credential) ? null : Path.Combine(root, "gh");
-        var environment = new Dictionary<string, string?> { ["BUILDPANE_HOME"] = Path.Combine(root, "home"), ["GH_CONFIG_DIR"] = ghConfig };
+        string home = Path.Combine(root, "home");
+        var environment = new Dictionary<string, string?> { ["BUILDPANE_HOME"] = home, ["GH_CONFIG_DIR"] = ghConfig,
+            [TestRunnerLocks.EnvironmentVariable] = TestRunnerLocks.DirectoryFor(home) };
         foreach (string key in Credentials.Concat(Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(key => key.StartsWith("COPILOT_", StringComparison.OrdinalIgnoreCase))).Distinct(StringComparer.Ordinal))
             environment[key] = null;
         try
