@@ -28,6 +28,8 @@ buildpane init
 buildpane watch
 ```
 
+Self-contained downloads and the starter Winget and Homebrew packaging are described in the [packaging guide](https://github.com/swigerb/BuildPane/blob/main/docs/packaging.md). Winget and Homebrew installs are not available until the owner submits the manifests and publishes a tap.
+
 Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is optional; setup also supports manual registration tokens. `buildpane init --help` lists options such as `--repo`, `--ephemeral` and `--token-stdin`.
 
 ## Commands
