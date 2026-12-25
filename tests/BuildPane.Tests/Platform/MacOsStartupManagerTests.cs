@@ -72,4 +72,64 @@ public sealed class MacOsStartupManagerTests
         }
         finally { paths.Delete(); }
     }
+
+    [Fact]
+    public async Task Changed_running_agent_is_not_restarted_and_explains_how_to_apply_changes()
+    {
+        var paths = new TestPaths();
+        try
+        {
+            var fake = new FakeProcesses { Result = spec => spec.Arguments.Contains("print") ? new(0, "state = running\n", "") : new(0, "", "") };
+            var manager = new MacOsStartupManager(fake, paths, new LaunchCommand("old-buildpane", []), paths.Root);
+            string plist = Path.Combine(paths.Root, "Library", "LaunchAgents", "com.swigerb.buildpane.plist");
+            await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
+            string previous = File.ReadAllText(plist);
+            fake.Calls.Clear();
+            var changed = new MacOsStartupManager(fake, paths, new LaunchCommand("new-buildpane", []), paths.Root);
+
+            var error = await Assert.ThrowsAsync<BuildPaneException>(() => changed.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken));
+
+            Assert.Contains("buildpane stop", error.Message);
+            Assert.Contains("buildpane startup enable", error.Message);
+            Assert.Equal(previous, File.ReadAllText(plist));
+            Assert.Equal(["enable", "print"], fake.Calls.Select(call => call.Arguments[0]));
+            fake.Calls.Clear();
+            fake.Result = spec => spec.Arguments.Contains("print") ? new(0, "state = waiting\n", "") : new(0, "", "");
+            await changed.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
+            Assert.Equal(["enable", "print", "bootout", "bootstrap"], fake.Calls.Select(call => call.Arguments[0]));
+            Assert.Contains("new-buildpane", File.ReadAllText(plist));
+        }
+        finally { paths.Delete(); }
+    }
+
+    [Fact]
+    public async Task Running_agent_with_old_path_or_dotnet_root_requires_stop_then_enable()
+    {
+        var paths = new TestPaths();
+        try
+        {
+            var fake = new FakeProcesses { Result = spec => spec.Arguments.Contains("print") ? new(0, "state = running\n", "") : new(0, "", "") };
+            var manager = new MacOsStartupManager(fake, paths, new("buildpane", []), paths.Root);
+            string plist = Path.Combine(paths.Root, "Library", "LaunchAgents", "com.swigerb.buildpane.plist");
+            await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
+            var xml = XDocument.Parse(File.ReadAllText(plist));
+            var environment = xml.Root!.Element("dict")!.Elements("dict").Last();
+            var keys = environment.Elements("key").ToArray();
+            var values = environment.Elements("string").ToArray();
+            values[Array.FindIndex(keys, key => key.Value == "PATH")].Value = "/old/path";
+            int root = Array.FindIndex(keys, key => key.Value == "DOTNET_ROOT");
+            if (root >= 0) values[root].Value = "/old/dotnet";
+            else { environment.Add(new XElement("key", "DOTNET_ROOT"), new XElement("string", "/old/dotnet")); }
+            string old = xml.ToString();
+            File.WriteAllText(plist, old);
+            fake.Calls.Clear();
+
+            var error = await Assert.ThrowsAsync<BuildPaneException>(() => manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken));
+
+            Assert.Contains("buildpane stop", error.Message);
+            Assert.Equal(old, File.ReadAllText(plist));
+            Assert.Equal(["enable", "print"], fake.Calls.Select(call => call.Arguments[0]));
+        }
+        finally { paths.Delete(); }
+    }
 }

@@ -4,14 +4,19 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class StopCommand(CommandOutput outputService, IRunnerBridge bridge, TimeProvider? time = null) : BuildPaneCommand<StopSettings>(outputService)
+public sealed class StopCommand(CommandOutput outputService, IRunnerBridge bridge, TimeProvider? time = null, IStartupManager? startup = null) : BuildPaneCommand<StopSettings>(outputService)
 {
     protected override async Task<int> RunAsync(StopSettings settings, CancellationToken cancellationToken)
     {
         var connection = await DaemonConnection.ConnectAsync(bridge, time ?? TimeProvider.System, TimeSpan.FromSeconds(2), cancellationToken);
         if (connection.Status == BridgeConnectStatus.NotRunning)
         {
-            Output.Line("No daemon is running.");
+            if (OperatingSystem.IsLinux() && startup is not null)
+            {
+                Output.Line(NotRunningMessage(await startup.GetStatusAsync(cancellationToken)));
+                return 0;
+            }
+            Output.Line(NotRunningMessage(null));
             return 0;
         }
         if (connection.Status != BridgeConnectStatus.Connected)
@@ -25,4 +30,8 @@ public sealed class StopCommand(CommandOutput outputService, IRunnerBridge bridg
         Output.Line("Daemon stopped.");
         return 0;
     }
+
+    internal static string NotRunningMessage(StartupStatus? startup) => startup?.WaitingForLocalWatch == true
+        ? "No daemon is running; the startup service is waiting for a local watch to close. Close the watch to let the service take over."
+        : "No daemon is running.";
 }
