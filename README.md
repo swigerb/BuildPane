@@ -29,7 +29,7 @@ buildpane watch
 
 To build from source, see [Contributing](https://github.com/swigerb/BuildPane/blob/main/CONTRIBUTING.md). Self-contained downloads and the starter Winget and Homebrew packaging are described in the [packaging guide](https://github.com/swigerb/BuildPane/blob/main/docs/packaging.md). Winget and Homebrew installs are not available until the owner submits the manifests and publishes a tap.
 
-Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is optional; setup also supports manual registration tokens. `buildpane init --help` lists options such as `--repo`, `--ephemeral` and `--token-stdin`.
+Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is optional; setup also supports manual registration tokens. If GitHub's anonymous API rate limit is reached while looking up the runner release, wait and retry, or sign in with `gh auth login` to use authenticated lookup. `buildpane init --help` lists options such as `--repo`, `--ephemeral` and `--token-stdin`.
 
 ## Commands
 
