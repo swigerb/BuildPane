@@ -47,7 +47,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
 | `buildpane clean` | Reclaim stale runner work folders and diagnostic logs | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
-| `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts; a run ID shows all matching jobs | Yes |
+| `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts focused on the failure; a run ID shows all matching jobs | Yes |
 | `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | No |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |

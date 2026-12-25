@@ -10,10 +10,15 @@ internal sealed class JobLogCapture
 {
     private readonly List<(int Index, LogSeverity Severity, string Text)> normal = [];
     private readonly List<(int Index, LogSeverity Severity, string Text)> important = [];
+    private readonly List<(int Index, LogSeverity Severity, string Text)> recent = [];
+    private readonly List<(int Index, LogSeverity Severity, string Text)> testFailure = [];
+    private (int Index, LogSeverity Severity, string Text)? firstError;
+    private (int Index, LogSeverity Severity, string Text)[] errorContext = [];
     // A job's masks must survive eviction from the shared redactor until its last late save.
     private readonly SecretRedactor masks = new(int.MaxValue);
     private int index;
     private static readonly Regex Escapes = new(@"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex TestFailure = new(@"^\s*(?:\[\s*FAIL\s*\]\s*|(?:Failed|FAIL)\s+)(?<name>\S.*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     internal JobExecution? Job { get; set; }
     internal Task? PendingSave { get; set; }
 
@@ -26,26 +31,56 @@ internal sealed class JobLogCapture
             LogSeverity level = severity;
             line = redactor.Redact(masks.Redact(line));
             int id = index++;
-            if (line.Contains("##[error]", StringComparison.OrdinalIgnoreCase)) level = LogSeverity.Error;
+            bool explicitError = line.Contains("##[error]", StringComparison.OrdinalIgnoreCase);
+            if (explicitError) level = LogSeverity.Error;
             else if (line.Contains("##[warning]", StringComparison.OrdinalIgnoreCase) && level != LogSeverity.Error) level = LogSeverity.Warning;
             string bounded = line.Length > 4096 ? line[..4096] : line;
             var collection = level is LogSeverity.Error or LogSeverity.Warning ? important : normal;
             if (collection.Count > 0 && collection[^1].Text == bounded) continue;
-            collection.Add((id, level, bounded));
+            var entry = (id, level, bounded);
+            Match failure = TestFailure.Match(bounded);
+            bool testFailed = failure.Success && !failure.Groups["name"].Value.Equals("to", StringComparison.OrdinalIgnoreCase) &&
+                !failure.Groups["name"].Value.StartsWith("to ", StringComparison.OrdinalIgnoreCase) && failure.Groups["name"].Value[0] != ':';
+            if (testFailed && testFailure.Count == 0)
+            {
+                testFailure.Add(entry);
+            }
+            else if (testFailure.Count is > 0 and < 18) testFailure.Add(entry);
+            if (explicitError && firstError is null)
+            {
+                firstError = entry;
+                errorContext = [.. recent];
+            }
+            collection.Add(entry);
             if (collection.Count > 200) collection.RemoveAt(0);
+            recent.Add(entry);
+            if (recent.Count > 20) recent.RemoveAt(0);
         }
     }
 
     internal string Excerpt(ISecretRedactor redactor)
     {
-        var all = normal.Concat(important).OrderBy(line => line.Index).ToArray();
+        var all = normal.Concat(important).Concat(testFailure).Concat(errorContext).Concat(firstError is { } error ? [error] : [])
+            .DistinctBy(line => line.Index).OrderBy(line => line.Index).ToArray();
         if (all.Length == 0) return "No job output was captured.";
         foreach (var line in all) redactor.Redact(line.Text);
-        var selected = all.TakeLast(20).ToList();
-        foreach (var line in important.AsEnumerable().Reverse())
-            if (selected.Count < JobExecution.MaxExcerptLines && !selected.Any(value => value.Index == line.Index)) selected.Add(line);
-        foreach (var line in all.Reverse())
-            if (selected.Count < JobExecution.MaxExcerptLines && !selected.Any(value => value.Index == line.Index)) selected.Add(line);
+        List<(int Index, LogSeverity Severity, string Text)> selected = [];
+        if (firstError is { } anchor)
+        {
+            selected.Add(anchor);
+            AddSelected(selected, testFailure.Where(line => line.Index < anchor.Index));
+            AddSelected(selected, errorContext.AsEnumerable().Reverse());
+            AddSelected(selected, important.AsEnumerable().Reverse().Where(line => line.Index < anchor.Index));
+            AddSelected(selected, important.AsEnumerable().Reverse().Where(line => line.Index > anchor.Index && line.Severity == LogSeverity.Warning));
+            AddSelected(selected, all.Reverse().Where(line => line.Index < anchor.Index));
+        }
+        else
+        {
+            AddSelected(selected, all.TakeLast(20));
+            AddSelected(selected, testFailure);
+            AddSelected(selected, important.AsEnumerable().Reverse());
+            AddSelected(selected, all.Reverse());
+        }
         List<string> lines = [];
         int bytes = 0;
         foreach (var line in selected.OrderByDescending(line => line.Index))
@@ -69,5 +104,11 @@ internal sealed class JobLogCapture
         }
         lines.Reverse();
         return string.Join('\n', lines);
+    }
+
+    private static void AddSelected(List<(int Index, LogSeverity Severity, string Text)> selected, IEnumerable<(int Index, LogSeverity Severity, string Text)> lines)
+    {
+        foreach (var line in lines)
+            if (selected.Count < JobExecution.MaxExcerptLines && !selected.Any(value => value.Index == line.Index)) selected.Add(line);
     }
 }
