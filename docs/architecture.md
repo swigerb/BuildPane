@@ -229,6 +229,8 @@ A daemon-supervised runner can be cleaned once it is fully paused and its runner
 
 Unix socket paths are limited to 103 UTF-8 bytes on macOS and 107 on Linux, excluding the terminating NUL. `start`, `daemon` and `doctor` report an overlong path and suggest shortening `BUILDPANE_HOME`; Linux can also use a short absolute `XDG_RUNTIME_DIR` when `BUILDPANE_HOME` is unset.
 
+On Windows, a missing named pipe is briefly checked again; a pipe that exists but cannot accept a client is retried by commands instead of being reported as a stopped daemon.
+
 **Access.** Current user only. The pipe uses `PipeOptions.CurrentUserOnly` on both sides, which also stops a client from talking to another user's impostor. The socket lives in a `0700` directory whose owner and mode are checked before use. A stale socket is deleted only while holding the supervisor lock. The daemon should not run elevated, because normal terminals could then not attach.
 
 **Framing.** A 4-byte little-endian payload length, then one UTF-8 JSON object with a `type` property. The length is checked before any payload is allocated: at most 64 KiB from clients and 4 MiB from the server.
@@ -289,6 +291,8 @@ Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in eve
 | 2 | failing step, run URL and log excerpt; index on the run ID |
 
 A job is saved several times as its metadata arrives. The columns of version 2 keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
+
+Steps are live-only and are not stored in history. CLI JSON omits `steps` from `history`, `logs` and `status`'s `snapshot.recentRuns`; it remains present for live `currentJob` and `lastJob` values, even when empty. The daemon wire format keeps its existing step field for compatibility.
 
 Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
 

@@ -44,6 +44,7 @@ public sealed class RunnerRegistrarTests
     [InlineData("403", false, "Access denied by organization policy.", "Access denied by organization policy.")]
     [InlineData("403", false, """{"message":"Blocked: secret-value","documentation_url":"https://docs.github.com"}""", "Blocked: ***")]
     [InlineData("403", false, "{\n  \"message\": \"Organization policy blocks access.\",\n  \"status\": \"403\"\n}", "Organization policy blocks access.")]
+    [InlineData("403", false, "{\n  \"details\":\n  {\n    \"rules\": [\n      {\"name\": \"ip\"}\n    ]\n  },\n  \"message\": \"Nested policy blocks secret-value.\"\n}", "Nested policy blocks ***.")]
     public async Task Forbidden_includes_github_reason_without_runner_noise_and_redacts_secrets(string status, bool remove, string body, string expected)
     {
         var processes = new FakeProcesses { Error = $"Http response code: {status} from 'POST https://api.github.com/actions/runner-registration' (Request Id: ABC)\n{body}\nResponse status code does not indicate success: 403 (Forbidden)." };

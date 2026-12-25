@@ -47,13 +47,14 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
 | `buildpane clean` | Reclaim stale runner work folders and diagnostic logs | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
-| `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts; a run ID shows all matching jobs | Yes |
+| `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts focused on the failure; a run ID shows all matching jobs | Yes |
 | `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | No |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
+Stored runs omit `steps` from `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns`: step lists are live-only. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
 
 Use `buildpane watch --notify` for terminal notifications when jobs finish. Set `notifications.onFailure` or `notifications.onComplete` to `true` in `config.json` to enable them by default; both are off initially. They are never emitted in plain text, JSON or redirected output. `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
@@ -69,11 +70,11 @@ If `buildpane runner remove <runner>` cannot delete the installation folder, clo
 
 ## Start with your operating system
 
-On Windows, `buildpane startup enable --mode interactive` opens a terminal at login; `buildpane startup enable --mode background` runs headlessly. macOS (`launchd`) and Linux (`systemd --user`) support only `buildpane startup enable --mode background`. Use `buildpane startup status` to check registration and `buildpane startup disable` to remove it. Startup saves the current `PATH` and `DOTNET_ROOT` for your jobs; after changing them, run `buildpane stop`, then `startup enable` again. On Windows, also run `buildpane start`.
+On Windows, `buildpane startup enable --mode interactive` opens a terminal at login; `buildpane startup enable --mode background` runs headlessly. macOS (`launchd`) and Linux (`systemd --user`) support only `buildpane startup enable --mode background`. Use `buildpane startup status` to check registration and `buildpane startup disable` to remove it. Startup saves the current `PATH` and `DOTNET_ROOT` for your jobs; after changing them, run `buildpane stop`, then `startup enable` again. On Windows, also run `buildpane start`. On macOS, if `enable` detects changed settings while the daemon is running, it leaves them unapplied and asks you to stop and enable again; it never interrupts a job to reload them.
 
 On macOS and Linux, the background service restarts after an unsuccessful exit, not after a clean `buildpane stop`. If a daemon is already running, enabling startup keeps the service active alongside it; if that daemon disconnects unexpectedly or ends with an error, the service restarts supervision. Invalid configuration is logged and does not restart repeatedly; fix `config.json` and start the service again.
 
-On Linux, if a local `watch` holds supervision when the service starts, it retries every 10 seconds until it can take over after the watch closes.
+On Linux, if a local `watch` holds supervision when the service starts, it retries every 10 seconds until it can take over after the watch closes. `startup status` and `stop` explain this wait; `stop` does not stop the watch.
 
 On macOS and Linux, Unix daemon sockets have short path limits. If `start`, `daemon` or `doctor` reports that the path is too long, set `BUILDPANE_HOME` to a shorter path. On Linux, when `BUILDPANE_HOME` is unset, you can also set `XDG_RUNTIME_DIR` to a short absolute directory.
 
@@ -91,6 +92,6 @@ Existing job hooks still run and their nonzero exit codes block jobs by default.
 
 ## History and stats
 
-Press `H` in the dashboard to open recent runs and repository statistics. The header shows wall-clock runtime and estimated minutes saved. `buildpane stats` separates runtime, rounded billable minutes and Linux-equivalent minutes saved overall and per repository; `--json` preserves those fields and includes the configured multipliers (`minuteMultipliers` is `null` when configuration cannot be read). Statistics remain available when configuration is invalid. The defaults are Linux 1x, Windows 2x and macOS 10x, configurable under `settings.minuteMultipliers`. These are estimates; GitHub's published prices give slightly different ratios, and public or skipped jobs count as zero.
+Press `H` in the dashboard to open recent runs and repository statistics. The header shows wall-clock runtime and estimated minutes saved. `buildpane stats` separates runtime, rounded billable minutes and Linux-equivalent minutes saved overall and per repository; `--json` preserves those fields and includes the configured multipliers (`minuteMultipliers` is `null` when configuration cannot be read). Statistics remain available when configuration is invalid. The defaults are Linux 1x, Windows 2x and macOS 10x, configurable under `settings.minuteMultipliers`. These are estimates; GitHub's published prices give slightly different ratios, and public or skipped jobs count as zero. Visibility is refreshed after five minutes; if a lookup fails, BuildPane retries it and keeps unknown visibility counted as private unless a later lookup confirms it is public.
 
 ![BuildPane history and statistics view](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-history.svg)

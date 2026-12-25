@@ -52,6 +52,65 @@ public sealed class DaemonConnectionTests
     }
 
     [Fact]
+    public void Stop_explains_when_the_startup_service_is_waiting_for_a_local_watch()
+    {
+        Assert.Equal("No daemon is running.", StopCommand.NotRunningMessage(null));
+        Assert.Equal("No daemon is running.", StopCommand.NotRunningMessage(new(true, StartupMode.Background, false)));
+        string message = StopCommand.NotRunningMessage(new(true, StartupMode.Background, true, WaitingForLocalWatch: true));
+        Assert.Contains("startup service", message);
+        Assert.Contains("local watch", message);
+        Assert.Contains("Close the watch", message);
+    }
+
+    [Fact]
+    public async Task Linux_stop_reports_waiting_startup_without_stopping_local_watch()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Skip("This state is reported by the Linux startup manager.");
+        var time = new FakeTimeProvider();
+        var bridge = new Bridge(time);
+        var console = new TestConsole();
+        var startup = new WaitingStartup();
+        var command = new StopCommand(new CommandOutput(console), bridge, time, startup);
+
+        Assert.Equal(0, await command.ExecuteAsync(null!, new(), TestContext.Current.CancellationToken));
+        Assert.Contains("waiting for a local watch", console.Output);
+        Assert.Contains("Close the watch", console.Output);
+        Assert.True(startup.Checked);
+    }
+
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("lock")]
+    public async Task Linux_stop_still_succeeds_when_optional_startup_status_fails(string failure)
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Skip("This state is reported by the Linux startup manager.");
+        var time = new FakeTimeProvider();
+        var console = new TestConsole();
+        var startup = new WaitingStartup
+        {
+            Failure = failure == "timeout" ? new TimeoutException("systemctl timed out") :
+                new BuildPaneException("Cannot access supervisor lock", new UnauthorizedAccessException())
+        };
+        var command = new StopCommand(new CommandOutput(console), new Bridge(time), time, startup);
+
+        Assert.Equal(0, await command.ExecuteAsync(null!, new(), TestContext.Current.CancellationToken));
+        Assert.Equal("No daemon is running.", console.Output.Trim());
+        Assert.True(startup.Checked);
+    }
+
+    [Fact]
+    public async Task Linux_stop_propagates_caller_cancellation_during_startup_status()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Skip("This state is reported by the Linux startup manager.");
+        var time = new FakeTimeProvider();
+        using var cancellation = new CancellationTokenSource();
+        var startup = new WaitingStartup { Failure = new OperationCanceledException(), Cancel = cancellation };
+        var command = new StopCommand(new CommandOutput(new TestConsole()), new Bridge(time), time, startup);
+
+        Assert.Equal(130, await command.ExecuteAsync(null!, new(), cancellation.Token));
+    }
+
+    [Fact]
     public async Task Not_running_after_an_unresponsive_attempt_stops_retrying()
     {
         var time = new FakeTimeProvider();
@@ -221,6 +280,23 @@ public sealed class DaemonConnectionTests
         public IDisposable? TryAcquireRunner(RunnerProfile profile) => null;
         public bool IsHeld() => false;
         private sealed class Lease : IDisposable { public void Dispose() { } }
+    }
+
+    private sealed class WaitingStartup : IStartupManager
+    {
+        internal bool Checked { get; private set; }
+        internal Exception? Failure { get; init; }
+        internal CancellationTokenSource? Cancel { get; init; }
+        public IReadOnlyList<StartupMode> SupportedModes => [StartupMode.Background];
+        public Task EnableAsync(StartupMode mode, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task DisableAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<StartupStatus> GetStatusAsync(CancellationToken cancellationToken = default)
+        {
+            Checked = true;
+            Cancel?.Cancel();
+            if (Failure is not null) return Task.FromException<StartupStatus>(Failure);
+            return Task.FromResult(new StartupStatus(true, StartupMode.Background, true, WaitingForLocalWatch: true));
+        }
     }
 
     private sealed class Fleet : IRunnerFleet

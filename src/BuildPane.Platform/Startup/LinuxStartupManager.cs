@@ -4,7 +4,8 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Platform.Startup;
 
-public sealed class LinuxStartupManager(IProcessRunner processes, IAppPaths paths, LaunchCommand launch, string? userHome = null) : IStartupManager
+public sealed class LinuxStartupManager(IProcessRunner processes, IAppPaths paths, LaunchCommand launch, string? userHome = null,
+    ISupervisorLock? supervisorLock = null) : IStartupManager
 {
     internal const string Unit = "buildpane.service";
     public IReadOnlyList<StartupMode> SupportedModes => [StartupMode.Background];
@@ -46,6 +47,9 @@ public sealed class LinuxStartupManager(IProcessRunner processes, IAppPaths path
         if (!isEnabled) return new StartupStatus(false, null, true, "The unit exists but is disabled.");
         var active = await StartupHelpers.RunAsync(processes, "systemctl", ["--user", "is-active", Unit], cancellationToken, optional: true);
         bool healthy = active.ExitCode == 0 && active.StandardOutput.Trim() == "active";
+        if (!healthy && active.StandardOutput.Trim().StartsWith("activating", StringComparison.Ordinal) && supervisorLock?.IsHeld() == true)
+            return new StartupStatus(true, StartupMode.Background, true,
+                "The startup service is waiting to retry because a local watch is supervising this home. Close the watch to let the service take over.", true);
         return new StartupStatus(true, StartupMode.Background, healthy, healthy ? null :
             "The unit is enabled but not active. At boot without a login session, use loginctl enable-linger.");
     }

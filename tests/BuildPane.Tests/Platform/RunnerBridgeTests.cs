@@ -93,6 +93,55 @@ public sealed class RunnerBridgeTests
     }
 
     [Fact]
+    public async Task Missing_windows_pipe_is_probed_again_and_caller_cancellation_propagates()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        int calls = 0;
+        Task<bool> available = RunnerBridge.WaitForPipeAsync(() => ++calls == 3, time, TestContext.Current.CancellationToken, CancellationToken.None);
+        for (int i = 0; i < 2; i++)
+        {
+            time.Advance(TimeSpan.FromMilliseconds(25));
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.True(await available.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Equal(3, calls);
+        calls = 0;
+        Task<bool> absent = RunnerBridge.WaitForPipeAsync(() => { calls++; return false; }, time, TestContext.Current.CancellationToken, CancellationToken.None);
+        for (int i = 0; i < 8; i++)
+        {
+            time.Advance(TimeSpan.FromMilliseconds(25));
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.False(await absent.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunnerBridge.WaitForPipeAsync(() => false, time, cancellation.Token, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Busy_windows_pipe_is_not_reported_as_not_running()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Skip("Named pipe saturation is Windows-specific.");
+        var paths = new TestPaths();
+        try
+        {
+            string name = BridgeTransport.PipeName(paths.DataDirectory);
+            await using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await Task.WhenAll(server.WaitForConnectionAsync(TestContext.Current.CancellationToken), client.ConnectAsync(TestContext.Current.CancellationToken));
+            Assert.True(BridgeTransport.PipeExists(paths.DataDirectory));
+            var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+
+            BridgeConnection result = await bridge.ConnectAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
+
+            Assert.Equal(BridgeConnectStatus.Unresponsive, result.Status);
+            Assert.NotEqual("No daemon is running.", result.Message);
+        }
+        finally { paths.Delete(); }
+    }
+
+    [Fact]
     public async Task Connect_detach_reconnect_commands_and_logs_do_not_stop_source()
     {
         var paths = new TestPaths();
