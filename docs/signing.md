@@ -67,7 +67,7 @@ Gatekeeper accepts downloads that are signed with a Developer ID certificate and
 Free alternatives for users:
 
 - Install with Homebrew once a tap is published. See the [packaging guide](packaging.md#homebrew).
-- Install the .NET global tool once it's on NuGet.org.
+- Install the .NET global tool from [NuGet.org](https://www.nuget.org/packages/BuildPane).
 - Verify the checksum, then clear the download flag:
 
   ```sh
