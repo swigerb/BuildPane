@@ -16,13 +16,13 @@ cleanup() {
 }
 trap cleanup EXIT
 wait_for() {
-  local label=$1; shift
+  local condition=$1; shift
   local deadline=$((SECONDS + 120))
   while ((SECONDS < deadline)); do
     if "$@" > startup-logs/condition.log 2>&1; then return 0; fi
     sleep 2
   done
-  echo "Timed out: $label" >&2
+  echo "Timed out: $condition" >&2
   cat startup-logs/condition.log >&2 || true
   "$binary" status --json >&2 || true
   launchctl print "$domain/$label" >&2 || true
