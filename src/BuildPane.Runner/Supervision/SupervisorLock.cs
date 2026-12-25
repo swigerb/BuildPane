@@ -9,9 +9,16 @@ namespace BuildPane.Runner.Supervision;
 public sealed class SupervisorLock(IAppPaths paths, string? runnerLockDirectory = null) : ISupervisorLock
 {
     private readonly string runnerLocks = ResolveRunnerLockDirectory(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), runnerLockDirectory);
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+        runnerLockDirectory ?? ConfiguredDirectory());
 
     internal string RunnerLockDirectory => runnerLocks;
+
+    private static string? ConfiguredDirectory()
+    {
+        string? directory = Environment.GetEnvironmentVariable("BUILDPANE_RUNNER_LOCK_DIRECTORY");
+        return string.IsNullOrWhiteSpace(directory) ? null : directory;
+    }
 
     internal static string ResolveRunnerLockDirectory(string? localApplicationData, string? runnerLockDirectory = null)
     {

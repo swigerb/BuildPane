@@ -72,8 +72,15 @@ timeout -k 3 60 scp "${ssh_options[@]}" publish/buildpane probe@127.0.0.1:/tmp/b
 guest probe 'sudo install -m 0755 /tmp/buildpane /opt/buildpane'
 boot() { guest probe 'cat /proc/sys/kernel/random/boot_id'; }
 rebooted() { local id; id=$(boot 2>/dev/null) || return 1; [[ -n $id && $id != "$1" ]]; }
-running() { guest probe 'pgrep -u bpuser -f "^/opt/buildpane daemon$" >/dev/null'; }
-down() { guest probe '! pgrep -u bpuser -f "^/opt/buildpane daemon$" >/dev/null'; }
+running() { guest probe 'pgrep -u bpuser -f "^/opt/buildpane daemon$" >/dev/null; result=$?; if ((result > 1)); then exit 2; fi; exit "$result"'; }
+down() {
+  if running; then
+    return 1
+  else
+    local result=$?
+    if ((result != 1)); then echo "Could not check for a daemon (exit $result)." >&2; return 1; fi
+  fi
+}
 manager() { guest probe 'sudo systemctl is-active "user@$(id -u bpuser).service"'; }
 disabled_window() {
   local start_seconds=$1 window deadline
