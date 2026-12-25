@@ -98,6 +98,7 @@ public class ContractSerializationTests
         Assert.Equal(0, snapshot.GetProperty("runners")[0].GetProperty("currentJob").GetProperty("steps").GetArrayLength());
         Assert.Equal(0, snapshot.GetProperty("recentRuns")[0].GetProperty("steps").GetArrayLength());
         string older = json.Replace("\"steps\":[],", "", StringComparison.Ordinal).Replace(",\"steps\":[]", "", StringComparison.Ordinal);
+        Assert.DoesNotContain("\"steps\"", older);
         var restored = Assert.IsType<SnapshotMessage>(JsonSerializer.Deserialize(older, WireJsonContext.Default.BridgeMessage));
         Assert.Empty(Assert.Single(restored.Snapshot.Runners).CurrentJob!.Steps);
         Assert.Empty(Assert.Single(restored.Snapshot.RecentRuns).Steps);
