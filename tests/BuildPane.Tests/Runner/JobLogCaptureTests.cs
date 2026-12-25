@@ -81,6 +81,70 @@ public sealed class JobLogCaptureTests
     }
 
     [Fact]
+    public void Later_strong_failures_replace_weak_candidates_and_results_end_blocks()
+    {
+        var capture = new JobLogCapture();
+        var redactor = new SecretRedactor();
+        capture.Add("  Failed executing DbCommand (3ms) initial weak candidate", LogSeverity.Info, redactor);
+        for (int i = 0; i < 300; i++)
+        {
+            capture.Add(i % 2 == 0 ? $"  Failed executing DbCommand (3ms) weak candidate {i}" : "  Failed executing DbCommand (3ms)", LogSeverity.Info, redactor);
+            capture.Add($"  weak detail {i}", LogSeverity.Info, redactor);
+        }
+        capture.Add("  Failed Real.Test [52 ms]", LogSeverity.Info, redactor);
+        capture.Add("  Error Message:", LogSeverity.Info, redactor);
+        capture.Add("   Expected: true", LogSeverity.Info, redactor);
+        capture.Add("  Passed Another.Test", LogSeverity.Info, redactor);
+        capture.Add("  not part of the failure", LogSeverity.Info, redactor);
+        capture.Add("  Failed Real.SecondTest", LogSeverity.Info, redactor);
+        capture.Add("  Error Message:", LogSeverity.Info, redactor);
+        capture.Add("   Actual: false", LogSeverity.Info, redactor);
+        capture.Add("  Skipped Another.Skipped", LogSeverity.Info, redactor);
+        capture.Add("  not part of the second failure", LogSeverity.Info, redactor);
+        capture.Add("  Failed Real.ThirdTest (64ms)", LogSeverity.Info, redactor);
+        capture.Add("   third failure detail", LogSeverity.Info, redactor);
+        for (int i = 0; i < 13000; i++) capture.Add($"  Passed Some.Namespace.PassingTest{i}", LogSeverity.Info, redactor);
+        capture.Add("##[error]Process completed with exit code 1.", LogSeverity.Error, redactor);
+        for (int i = 0; i < 300; i++) capture.Add($"checkout cleanup {i}", LogSeverity.Info, redactor);
+
+        string excerpt = capture.Excerpt(redactor);
+        Assert.Contains("Failed Real.Test [52 ms]\n  Error Message:\n   Expected: true", excerpt);
+        Assert.Contains("Failed Real.SecondTest\n  Error Message:\n   Actual: false", excerpt);
+        Assert.Contains("Failed Real.ThirdTest (64ms)\n   third failure detail", excerpt);
+        Assert.DoesNotContain("weak candidate", excerpt);
+        Assert.DoesNotContain("not part of the failure", excerpt);
+        Assert.DoesNotContain("not part of the second failure", excerpt);
+        Assert.DoesNotContain("cleanup", excerpt);
+        Assert.True(excerpt.Split('\n').Length <= JobExecution.MaxExcerptLines);
+    }
+
+    [Fact]
+    public void Long_context_lines_do_not_push_out_the_test_failure_or_error()
+    {
+        var capture = new JobLogCapture();
+        var redactor = new SecretRedactor();
+        capture.Add("  Failed Real.Test [52 ms]", LogSeverity.Info, redactor);
+        capture.Add("  Error Message:", LogSeverity.Info, redactor);
+        capture.Add("   Failure detail must survive", LogSeverity.Info, redactor);
+        for (int i = 0; i < 20; i++)
+            capture.Add($"context {i} " + new string('界', 900) + $" end {i}", LogSeverity.Info, redactor);
+        capture.Add("##[error]Process completed with exit code 1.", LogSeverity.Error, redactor);
+        for (int i = 0; i < 300; i++) capture.Add($"checkout cleanup {i}", LogSeverity.Info, redactor);
+
+        string excerpt = capture.Excerpt(redactor);
+        string[] lines = excerpt.Split('\n');
+        Assert.Contains("Failed Real.Test [52 ms]", excerpt);
+        Assert.Contains("Error Message:\n   Failure detail must survive", excerpt);
+        Assert.Equal("##[error]Process completed with exit code 1.", lines[^1]);
+        Assert.Contains("end 19", excerpt);
+        Assert.DoesNotContain("cleanup", excerpt);
+        Assert.True(lines.Length <= JobExecution.MaxExcerptLines);
+        Assert.True(Encoding.UTF8.GetByteCount(excerpt) <= JobExecution.MaxExcerptBytes);
+        Assert.All(lines, line => Assert.True(Encoding.UTF8.GetByteCount(line) <= 400));
+        Assert.Equal(excerpt, Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(excerpt)));
+    }
+
+    [Fact]
     public void Late_masks_redact_previous_lines_and_do_not_leak()
     {
         var capture = new JobLogCapture();
