@@ -1,8 +1,12 @@
 # BuildPane
 
+<img src="https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/buildpane-logo.jpg" alt="BuildPane logo" width="180">
+
 **All the build panes. None of the build pain.**
 
 *Take the pain out of local GitHub builds—one pane at a time.*
+
+[Project website](https://swigerb.github.io/BuildPane/)
 
 ![BuildPane dashboard with a running job and live output](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-running.svg)
 
