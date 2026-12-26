@@ -10,7 +10,6 @@
   };
   setTheme(document.documentElement.dataset.theme);
   if (themeButton) {
-    setTheme(document.documentElement.dataset.theme);
     themeButton.hidden = false;
     themeButton.addEventListener("click", () => {
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
