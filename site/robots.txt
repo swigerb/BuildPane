@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://swigerb.github.io/BuildPane/sitemap.xml

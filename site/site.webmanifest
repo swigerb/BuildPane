@@ -1,0 +1,15 @@
+{
+  "name": "BuildPane",
+  "short_name": "BuildPane",
+  "description": "A local GitHub runner dashboard.",
+  "lang": "en",
+  "start_url": "/BuildPane/",
+  "scope": "/BuildPane/",
+  "display": "browser",
+  "background_color": "#0e1720",
+  "theme_color": "#0e1720",
+  "icons": [
+    { "src": "assets/android-chrome-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/buildpane-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
