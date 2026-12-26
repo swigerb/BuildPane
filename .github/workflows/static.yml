@@ -1,43 +1,89 @@
-# Simple workflow for deploying static content to GitHub Pages
-name: Deploy static content to Pages
+name: Project website
 
 on:
-  # Runs on pushes targeting the default branch
+  pull_request:
+    paths: ['site/**', 'tests/website/**', 'docs/images/**', '.github/workflows/static.yml']
   push:
-    branches: ["main"]
-
-  # Allows you to run this workflow manually from the Actions tab
+    branches: [main]
+    paths: ['site/**', 'tests/website/**', 'docs/images/**', '.github/workflows/static.yml']
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
-# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
-# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
 concurrency:
-  group: "pages"
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  # Single deploy job since we're just deploying
+  validate:
+    name: Website validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - run: node --test tests/website/site.test.mjs
+
   deploy:
+    name: Deploy GitHub Pages
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      actions: read
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+      url: ${{ steps.deployment.outputs.page_url || steps.rest_deployment.outputs.page_url }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # Upload entire repository
-          path: '.'
-      - name: Deploy to GitHub Pages
+          persist-credentials: false
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: site
+      - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v5
+        continue-on-error: true
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+      # The Actions results service can miss an artifact that the REST API can list.
+      - name: Deploy the run's artifact by ID when deploy-pages cannot list it
+        id: rest_deployment
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+            let artifact;
+            for (let attempt = 0; attempt < 12 && !artifact; attempt++) {
+              const { data } = await github.rest.actions.listWorkflowRunArtifacts({ owner, repo, run_id: context.runId, name: 'github-pages' });
+              artifact = data.artifacts.find(item => item.name === 'github-pages' && !item.expired);
+              if (!artifact) await sleep(5000);
+            }
+            if (!artifact) throw new Error('The github-pages artifact for this run was not found.');
+            const oidcToken = await core.getIDToken();
+            const { data: deployment } = await github.request('POST /repos/{owner}/{repo}/pages/deployments', {
+              owner, repo, artifact_id: artifact.id, pages_build_version: context.sha, oidc_token: oidcToken
+            });
+            core.info(`Pages deployment ${deployment.id} created from artifact ${artifact.id}.`);
+            const failed = ['deployment_failed', 'deployment_lost', 'deployment_content_failed', 'deployment_perms_error', 'deployment_attempt_error', 'deployment_cancelled'];
+            for (let attempt = 0; attempt < 60; attempt++) {
+              const { data: state } = await github.request('GET /repos/{owner}/{repo}/pages/deployments/{pages_deployment_id}', { owner, repo, pages_deployment_id: deployment.id });
+              core.info(`Pages deployment status: ${state.status}`);
+              if (state.status === 'succeed') { core.setOutput('page_url', deployment.page_url); return; }
+              if (failed.includes(state.status)) throw new Error(`Pages deployment failed: ${state.status}`);
+              await sleep(5000);
+            }
+            throw new Error('Pages deployment did not finish within five minutes.');
