@@ -1,6 +1,6 @@
 (() => {
   const preference = window.matchMedia("(prefers-color-scheme: dark)");
-  const storageKey = "theme";
+  const storageKey = "buildpane-theme";
   const valid = (theme) => theme === "dark" || theme === "light";
   const setTheme = (theme) => { document.documentElement.dataset.theme = theme; };
   const parameter = new URLSearchParams(window.location.search).get("theme");

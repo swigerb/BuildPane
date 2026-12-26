@@ -184,7 +184,7 @@ h1 { margin-top: 25px; font-size: clamp(45px, 5.2vw, 70px); font-weight: 700; li
   .logo-tile img { border-radius: 17px; }
   .art-caption { font-size: 10px; }
   .platform-inner { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-block: 20px; }
-  .platform-inner > span { font-size: 10px; }
+  .platform-inner > span, .platform-inner > a { font-size: 10px; }
   .section { padding-block: 64px; }
   h2 { letter-spacing: -1px; font-size: 34px; }
   .section-heading { display: block; margin-bottom: 28px; }
