@@ -1,6 +1,6 @@
 # BuildPane
 
-<img src="https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/buildpane-logo.jpg" alt="BuildPane logo" width="180">
+![BuildPane logo](https://raw.githubusercontent.com/swigerb/BuildPane/main/site/assets/apple-touch-icon.png)
 
 **All the build panes. None of the build pain.**
 
