@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { inflateSync } from "node:zlib";
 import { runInNewContext } from "node:vm";
 
 const root = fileURLToPath(new URL("../../site/", import.meta.url));
@@ -26,6 +27,34 @@ const pages = await Promise.all(files.filter(file => file.endsWith(".html")).map
   url: new URL(path.relative(root, file).split(path.sep).join("/").replace(/index\.html$/, ""), base),
 })));
 const page = name => pages.find(item => item.name === name);
+
+function pngPixels(buffer) {
+  const width = buffer.readUInt32BE(16), height = buffer.readUInt32BE(20);
+  assert.equal(buffer[24], 8);
+  assert.equal(buffer[25], 6);
+  const idat = [];
+  for (let offset = 8; offset < buffer.length;) {
+    const length = buffer.readUInt32BE(offset), type = buffer.toString("ascii", offset + 4, offset + 8);
+    if (type === "IDAT") idat.push(buffer.subarray(offset + 8, offset + 8 + length));
+    offset += length + 12;
+  }
+  const raw = inflateSync(Buffer.concat(idat)), pixels = Buffer.alloc(width * height * 4);
+  const paeth = (a, b, c) => {
+    const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  };
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (width * 4 + 1)];
+    assert.ok(filter <= 4);
+    for (let x = 0; x < width * 4; x++) {
+      const index = y * width * 4 + x;
+      const a = x >= 4 ? pixels[index - 4] : 0, b = y ? pixels[index - width * 4] : 0, c = y && x >= 4 ? pixels[index - width * 4 - 4] : 0;
+      const prediction = [0, a, b, Math.floor((a + b) / 2), paeth(a, b, c)][filter];
+      pixels[index] = (raw[y * (width * 4 + 1) + 1 + x] + prediction) & 255;
+    }
+  }
+  return (x, y) => [...pixels.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)];
+}
 
 test("the site contains only static website files and no repository content", () => {
   const extensions = new Set([".html", ".css", ".js", ".png", ".ico", ".svg", ".webmanifest", ".txt", ".xml"]);
@@ -65,7 +94,7 @@ for (const entry of pages) {
   });
 
   test(`${entry.name}: internal links, anchors and assets resolve under /BuildPane/`, async () => {
-    for (const match of entry.source.matchAll(/\b(?:href|src)="([^"]+)"/g)) {
+    for (const match of entry.source.matchAll(/\b(?:href|src|data-src|srcset)="([^"]+)"/g)) {
       const value = match[1];
       assert.doesNotMatch(value, /^\/(?!BuildPane\/)/, `Root-relative link: ${value}`);
       if (entry.name !== "404.html") assert.ok(!value.startsWith("/"), `Root-relative link: ${value}`);
@@ -125,12 +154,12 @@ test("dashboard screenshots are byte-identical to the repository originals", asy
 });
 
 test("logo originals, optimized artwork and favicons are present with real image dimensions", async () => {
-  for (const name of ["buildpane-logo.jpg", "buildpane-logo-tagline.jpg"]) {
+  for (const name of ["buildpane-logo.jpg", "buildpane-logo-tagline.jpg", "buildpane-logo-light.jpg", "buildpane-logo-tagline-light.jpg"]) {
     const image = await readFile(path.join(repo, "docs", "images", name));
     assert.equal(image.subarray(0, 3).toString("hex"), "ffd8ff");
     assert.equal(image.subarray(-2).toString("hex"), "ffd9");
   }
-  for (const [name, size] of [["buildpane-icon-512.png", 512], ["android-chrome-192.png", 192], ["apple-touch-icon.png", 180], ["buildpane-tagline.png", 600]]) {
+  for (const [name, size] of [["buildpane-icon-512.png", 512], ["android-chrome-192.png", 192], ["apple-touch-icon.png", 180], ["buildpane-tagline.png", 600], ["buildpane-tagline-light.png", 600], ["buildpane-icon-light-64.png", 64]]) {
     const image = await readFile(path.join(root, "assets", name));
     assert.equal(image.readUInt32BE(16), size);
     assert.equal(image.readUInt32BE(20), size);
@@ -139,6 +168,55 @@ test("logo originals, optimized artwork and favicons are present with real image
   assert.equal(social.readUInt32BE(16), 1200);
   assert.equal(social.readUInt32BE(20), 630);
   assert.equal((await readFile(path.join(root, "assets", "favicon.ico"))).subarray(0, 4).toString("hex"), "00000100");
+});
+
+test("light icon is transparent around and between the artwork, with opaque blue pixels", async () => {
+  const icon = await readFile(path.join(root, "assets", "buildpane-icon-light-64.png"));
+  const pixel = pngPixels(icon);
+  for (const [x, y] of [[0, 0], [63, 63], [20, 15], [32, 32]]) assert.equal(pixel(x, y)[3], 0);
+  for (const [x, y] of [[10, 10], [32, 0], [28, 20]]) assert.equal(pixel(x, y)[3], 255);
+  assert.ok(pixel(32, 0)[2] > pixel(32, 0)[0] + 100);
+  const hero = await readFile(path.join(root, "assets", "buildpane-tagline-light.png"));
+  assert.equal(hero[25], 2);
+  assert.equal(hero.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+});
+
+test("home and docs use lazy light/dark artwork pairs and keep the hero alt text", async () => {
+  for (const [name, prefix] of [["index.html", ""], ["docs/index.html", "../"]]) {
+    const source = page(name).source;
+    const pairs = [...source.matchAll(/<img\b[^>]*class="artwork-dark"[^>]*><img\b[^>]*class="artwork-light"[^>]*>/g)];
+    assert.equal(pairs.length, name === "index.html" ? 2 : 1);
+    for (const [pair] of pairs) {
+      assert.equal((pair.match(/loading="lazy"/g) ?? []).length, 2);
+    }
+    assert.match(pairs[0][0], new RegExp(`data-src="${prefix}assets/buildpane-icon-64\\.png"`));
+    assert.match(pairs[0][0], new RegExp(`data-src="${prefix}assets/buildpane-icon-light-64\\.png"`));
+    if (name === "index.html") {
+      const hero = source.match(/<div class="logo-tile">([\s\S]*?)<\/div>/)[1];
+      assert.match(hero, /class="artwork-dark"[^>]*data-src="assets\/buildpane-tagline\.png"/);
+      assert.match(hero, /class="artwork-light"[^>]*data-src="assets\/buildpane-tagline-light\.png"/);
+      const alts = [...hero.matchAll(/alt="([^"]+)"/g)].map(match => match[1]);
+      assert.equal(alts.length, 3);
+      assert.ok(alts.every(alt => alt === alts[0]));
+      assert.match(alts[0], /BuildPane: a B made of terminal windows/);
+      const install = source.match(/<section class="container closing-section"[^>]*>([\s\S]*?)<p class="eyebrow">/)[1];
+      assert.match(install, /class="artwork-dark"[^>]*data-src="assets\/buildpane-icon-64\.png"/);
+      assert.match(install, /class="artwork-light"[^>]*data-src="assets\/buildpane-icon-light-64\.png"/);
+      assert.equal((install.match(/loading="lazy"/g) ?? []).length, 3);
+    }
+    assert.match(source, /<noscript><picture><source media="\(prefers-color-scheme: dark\)" srcset="[^"]+buildpane-icon-64\.png"><img src="[^"]+buildpane-icon-light-64\.png"/);
+    assert.match(source, /<noscript><style>html:not\(\[data-theme\]\) img\.artwork-dark,html:not\(\[data-theme\]\) img\.artwork-light\{display:none!important\}/);
+  }
+  const css = await readFile(path.join(root, "assets", "site.css"), "utf8");
+  assert.match(css, /html\[data-theme="dark"\] \.artwork-dark\s*\{\s*display: block !important/);
+  assert.match(css, /html\[data-theme="light"\] \.artwork-light\s*\{\s*display: block !important/);
+  assert.match(css, /html:not\(\[data-theme\]\) \.artwork-dark\s*\{\s*display: block !important/);
+  assert.match(css, /html:not\(\[data-theme\]\) \.artwork-light\s*\{\s*display: block !important/);
+  assert.match(css, /html\[data-theme="light"\] \.logo-tile\s*\{\s*background: var\(--surface\)/);
+  assert.match(css, /\.closing-section > img\.artwork-light\s*\{\s*background: transparent/);
+  const script = await readFile(path.join(root, "assets", "site.js"), "utf8");
+  assert.match(script, /img\.artwork-\$\{theme\}\[data-src\]/);
+  assert.match(script, /if \(!image\.hasAttribute\("src"\)\) image\.src = image\.dataset\.src/);
 });
 
 test("home and docs expose supported installation and important documentation", () => {

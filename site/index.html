@@ -21,13 +21,14 @@
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="site.webmanifest">
   <link rel="stylesheet" href="assets/site.css">
+  <noscript><style>html:not([data-theme]) img.artwork-dark,html:not([data-theme]) img.artwork-light{display:none!important}</style></noscript>
   <script src="assets/site.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand" href="./" aria-label="BuildPane home"><img src="assets/buildpane-icon-64.png" alt="" width="64" height="64"><span>Build<span>Pane</span></span></a>
+      <a class="brand" href="./" aria-label="BuildPane home"><img class="artwork-dark" data-src="assets/buildpane-icon-64.png" alt="" width="64" height="64" loading="lazy" style="display:none"><img class="artwork-light" data-src="assets/buildpane-icon-light-64.png" alt="" width="64" height="64" loading="lazy" style="display:none"><noscript><picture><source media="(prefers-color-scheme: dark)" srcset="assets/buildpane-icon-64.png"><img src="assets/buildpane-icon-light-64.png" alt="" width="64" height="64"></picture></noscript><span>Build<span>Pane</span></span></a>
       <nav aria-label="Main navigation"><a href="#dashboard">Dashboard</a><a href="#features">Features</a><a href="docs/">Docs</a><a class="nav-github" href="https://github.com/swigerb/BuildPane">GitHub <span aria-hidden="true">&#8599;</span></a></nav>
       <button class="theme-toggle" type="button" aria-label="Switch to light theme" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
     </div>
@@ -41,7 +42,7 @@
         <div class="button-row"><a class="button button-primary" href="#install">Install BuildPane <span aria-hidden="true">&#8594;</span></a><a class="button button-secondary" href="docs/">Read the docs</a></div>
         <p class="hero-note"><span class="small-tag">LOCAL FIRST</span> Free and open source. No .NET needed for the self-contained binary.</p>
       </div>
-      <div class="hero-art"><div class="logo-tile"><img src="assets/buildpane-tagline.png" alt="BuildPane: a B made of terminal windows, a pipeline rail and a hammer. All the build panes. None of the build pain." width="600" height="600" fetchpriority="high"></div><span class="art-caption"><span class="caption-line" aria-hidden="true"></span> A clearer view of what your runner is doing.</span></div>
+      <div class="hero-art"><div class="logo-tile"><img class="artwork-dark" data-src="assets/buildpane-tagline.png" alt="BuildPane: a B made of terminal windows, a pipeline rail and a hammer. All the build panes. None of the build pain." width="600" height="600" loading="lazy" style="display:none"><img class="artwork-light" data-src="assets/buildpane-tagline-light.png" alt="BuildPane: a B made of terminal windows, a pipeline rail and a hammer. All the build panes. None of the build pain." width="600" height="600" loading="lazy" style="display:none"><noscript><picture><source media="(prefers-color-scheme: dark)" srcset="assets/buildpane-tagline.png"><img src="assets/buildpane-tagline-light.png" alt="BuildPane: a B made of terminal windows, a pipeline rail and a hammer. All the build panes. None of the build pain." width="600" height="600"></picture></noscript></div><span class="art-caption"><span class="caption-line" aria-hidden="true"></span> A clearer view of what your runner is doing.</span></div>
     </section>
 
     <div class="platform-strip"><div class="container platform-inner"><span><span class="status-dot" aria-hidden="true"></span> Windows / macOS / Linux</span><span>Official GitHub Actions runner</span><span>Terminal-native dashboard</span><a href="https://github.com/swigerb/BuildPane">Open source <span aria-hidden="true">&#8599;</span></a></div></div>
@@ -78,7 +79,9 @@
     </section>
 
     <section class="container closing-section" id="install" aria-labelledby="install-title">
-      <img src="assets/buildpane-icon-64.png" alt="" width="64" height="64" loading="lazy">
+      <img class="artwork-dark" data-src="assets/buildpane-icon-64.png" alt="" width="64" height="64" loading="lazy" style="display:none">
+      <img class="artwork-light" data-src="assets/buildpane-icon-light-64.png" alt="" width="64" height="64" loading="lazy" style="display:none">
+      <noscript><picture><source media="(prefers-color-scheme: dark)" srcset="assets/buildpane-icon-64.png"><img src="assets/buildpane-icon-light-64.png" alt="" width="64" height="64" loading="lazy"></picture></noscript>
       <p class="eyebrow">CHOOSE YOUR INSTALL</p><h2 id="install-title">Get BuildPane.</h2><p>Download the self-contained binary for your OS and architecture, extract it and add it to your <code>PATH</code>. No .NET installation is needed.</p>
       <div class="button-row"><a class="button button-primary" href="https://github.com/swigerb/BuildPane/releases/latest">Get the latest binary <span aria-hidden="true">&#8599;</span></a><a class="button button-secondary" href="docs/#install">Installation details</a></div>
       <div class="code-block"><div class="code-heading"><span>.NET 11 SDK / GLOBAL TOOL</span><button class="copy-button" type="button" data-copy="install-command" hidden>Copy command</button></div><pre><code id="install-command">dotnet tool install -g BuildPane</code></pre></div>
