@@ -30,6 +30,19 @@ a { color: var(--accent); text-underline-offset: 4px; }
 a:hover { color: var(--hover); }
 button { font: inherit; cursor: pointer; }
 img { display: block; max-width: 100%; height: auto; }
+html[data-theme="dark"] .artwork-dark { display: block !important; }
+html[data-theme="light"] .artwork-light { display: block !important; }
+html[data-theme="light"] .logo-tile { background: var(--surface); }
+html[data-theme="light"] .brand img.artwork-light, html[data-theme="light"] .closing-section > img.artwork-light { background: transparent; }
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) .artwork-light { display: block !important; }
+  html:not([data-theme]) .logo-tile { background: var(--surface); }
+  html:not([data-theme]) .brand img.artwork-light, html:not([data-theme]) .closing-section > img.artwork-light { background: transparent; }
+  html:not([data-theme]) .brand picture img, html:not([data-theme]) .closing-section > noscript img { background: transparent; }
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) .artwork-dark { display: block !important; }
+}
 svg { width: 20px; height: 20px; flex-shrink: 0; }
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { line-height: 1.12; }
@@ -103,6 +116,7 @@ h1 { margin-top: 25px; font-size: clamp(45px, 5.2vw, 70px); font-weight: 700; li
 .faq-list details p { padding: 0 4px 20px; color: var(--muted); font-size: 14px; }
 .closing-section { display: flex; align-items: center; flex-direction: column; text-align: center; padding: 64px 32px; margin-bottom: 80px; border: 1px solid var(--border); border-radius: 16px; background: var(--elevated); }
 .closing-section > img { width: 64px; border-radius: 12px; background: var(--navy); }
+.closing-section > noscript img { width: 64px; border-radius: 12px; background: var(--navy); }
 .closing-section .eyebrow { margin-top: 20px; font-size: 10px; }
 .closing-section h2 { margin-top: 18px; }
 .closing-section > p:not(.eyebrow):not(.fine-print):not(.copy-status) { margin-top: 18px; max-width: 560px; font-size: 15px; color: var(--muted); }
