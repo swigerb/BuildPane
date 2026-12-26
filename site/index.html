@@ -44,7 +44,7 @@
       <div class="hero-art"><div class="logo-tile"><img src="assets/buildpane-tagline.png" alt="BuildPane: a B made of terminal windows, a pipeline rail and a hammer. All the build panes. None of the build pain." width="600" height="600" fetchpriority="high"></div><span class="art-caption"><span class="caption-line" aria-hidden="true"></span> A clearer view of what your runner is doing.</span></div>
     </section>
 
-    <div class="platform-strip"><div class="container platform-inner"><span><span class="status-dot" aria-hidden="true"></span> Windows / macOS / Linux</span><span>Official GitHub Actions runner</span><span>Terminal-native dashboard</span><span>Open source <span aria-hidden="true">&#8599;</span></span></div></div>
+    <div class="platform-strip"><div class="container platform-inner"><span><span class="status-dot" aria-hidden="true"></span> Windows / macOS / Linux</span><span>Official GitHub Actions runner</span><span>Terminal-native dashboard</span><a href="https://github.com/swigerb/BuildPane">Open source <span aria-hidden="true">&#8599;</span></a></div></div>
 
     <section class="section container" id="dashboard" aria-labelledby="dashboard-title">
       <div class="section-heading"><div><p class="eyebrow">ONE PLACE TO SEE THE BUILD</p><h2 id="dashboard-title">Know what's running.<br>See where it went wrong.</h2></div><p>Follow live job steps and output, check host metrics, and find failed steps in history without switching tools.</p></div>
@@ -73,13 +73,13 @@
         <details><summary>Do I need .NET?</summary><p>No for the <a href="https://github.com/swigerb/BuildPane/releases/latest">self-contained binary</a>. The global tool install needs the .NET 11 SDK. See <a href="docs/#requirements">requirements</a>.</p></details>
         <details><summary>Do I need the GitHub CLI?</summary><p>It is optional for setup: you can enter a registration token manually. Sign in with <code>gh auth login</code> for authenticated runner-release lookups if GitHub's anonymous rate limit is reached. Rerunning failed jobs uses <code>gh</code>.</p></details>
         <details><summary>Can I run it in the background?</summary><p>Yes. Start the daemon with <code>buildpane start</code>, then attach with <code>buildpane watch</code>. Closing that terminal does not stop builds. <a href="docs/#startup">Configure startup with your OS</a>.</p></details>
-        <details><summary>Are the binaries signed?</summary><p>No. Compare the SHA-256 checksum with <code>SHA256SUMS</code> from the same release. macOS may ask you to clear quarantine; Windows SmartScreen may warn. <a href="docs/#install">Read the installation notes</a>.</p></details>
+        <details><summary>Are the binaries signed?</summary><p>No. Compare the SHA-256 checksum with <code>SHA256SUMS</code> from the same release. macOS may block it until you clear the quarantine flag; Windows SmartScreen may warn. <a href="docs/#install">Read the installation notes</a>.</p></details>
       </div>
     </section>
 
     <section class="container closing-section" id="install" aria-labelledby="install-title">
       <img src="assets/buildpane-icon-64.png" alt="" width="64" height="64" loading="lazy">
-      <p class="eyebrow">GET BUILDPANE</p><h2 id="install-title">Start with one command.</h2><p>Download the self-contained binary for your OS and architecture, extract it and add it to your <code>PATH</code>. No .NET installation is needed.</p>
+      <p class="eyebrow">CHOOSE YOUR INSTALL</p><h2 id="install-title">Get BuildPane.</h2><p>Download the self-contained binary for your OS and architecture, extract it and add it to your <code>PATH</code>. No .NET installation is needed.</p>
       <div class="button-row"><a class="button button-primary" href="https://github.com/swigerb/BuildPane/releases/latest">Get the latest binary <span aria-hidden="true">&#8599;</span></a><a class="button button-secondary" href="docs/#install">Installation details</a></div>
       <div class="code-block"><div class="code-heading"><span>.NET 11 SDK / GLOBAL TOOL</span><button class="copy-button" type="button" data-copy="install-command" hidden>Copy command</button></div><pre><code id="install-command">dotnet tool install -g BuildPane</code></pre></div>
       <div class="code-block"><div class="code-heading"><span>SET UP AND WATCH</span><button class="copy-button" type="button" data-copy="watch-command" hidden>Copy command</button></div><pre><code id="watch-command">buildpane init

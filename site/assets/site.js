@@ -10,8 +10,8 @@
     themeButton.hidden = false;
     themeButton.addEventListener("click", () => {
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      document.documentElement.dataset.themeOverride = "true";
-      setTheme(next);
+      window.buildPaneTheme.set(next);
+      setTheme(document.documentElement.dataset.theme);
     });
   }
   preference.addEventListener?.("change", (event) => {

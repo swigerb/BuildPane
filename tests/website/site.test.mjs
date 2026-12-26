@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 const root = fileURLToPath(new URL("../../site/", import.meta.url));
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -162,8 +163,9 @@ test("workflow validates PRs and pushes, deploys only site from main and pins ac
   assert.match(workflow, /push:\s+branches: \[main\]\s+paths: \['site\/\*\*', 'tests\/website\/\*\*', 'docs\/images\/\*\*', '\.github\/workflows\/static\.yml'\]/);
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /node --test tests\/website\/site\.test\.mjs/);
-  assert.match(workflow, /upload-pages-artifact@[a-f0-9]{40} # v\d[\s\S]*?path: site/);
+  assert.match(workflow, /upload-pages-artifact@[a-f0-9]{40} # v\d[\s\S]*?^[ \t]*path: site$/m);
   assert.doesNotMatch(workflow, /path:\s*['"]?\.(?:['"]|\s*$)/m);
+  assert.doesNotMatch(workflow, /^[ \t]*permissions:[ \t]*write-all[ \t]*$/m);
   assert.match(workflow, /needs: validate/);
   assert.match(workflow, /if: github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'/);
   assert.match(workflow, /validate:[\s\S]*?permissions:\s+contents: read/);
@@ -178,6 +180,83 @@ test("workflow validates PRs and pushes, deploys only site from main and pins ac
 
 test("README adds only a top logo and a website link", async () => {
   const readme = await readFile(path.join(repo, "README.md"), "utf8");
-  assert.match(readme, /^# BuildPane\s+<img src="https:\/\/raw\.githubusercontent\.com\/swigerb\/BuildPane\/main\/docs\/images\/buildpane-logo\.jpg" alt="BuildPane logo" width="\d+">/);
+  assert.match(readme, /^# BuildPane\s+!\[BuildPane logo\]\(https:\/\/raw\.githubusercontent\.com\/swigerb\/BuildPane\/main\/site\/assets\/apple-touch-icon\.png\)/);
+  assert.doesNotMatch(readme, /<img\b/i);
   assert.match(readme, /\[Project website\]\(https:\/\/swigerb\.github\.io\/BuildPane\/\)/);
+});
+
+test("installation has no pinned version and the home page links to GitHub", () => {
+  for (const entry of [page("index.html"), page("docs/index.html")]) {
+    for (const command of entry.source.matchAll(/<code\b[^>]*>([^<]*dotnet tool install[^<]*)<\/code>/g)) {
+      assert.doesNotMatch(command[1], /--version\b|--version=|(?:^|\s)-v(?:\s|=)/i);
+      assert.doesNotMatch(command[1], /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/);
+    }
+    assert.doesNotMatch(entry.source, /dotnet tool install[^\n<]*\s--version\b/i);
+  }
+  assert.match(page("index.html").source, /<a href="https:\/\/github\.com\/swigerb\/BuildPane">Open source/);
+  assert.match(page("index.html").source, /<h2 id="install-title">Get BuildPane\.<\/h2>/);
+  assert.match(page("index.html").source, /macOS may block it until you clear the quarantine flag/);
+});
+
+test("404 has its project-prefixed stylesheet and site CSS imports no external resources", async () => {
+  assert.match(page("404.html").source, /<link rel="stylesheet" href="\/BuildPane\/assets\/site\.css">/);
+  const css = await readFile(path.join(root, "assets", "site.css"), "utf8");
+  assert.doesNotMatch(css, /@import\s+(?:url\(\s*)?["']?(?:https?:)?\/\//i);
+  assert.match(css, /\.docs-table-wrap\s*\+\s*p\s*\{\s*margin-top:\s*(?:1[6-9]|[2-9]\d|\d{3,})px/);
+});
+
+test("theme is set before paint, persists across pages and falls back safely to the OS", async () => {
+  const theme = await readFile(path.join(root, "assets", "theme.js"), "utf8");
+  const script = await readFile(path.join(root, "assets", "site.js"), "utf8");
+  const stored = new Map();
+  const storage = {
+    getItem: key => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+  };
+  function pageContext({ dark = false, search = "", localStorage = storage } = {}) {
+    const document = { documentElement: { dataset: {} }, querySelector: () => null, querySelectorAll: () => [] };
+    const listeners = [];
+    const window = { location: { search }, localStorage, matchMedia: () => ({
+      matches: dark, addEventListener: (_event, listener) => listeners.push(listener),
+    }) };
+    runInNewContext(theme, { window, document, URLSearchParams });
+    return { window, document, change: matches => listeners.forEach(listener => listener({ matches })) };
+  }
+  let context = pageContext({ dark: true });
+  assert.equal(context.document.documentElement.dataset.theme, "dark");
+  context.change(false);
+  assert.equal(context.document.documentElement.dataset.theme, "light");
+  context.window.buildPaneTheme.set("dark");
+  assert.equal(stored.get("theme"), "dark");
+  context.change(true);
+  context.change(false);
+  assert.equal(context.document.documentElement.dataset.theme, "dark");
+  context = pageContext({ search: "", dark: false });
+  assert.equal(context.document.documentElement.dataset.theme, "dark");
+  assert.equal(context.document.documentElement.dataset.themeOverride, "true");
+  context = pageContext({ search: "?theme=light", dark: true });
+  assert.equal(context.document.documentElement.dataset.theme, "light");
+  assert.equal(stored.get("theme"), "dark");
+  context = pageContext({ search: "?theme=system", dark: false });
+  assert.equal(context.document.documentElement.dataset.theme, "light");
+  context.change(true);
+  assert.equal(context.document.documentElement.dataset.theme, "dark");
+  const denied = { get getItem() { throw Error("denied"); }, setItem() { throw Error("denied"); } };
+  context = pageContext({ localStorage: denied, dark: true });
+  assert.equal(context.document.documentElement.dataset.theme, "dark");
+  context.window.buildPaneTheme.set("light");
+  context.change(true);
+  assert.equal(context.document.documentElement.dataset.theme, "light");
+  const document = { documentElement: { dataset: { theme: "dark" } }, querySelector: () => button, querySelectorAll: () => [] };
+  const button = { hidden: true, setAttribute: (key, value) => button[key] = value, addEventListener: (_event, listener) => button.click = listener };
+  const window = { matchMedia: () => ({}), buildPaneTheme: { set: theme => document.documentElement.dataset.theme = theme } };
+  runInNewContext(script, { window, document, navigator: {} });
+  assert.equal(button.hidden, false);
+  assert.equal(button["aria-label"], "Switch to light theme");
+  button.click();
+  assert.equal(button["aria-label"], "Switch to dark theme");
+  for (const name of ["index.html", "docs/index.html", "404.html"]) {
+    assert.match(page(name).source, /<script src="(?:\/BuildPane\/|\.\.\/)?assets\/theme\.js"><\/script>/);
+    assert.ok(page(name).source.indexOf("theme.js") < page(name).source.indexOf("site.css"));
+  }
 });
