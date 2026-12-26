@@ -3,10 +3,13 @@
   const preference = window.matchMedia("(prefers-color-scheme: dark)");
   const setTheme = (theme) => {
     document.documentElement.dataset.theme = theme;
+    for (const image of document.querySelectorAll(`img.artwork-${theme}[data-src]`)) {
+      if (!image.hasAttribute("src")) image.src = image.dataset.src;
+    }
     if (themeButton) themeButton.setAttribute("aria-label", `Switch to ${theme === "dark" ? "light" : "dark"} theme`);
   };
+  setTheme(document.documentElement.dataset.theme);
   if (themeButton) {
-    setTheme(document.documentElement.dataset.theme);
     themeButton.hidden = false;
     themeButton.addEventListener("click", () => {
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
