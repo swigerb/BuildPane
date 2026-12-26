@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="assets/theme.js"></script>
+  <title>BuildPane | Local GitHub runner dashboard</title>
+  <meta name="description" content="BuildPane gives local GitHub Actions runners a live terminal dashboard with job steps, host metrics and redacted output. For Windows, macOS and Linux.">
+  <meta name="theme-color" content="#0e1720">
+  <link rel="canonical" href="https://swigerb.github.io/BuildPane/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="BuildPane">
+  <meta property="og:title" content="BuildPane | Local GitHub runner dashboard">
+  <meta property="og:description" content="All the build panes. None of the build pain. See your local GitHub Actions runners, jobs and logs in one terminal dashboard.">
+  <meta property="og:url" content="https://swigerb.github.io/BuildPane/">
+  <meta property="og:image" content="https://swigerb.github.io/BuildPane/assets/buildpane-social.png">
+  <meta property="og:image:alt" content="BuildPane logo and tagline: All the build panes. None of the build pain.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./" aria-label="BuildPane home"><img src="assets/buildpane-icon-64.png" alt="" width="64" height="64"><span>Build<span>Pane</span></span></a>
+      <nav aria-label="Main navigation"><a href="#dashboard">Dashboard</a><a href="#features">Features</a><a href="docs/">Docs</a><a class="nav-github" href="https://github.com/swigerb/BuildPane">GitHub <span aria-hidden="true">&#8599;</span></a></nav>
+      <button class="theme-toggle" type="button" aria-label="Switch to light theme" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero container" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span> LOCAL GITHUB RUNNER DASHBOARD</p>
+        <h1 id="hero-title">All the build panes.<br><span class="gradient-text">None of the build pain.</span></h1>
+        <p class="hero-description">See your local GitHub Actions runners, jobs and logs in one live terminal dashboard. BuildPane manages GitHub's official runner on Windows, macOS and Linux.</p>
+        <div class="button-row"><a class="button button-primary" href="#install">Install BuildPane <span aria-hidden="true">&#8594;</span></a><a class="button button-secondary" href="docs/">Read the docs</a></div>
+        <p class="hero-note"><span class="small-tag">LOCAL FIRST</span> Free and open source. No .NET needed for the self-contained binary.</p>
+      </div>
+      <div class="hero-art"><div class="logo-tile"><img src="assets/buildpane-tagline.png" alt="BuildPane: a B made of terminal windows, a pipeline rail and a hammer. All the build panes. None of the build pain." width="600" height="600" fetchpriority="high"></div><span class="art-caption"><span class="caption-line" aria-hidden="true"></span> A clearer view of what your runner is doing.</span></div>
+    </section>
+
+    <div class="platform-strip"><div class="container platform-inner"><span><span class="status-dot" aria-hidden="true"></span> Windows / macOS / Linux</span><span>Official GitHub Actions runner</span><span>Terminal-native dashboard</span><a href="https://github.com/swigerb/BuildPane">Open source <span aria-hidden="true">&#8599;</span></a></div></div>
+
+    <section class="section container" id="dashboard" aria-labelledby="dashboard-title">
+      <div class="section-heading"><div><p class="eyebrow">ONE PLACE TO SEE THE BUILD</p><h2 id="dashboard-title">Know what's running.<br>See where it went wrong.</h2></div><p>Follow live job steps and output, check host metrics, and find failed steps in history without switching tools.</p></div>
+      <div class="preview-grid">
+        <figure class="preview-frame"><img src="assets/dashboard-running.svg" alt="BuildPane terminal dashboard showing a running GitHub Actions job, live steps and output." width="1112" height="712" loading="lazy"><figcaption><span class="status-dot" aria-hidden="true"></span> Live job and output <a href="assets/dashboard-running.svg">Full size <span aria-hidden="true">&#8599;</span></a></figcaption></figure>
+        <figure class="preview-frame"><img src="assets/dashboard-history.svg" alt="BuildPane terminal history and statistics, showing recent runs and estimated minutes saved." width="1112" height="712" loading="lazy"><figcaption><span class="status-dot" aria-hidden="true"></span> History and statistics <a href="assets/dashboard-history.svg">Full size <span aria-hidden="true">&#8599;</span></a></figcaption></figure>
+      </div>
+    </section>
+
+    <section class="principles-section" id="features">
+      <div class="container principles-inner"><div><p class="eyebrow">BUILT FOR THE EVERYDAY BUILD</p><h2>Small tool.<br>Clear signals.</h2><p class="section-note">Run it in the foreground, or let the daemon supervise while dashboards attach and detach.</p></div>
+        <div class="feature-grid">
+          <article><span class="feature-number">01 / LIVE</span><h3>Watch the work.</h3><p>See known job steps, elapsed time, host metrics and live output. Pause scrolling or filter to warnings and errors.</p></article>
+          <article><span class="feature-number">02 / CONTROL</span><h3>Manage your fleet.</h3><p>Register and update runners, pause or resume them, and drain jobs when you need to stop.</p></article>
+          <article><span class="feature-number">03 / HISTORY</span><h3>Find the failure.</h3><p>Open local history, inspect failed steps and redacted excerpts, or rerun failed jobs through the GitHub CLI.</p></article>
+          <article><span class="feature-number">04 / ESTIMATES</span><h3>See what you saved.</h3><p>Track wall-clock runtime and estimated minutes saved, overall and per repository.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section container security-section" aria-labelledby="security-title"><div><p class="eyebrow"><span class="warning-dot" aria-hidden="true"></span> PRIVATE REPOSITORIES ONLY</p><h2 id="security-title">Know what runs on your machine.</h2></div><div><p>Use self-hosted runners only with <strong>private repositories you trust</strong>. Workflows execute with your account's permissions; public pull-request contributors may be able to run code on your machine. Don't use a privileged account.</p><p><a href="https://github.com/swigerb/BuildPane/blob/main/SECURITY.md">Read the security policy <span aria-hidden="true">&#8594;</span></a></p></div></section>
+
+    <section class="section container faq-section" aria-labelledby="faq-title">
+      <div><p class="eyebrow">A FEW THINGS WORTH KNOWING</p><h2 id="faq-title">Before you hit build.</h2></div>
+      <div class="faq-list">
+        <details><summary>Do I need .NET?</summary><p>No for the <a href="https://github.com/swigerb/BuildPane/releases/latest">self-contained binary</a>. The global tool install needs the .NET 11 SDK. See <a href="docs/#requirements">requirements</a>.</p></details>
+        <details><summary>Do I need the GitHub CLI?</summary><p>It is optional for setup: you can enter a registration token manually. Sign in with <code>gh auth login</code> for authenticated runner-release lookups if GitHub's anonymous rate limit is reached. Rerunning failed jobs uses <code>gh</code>.</p></details>
+        <details><summary>Can I run it in the background?</summary><p>Yes. Start the daemon with <code>buildpane start</code>, then attach with <code>buildpane watch</code>. Closing that terminal does not stop builds. <a href="docs/#startup">Configure startup with your OS</a>.</p></details>
+        <details><summary>Are the binaries signed?</summary><p>No. Compare the SHA-256 checksum with <code>SHA256SUMS</code> from the same release. macOS may block it until you clear the quarantine flag; Windows SmartScreen may warn. <a href="docs/#install">Read the installation notes</a>.</p></details>
+      </div>
+    </section>
+
+    <section class="container closing-section" id="install" aria-labelledby="install-title">
+      <img src="assets/buildpane-icon-64.png" alt="" width="64" height="64" loading="lazy">
+      <p class="eyebrow">CHOOSE YOUR INSTALL</p><h2 id="install-title">Get BuildPane.</h2><p>Download the self-contained binary for your OS and architecture, extract it and add it to your <code>PATH</code>. No .NET installation is needed.</p>
+      <div class="button-row"><a class="button button-primary" href="https://github.com/swigerb/BuildPane/releases/latest">Get the latest binary <span aria-hidden="true">&#8599;</span></a><a class="button button-secondary" href="docs/#install">Installation details</a></div>
+      <div class="code-block"><div class="code-heading"><span>.NET 11 SDK / GLOBAL TOOL</span><button class="copy-button" type="button" data-copy="install-command" hidden>Copy command</button></div><pre><code id="install-command">dotnet tool install -g BuildPane</code></pre></div>
+      <div class="code-block"><div class="code-heading"><span>SET UP AND WATCH</span><button class="copy-button" type="button" data-copy="watch-command" hidden>Copy command</button></div><pre><code id="watch-command">buildpane init
+buildpane watch</code></pre></div>
+      <p id="copy-status" class="copy-status" role="status" aria-live="polite"></p>
+      <p class="fine-print">Verify SHA-256 with <code>SHA256SUMS</code>. The binaries are unsigned; see the <a href="docs/#install">platform warnings</a> before running them.</p>
+    </section>
+  </main>
+  <footer class="site-footer"><div class="container footer-inner"><a class="footer-wordmark" href="./">Build<span>Pane</span></a><p>Local GitHub runners. A clearer view.</p><nav aria-label="Footer navigation"><a href="docs/">Docs</a><a href="https://github.com/swigerb/BuildPane">GitHub</a><a href="https://github.com/swigerb/BuildPane/blob/main/SECURITY.md">Security</a></nav></div></footer>
+</body>
+</html>
