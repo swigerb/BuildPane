@@ -181,16 +181,42 @@ test("light icon is transparent around and between the artwork, with opaque blue
   assert.equal(hero.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 });
 
-test("home and docs use lazy light/dark artwork pairs and keep the hero alt text", async () => {
+test("home and docs hide inactive artwork, preserve no-script fallbacks and prioritize the hero", async () => {
   for (const [name, prefix] of [["index.html", ""], ["docs/index.html", "../"]]) {
     const source = page(name).source;
     const pairs = [...source.matchAll(/<img\b[^>]*class="artwork-dark"[^>]*><img\b[^>]*class="artwork-light"[^>]*>/g)];
     assert.equal(pairs.length, name === "index.html" ? 2 : 1);
-    for (const [pair] of pairs) {
-      assert.equal((pair.match(/loading="lazy"/g) ?? []).length, 2);
+    assert.doesNotMatch(pairs[0][0], /loading="lazy"/);
+    if (name === "index.html") assert.doesNotMatch(pairs[1][0], /loading="lazy"/);
+    const artwork = [...source.matchAll(/<img\b[^>]*class="artwork-(dark|light)"[^>]*>/g)];
+    assert.equal(artwork.length, name === "index.html" ? 6 : 2);
+    for (const [image] of artwork) {
+      assert.match(image, /\bdata-src="[^"]+"/);
+      assert.doesNotMatch(image, /(?:^|\s)src=/);
+      assert.match(image, /\bstyle="display:none"/);
+      assert.match(image, new RegExp(`data-src="[^"]*buildpane-(?:icon(?:-light)?-64|tagline(?:-light)?)\\.png"`));
+      if (image.includes("buildpane-tagline")) {
+        assert.match(image, /fetchpriority="high"/);
+        assert.doesNotMatch(image, /loading="lazy"/);
+      }
     }
     assert.match(pairs[0][0], new RegExp(`data-src="${prefix}assets/buildpane-icon-64\\.png"`));
     assert.match(pairs[0][0], new RegExp(`data-src="${prefix}assets/buildpane-icon-light-64\\.png"`));
+    const expectedArtwork = name === "index.html" ? ["icon-64", "tagline", "icon-64"] : ["icon-64"];
+    const fallbacks = [...source.matchAll(/<noscript><picture>([\s\S]*?)<\/picture><\/noscript>/g)];
+    assert.equal(fallbacks.length, expectedArtwork.length);
+    for (const [index, [, fallback]] of fallbacks.entries()) {
+      const file = expectedArtwork[index];
+      const dark = file === "icon-64" ? "buildpane-icon-64.png" : "buildpane-tagline.png";
+      const light = file === "icon-64" ? "buildpane-icon-light-64.png" : "buildpane-tagline-light.png";
+      assert.equal((fallback.match(/<source\b[^>]*>/g) ?? []).length, 1);
+      assert.match(fallback, new RegExp(`<source media="\\(prefers-color-scheme: dark\\)" srcset="${prefix}assets/${dark.replace(".", "\\.")}">`));
+      assert.match(fallback, new RegExp(`<img src="${prefix}assets/${light.replace(".", "\\.")}"`));
+      if (file === "tagline") {
+        assert.match(fallback, /<img[^>]*fetchpriority="high"/);
+        assert.doesNotMatch(fallback, /loading="lazy"/);
+      }
+    }
     if (name === "index.html") {
       const hero = source.match(/<div class="logo-tile">([\s\S]*?)<\/div>/)[1];
       assert.match(hero, /class="artwork-dark"[^>]*data-src="assets\/buildpane-tagline\.png"/);
@@ -210,13 +236,13 @@ test("home and docs use lazy light/dark artwork pairs and keep the hero alt text
   const css = await readFile(path.join(root, "assets", "site.css"), "utf8");
   assert.match(css, /html\[data-theme="dark"\] \.artwork-dark\s*\{\s*display: block !important/);
   assert.match(css, /html\[data-theme="light"\] \.artwork-light\s*\{\s*display: block !important/);
-  assert.match(css, /html:not\(\[data-theme\]\) \.artwork-dark\s*\{\s*display: block !important/);
-  assert.match(css, /html:not\(\[data-theme\]\) \.artwork-light\s*\{\s*display: block !important/);
+  for (const theme of ["dark", "light"]) {
+    const media = [...css.matchAll(/@media\s*\(prefers-color-scheme:\s*(dark|light)\)\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g)];
+    const rules = media.filter(match => match[1] === theme).flatMap(match => [...match[2].matchAll(/html:not\(\[data-theme\]\)\s+\.artwork-(dark|light)\s*\{\s*display:\s*block\s*!important\s*;?\s*\}/g)].map(rule => rule[1]));
+    assert.deepEqual(rules, [theme]);
+  }
   assert.match(css, /html\[data-theme="light"\] \.logo-tile\s*\{\s*background: var\(--surface\)/);
   assert.match(css, /\.closing-section > img\.artwork-light\s*\{\s*background: transparent/);
-  const script = await readFile(path.join(root, "assets", "site.js"), "utf8");
-  assert.match(script, /img\.artwork-\$\{theme\}\[data-src\]/);
-  assert.match(script, /if \(!image\.hasAttribute\("src"\)\) image\.src = image\.dataset\.src/);
 });
 
 test("home and docs expose supported installation and important documentation", () => {
@@ -254,6 +280,58 @@ test("workflow validates PRs and pushes, deploys only site from main and pins ac
   for (const action of workflow.matchAll(/uses: ([^\s]+)/g)) {
     assert.match(action[1], /^actions\/[\w-]+@[a-f0-9]{40}$/, action[1]);
   }
+});
+
+test("artwork loads only for the active theme on startup, toggle, OS change and saved choice", async () => {
+  const theme = await readFile(path.join(root, "assets", "theme.js"), "utf8");
+  const script = await readFile(path.join(root, "assets", "site.js"), "utf8");
+  const stored = new Map();
+  const storage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+  function context({ dark = false, saved = false } = {}) {
+    if (saved) stored.set("buildpane-theme", "light");
+    const document = { documentElement: { dataset: {} }, querySelector: () => button, querySelectorAll: selector => {
+      const match = selector.match(/^img\.artwork-(dark|light)\[data-src\]$/);
+      return match ? images.filter(image => image.theme === match[1]) : [];
+    } };
+    const button = { hidden: true, setAttribute: (key, value) => button[key] = value, addEventListener: (_event, listener) => button.click = listener };
+    const images = ["dark", "light"].flatMap(theme => ["icon", "hero"].map(kind => ({
+      theme, kind, dataset: { src: `${theme}-${kind}` }, writes: 0,
+      hasAttribute(name) { return name === "src" && this.writes > 0; },
+      set src(value) { assert.equal(this.writes, 0, "active artwork must not download twice"); this.writes++; this.value = value; },
+    })));
+    const listeners = [];
+    const window = { location: { search: "" }, localStorage: storage, matchMedia: () => ({
+      matches: dark, addEventListener: (_event, listener) => listeners.push(listener),
+    }) };
+    runInNewContext(theme, { window, document, URLSearchParams });
+    const active = () => images.filter(image => image.writes > 0).map(image => image.value).sort();
+    assert.deepEqual(active(), []);
+    runInNewContext(script, { window, document, navigator: {} });
+    return { button, document, active, change: matches => listeners.forEach(listener => listener({ matches })) };
+  }
+  let page = context({ dark: true });
+  assert.deepEqual(page.active(), ["dark-hero", "dark-icon"]);
+  page.change(false);
+  assert.deepEqual(page.active(), ["dark-hero", "dark-icon", "light-hero", "light-icon"]);
+  assert.equal(page.document.documentElement.dataset.theme, "light");
+  stored.clear();
+  page = context({ dark: true });
+  assert.deepEqual(page.active(), ["dark-hero", "dark-icon"]);
+  page.button.click();
+  assert.deepEqual(page.active(), ["dark-hero", "dark-icon", "light-hero", "light-icon"]);
+  assert.equal(stored.get("buildpane-theme"), "light");
+  page.change(true);
+  assert.equal(page.document.documentElement.dataset.theme, "light");
+  page = context({ dark: true });
+  assert.equal(page.document.documentElement.dataset.theme, "light");
+  assert.deepEqual(page.active(), ["light-hero", "light-icon"]);
+  page.change(false);
+  assert.deepEqual(page.active(), ["light-hero", "light-icon"]);
+  stored.clear();
+  page = context({ dark: false });
+  assert.deepEqual(page.active(), ["light-hero", "light-icon"]);
+  page.change(true);
+  assert.deepEqual(page.active(), ["dark-hero", "dark-icon", "light-hero", "light-icon"]);
 });
 
 test("README adds only a top logo and a website link", async () => {
