@@ -227,7 +227,7 @@ test("theme is set before paint, persists across pages and falls back safely to 
   context.change(false);
   assert.equal(context.document.documentElement.dataset.theme, "light");
   context.window.buildPaneTheme.set("dark");
-  assert.equal(stored.get("theme"), "dark");
+  assert.equal(stored.get("buildpane-theme"), "dark");
   context.change(true);
   context.change(false);
   assert.equal(context.document.documentElement.dataset.theme, "dark");
@@ -236,7 +236,7 @@ test("theme is set before paint, persists across pages and falls back safely to 
   assert.equal(context.document.documentElement.dataset.themeOverride, "true");
   context = pageContext({ search: "?theme=light", dark: true });
   assert.equal(context.document.documentElement.dataset.theme, "light");
-  assert.equal(stored.get("theme"), "dark");
+  assert.equal(stored.get("buildpane-theme"), "dark");
   context = pageContext({ search: "?theme=system", dark: false });
   assert.equal(context.document.documentElement.dataset.theme, "light");
   context.change(true);
