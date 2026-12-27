@@ -171,6 +171,12 @@ public sealed class LocalDashboardSource : IDashboardSource
             }
             while (true)
             {
+                if (configStore is not null)
+                {
+                    // Runners can be added and removed while this runs. The fleet reports an invalid file.
+                    try { config = config with { Runners = (await configStore.LoadAsync(token)).Runners }; }
+                    catch (ConfigException) { }
+                }
                 HostMetricsSnapshot? host = Current.Host;
                 IReadOnlyList<JobExecution> runs = Current.RecentRuns;
                 RunHistorySummary totals = Current.Totals;

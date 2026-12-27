@@ -31,7 +31,10 @@ public interface IRunnerSupervisor : IAsyncDisposable
     Task<DashboardCommandResult> CancelJobAsync(Guid? jobId = null, CancellationToken cancellationToken = default);
 }
 
-/// <summary>Supervises every enabled runner in the configuration.</summary>
+/// <summary>
+/// Supervises every enabled runner in the configuration, and follows changes to it until stopped. A runner that is
+/// disabled or removed finishes its job first, or cancels it if its profile says so.
+/// </summary>
 public interface IRunnerFleet : IAsyncDisposable
 {
     /// <summary>In configuration order.</summary>
