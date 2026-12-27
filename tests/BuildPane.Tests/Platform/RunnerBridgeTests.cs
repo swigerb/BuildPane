@@ -247,9 +247,11 @@ public sealed class RunnerBridgeTests
     }
 
     [Theory]
-    [InlineData(DashboardCommandKind.PauseRunner)]
-    [InlineData(DashboardCommandKind.ResumeRunner)]
-    public async Task Pause_commands_are_not_sent_to_a_daemon_that_cannot_read_them(DashboardCommandKind kind)
+    [InlineData(DashboardCommandKind.PauseRunner, 0)]
+    [InlineData(DashboardCommandKind.ResumeRunner, 0)]
+    [InlineData(DashboardCommandKind.CancelJob, 0)]
+    [InlineData(DashboardCommandKind.CancelJob, BridgeProtocol.PauseRevision)]
+    public async Task Newer_commands_are_not_sent_to_a_daemon_that_cannot_read_them(DashboardCommandKind kind, int revision)
     {
         string name = "bp-" + Guid.NewGuid().ToString("N")[..10];
         await using var daemon = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
@@ -259,7 +261,7 @@ public sealed class RunnerBridgeTests
         await Task.WhenAll(daemon.WaitForConnectionAsync(deadline.Token), pipe.ConnectAsync(deadline.Token));
         var connecting = BridgeClientSource.ConnectAsync(pipe, "2.0", TimeProvider.System, deadline.Token);
         await FrameCodec.ReadAsync(daemon, BridgeProtocol.MaxClientFrameBytes, deadline.Token);
-        await FrameCodec.WriteAsync(daemon, new WelcomeMessage(BridgeProtocol.Version, "1.0"), BridgeProtocol.MaxServerFrameBytes, deadline.Token);
+        await FrameCodec.WriteAsync(daemon, new WelcomeMessage(BridgeProtocol.Version, "1.0", revision), BridgeProtocol.MaxServerFrameBytes, deadline.Token);
         await FrameCodec.WriteAsync(daemon, new SnapshotMessage(new TestSource().Current), BridgeProtocol.MaxServerFrameBytes, deadline.Token);
         await using IDashboardSource client = (await connecting).Source!;
 

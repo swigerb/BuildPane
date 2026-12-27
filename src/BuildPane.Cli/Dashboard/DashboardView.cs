@@ -15,6 +15,7 @@ public static class DashboardView
         view.StampNotice(now);
         view.ExpireNotice(now);
         view.SyncHistory(snapshot);
+        view.SyncCancel(snapshot);
         view.SyncRunners(snapshot);
         int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
         int footerHeight = height > headerHeight ? 1 : 0;

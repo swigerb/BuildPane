@@ -42,7 +42,9 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane` / `buildpane watch` | Open the dashboard; attach to a daemon if one is running | Yes (`watch`; the default command also accepts it) |
 | `buildpane init` | Set up a runner interactively | No |
 | `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | No |
+| `buildpane runner import <folder>` | Take over a runner that is already installed and registered | No |
 | `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | No |
+| `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | No |
 | `buildpane runner list` | List configured runners | Yes |
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
@@ -64,7 +66,7 @@ Use `buildpane watch --notify` for terminal notifications when jobs finish. Set 
 
 A running daemon or dashboard picks up runners that you add or remove within a few seconds, without a restart. Setting `enabled` to `false` on a runner in `config.json` stops it after its job and hides it without unregistering it; `true` brings it back. If `config.json` cannot be read, BuildPane reports it and keeps the current runners.
 
-The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `4` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R` and `D` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners that need attention. Each tab keeps its selection and scroll position.
+The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `4` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R`, `D` and `C` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners that need attention. Each tab keeps its selection and scroll position.
 
 **Builds** lists recent, queued and running GitHub Actions runs for the repositories of your runners, including jobs on GitHub-hosted runners. `Enter` opens a run with its jobs, steps and runners; on a job, `Enter` shows the live output when a local runner has it, and otherwise opens its log in the browser. `O` opens the run in the browser, `X` reruns failed jobs and `C` cancels the run; both ask first. To add repositories, list them in `config.json`, as `owner/repo` or `host/owner/repo`:
 
@@ -74,7 +76,9 @@ The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History
 
 This needs a signed-in [`gh`](https://cli.github.com). For an organization runner, the ten repositories it built most often are shown.
 
-In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, and `?` shows help. With multiple runners, select one with `N` before `R` or `D`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
+In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
+
+Canceling one job stops it the way a runner shutdown does, because GitHub can only cancel whole runs. GitHub may show the job as failed, and its `if: always()` steps may not run. To cancel a whole run cleanly, use `C` on the Builds tab or cancel it on GitHub.
 
 The active job shows known steps, elapsed time and a historical average when available. Run numbers link to GitHub in supported terminals; the fleet shows each runner's current job or idle state. `[runner update]` appears when a newer GitHub Actions runner release is known; the background check is cached for a day and never blocks startup.
 
@@ -83,6 +87,14 @@ The active job shows known steps, elapsed time and a historical average when ava
 `doctor` allows up to 15 seconds to measure `_work` and warns if the measurement times out or the folders are missing or unreadable. `status` keeps its fallback scan short.
 
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry. A runner that BuildPane is supervising finishes its job first; `--force` cancels the job. Use `--local-only` to remove local configuration without unregistering from GitHub.
+
+### Take over an existing runner
+
+`buildpane runner import <folder>` adds a runner that you already installed and registered, without registering it again. BuildPane reads its name, repository or organization, runner group and work directory from the runner's settings, and its custom labels from GitHub through `gh`. It asks for what it cannot read; without a terminal, the error names the options to pass, such as `--labels`.
+
+Stop the runner first. If it is installed as a service, the error shows the commands that remove the service; the registration is kept. BuildPane never opens the runner's credential files. Your job hooks keep running, and a running daemon or dashboard starts the runner without a restart. The folder's path must not contain spaces.
+
+`buildpane runner remove` unregisters an imported runner like any other, but leaves its folder in place. Use `--local-only` to keep the registration as well.
 
 ## Start with your operating system
 

@@ -4,7 +4,7 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Runner.Provisioning;
 
-public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloader, IRunnerRegistrar registrar, IGitHubClient github, IHookManager hooks, ISupervisorLock supervisorLock, IAppPaths paths) : IRunnerManager
+public sealed partial class RunnerManager(IConfigStore config, IRunnerDownloader downloader, IRunnerRegistrar registrar, IGitHubClient github, IHookManager hooks, ISupervisorLock supervisorLock, IAppPaths paths) : IRunnerManager
 {
     public async Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
     {
@@ -176,11 +176,8 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         unregistered();
         await hooks.UninstallAsync(profile, cancellationToken);
         string owned = Path.Combine(paths.StateDirectory, runnerId + ".owned");
-        if (File.Exists(owned))
-        {
-            await DeleteAsync(profile.InstallDirectory);
-            File.Delete(owned);
-        }
+        if (Owns(profile)) await DeleteAsync(profile.InstallDirectory);
+        if (File.Exists(owned)) File.Delete(owned);
         await config.UpdateAsync(value => value with { Runners = value.Runners.Where(runner => runner.Id != runnerId).ToArray() }, cancellationToken);
     }
 
@@ -205,11 +202,12 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         {
             await downloader.ExtractAsync(archive, temporary, cancellationToken);
             await MoveAsync(profile.InstallDirectory, backup, cancellationToken);
-            foreach (string name in new[] { ".runner", ".credentials", ".credentials_rsaparams", ".env", ".path" })
+            foreach (string name in new[] { ".runner", ".runner_migrated", ".credentials", ".credentials_migrated", ".credentials_rsaparams", ".env", ".path" })
             {
                 string source = Path.Combine(backup, name);
                 if (File.Exists(source)) File.Copy(source, Path.Combine(temporary, name), true);
             }
+            HashSet<string> replaced = new(Directory.EnumerateFileSystemEntries(temporary).Select(entry => Path.GetFileName(entry)), StringComparer.OrdinalIgnoreCase);
             string originalWork = Path.GetFullPath(Path.Combine(profile.InstallDirectory, profile.WorkDirectory));
             string relative = Path.GetRelativePath(profile.InstallDirectory, originalWork);
             if (relative != "." && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative))
@@ -223,6 +221,14 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
                     workMoved = true;
                 }
             }
+            // The rest of a folder that BuildPane created belongs to the runner. Any other folder can contain the user's files.
+            if (!Owns(profile))
+                foreach (string entry in Directory.EnumerateFileSystemEntries(backup))
+                {
+                    string name = Path.GetFileName(entry);
+                    if (!replaced.Contains(name) && !VersionedRunnerFolder().IsMatch(name))
+                        CopyMissing(entry, Path.Combine(temporary, name), cancellationToken);
+                }
             await MoveAsync(temporary, profile.InstallDirectory, cancellationToken);
             installed = true;
             if (workMoved && workDestination is not null)
@@ -269,6 +275,41 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             }
             if (cleanup.Count > 0) ThrowCleanup(failure, cleanup);
         }
+    }
+
+    /// <summary>Whether BuildPane created the folder. The marker names it, because an id can be used again for another folder.</summary>
+    private bool Owns(RunnerProfile profile)
+    {
+        try { return RunnerPaths.Same(File.ReadAllText(Path.Combine(paths.StateDirectory, profile.Id + ".owned")).Trim(), profile.InstallDirectory); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
+    }
+
+    /// <summary>The folders that a runner keeps after updating itself, such as <c>bin.2.330.0</c>.</summary>
+    [GeneratedRegex(@"^(bin|externals)\.\d+(\.\d+)+$")]
+    private static partial Regex VersionedRunnerFolder();
+
+    /// <summary>Copies what is missing in <paramref name="destination"/>, following no links.</summary>
+    private static void CopyMissing(string source, string destination, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FileAttributes attributes = File.GetAttributes(source);
+        bool directory = (attributes & FileAttributes.Directory) != 0;
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            if (Path.Exists(destination)) return;
+            FileSystemInfo link = directory ? new DirectoryInfo(source) : new FileInfo(source);
+            if (link.LinkTarget is not { } target) throw new BuildPaneException($"Cannot copy the link '{source}'.");
+            if (directory) Directory.CreateSymbolicLink(destination, target);
+            else File.CreateSymbolicLink(destination, target);
+        }
+        else if (directory)
+        {
+            Directory.CreateDirectory(destination);
+            foreach (string child in Directory.EnumerateFileSystemEntries(source)) CopyMissing(child, Path.Combine(destination, Path.GetFileName(child)), cancellationToken);
+            // Last, because the folder can be read-only.
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(destination, File.GetUnixFileMode(source));
+        }
+        else if (!File.Exists(destination)) File.Copy(source, destination);
     }
 
     private static void ThrowCleanup(Exception? failure, List<string> cleanup)

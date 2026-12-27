@@ -57,6 +57,7 @@ public static class ServiceRegistration
         services.AddSingleton<SupervisorServices>();
         services.AddSingleton<IRunnerFleet, RunnerFleet>();
         services.AddSingleton<IRunnerManager, RunnerManager>();
+        services.AddSingleton<IRunnerImporter, RunnerImporter>();
         services.AddSingleton<RunnerCleaner>();
         services.AddSingleton<IHostMetricsProvider, HostMetricsProvider>();
         services.AddSingleton<IRunnerBridge>(sp => new RunnerBridge(sp.GetRequiredService<IAppPaths>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
