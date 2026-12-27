@@ -58,6 +58,8 @@ To release, push a SemVer tag beginning with `v` (for example, `v0.1.0` or `v0.1
 
 ## Pull requests
 
+Open pull requests against `dev`. `main` accepts only reviewed pull requests from `dev`.
+
 Keep changes focused and add or update tests for changed behavior. Run the Release build with warnings as errors and the full test suite before opening a PR. CI runs both on Ubuntu, Windows and macOS. Describe what changed and how it was verified. Do not commit credentials, real runner credential files or captured job secrets; use synthetic fixtures and name log fixtures `*.log.txt`.
 
 ## Release rehearsal
