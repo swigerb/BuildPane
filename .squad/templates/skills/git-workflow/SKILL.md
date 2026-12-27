@@ -23,7 +23,7 @@ It overrides generic Squad templates that recommend per-issue branches or worktr
    force-push `dev`.
 3. Make one focused change, run the Release build and the tests, and commit only the
    intended files.
-4. Push to `origin/dev` and confirm the published head.
+4. Push to `origin/dev`, confirm the published head, and check that CI passes on it.
 
 A cloud session that can push only to its own assigned branch opens a pull request
 from that branch into `dev`. Delete the branch once the pull request is merged.

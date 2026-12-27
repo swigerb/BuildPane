@@ -212,10 +212,11 @@ All below `src/BuildPane.Platform/`.
 **By:** swigerb (recorded by Claude)
 
 - `squad upgrade --client copilot,claude` (CLI 2.0.0) added the Claude files. Copilot keeps its models. The optional `squad-*` and `sync-squad-labels` workflows it creates were not kept; remove them again after an upgrade.
+- An upgrade also replaces the customized `git-workflow` skill, even when it reports that nothing changed. Restore `.github/skills/git-workflow/SKILL.md` and `.squad/templates/skills/git-workflow/SKILL.md` from git, delete the `*.local-backup` files, then run `squad client sync`.
 - Claude only: Opus 5.6 for the coordinator and Lead, Sonnet 5.6 for developers and testers, Haiku for the Scribe and documentation. `CLAUDE.md` and `.claude/settings.json` hold these.
 - `.github/copilot-instructions.md` holds the rules both clients share; `CLAUDE.md` imports it.
 - Claude's skills are generated from `.squad/templates/skills/`. Change `git-workflow` there and in `.github/skills/` together, then run `squad client sync`.
 
 ### 2026-12-27: Only dev and main
 **By:** swigerb (recorded by Claude)
-**What:** Development lands on `dev` and reaches `main` only through a reviewed pull request. Agents may merge into `dev` after checks and an independent review pass. This replaces "Branch from `origin/main`" and the per-member worktrees and branches in "Sessions and pull requests" of 2026-12-23. The rules are in `.github/copilot-instructions.md`.
+**What:** Development lands on `dev` and reaches `main` only through a reviewed pull request. Agents may merge into `dev` after checks and an independent review pass. This replaces the branch, worktree, pull request and merge rules in "Sessions and pull requests" of 2026-12-23; its rule on the noreply commit address still applies. The rules are in `.github/copilot-instructions.md`.
