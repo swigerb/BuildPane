@@ -30,15 +30,17 @@ An agent may merge a pull request into `dev` when all of these hold:
    outstanding findings. A new commit needs a new review.
 3. The merge is pinned to the reviewed commit SHA.
 
-A pull request from `dev` to `main` needs the same, and the owner merges it. GitHub enforces
-this on `main`: the CI builds and the `independent-review` commit status must be successful.
-Whoever reviewed the commit records the result on it, and never before the review is done:
+A pull request from `dev` to `main` needs the same, and the owner merges it with a merge commit.
+The `main` ruleset requires the CI builds and the `independent-review` status, which
+`.github/workflows/review-gate.yml` sets from a pull request review of the exact head commit.
+GitHub doesn't let an author approve their own pull request, so the reviewer submits a comment
+review whose first line is `Independent review: passed` or `Independent review: findings`, and
+never before the review is done:
 
 ```sh
-gh api repos/swigerb/BuildPane/statuses/<reviewed-sha> -f state=success \
-  -f context=independent-review -f description="<reviewer>: no findings" -f target_url="<review-url>"
+gh api repos/swigerb/BuildPane/pulls/<number>/reviews -f event=COMMENT \
+  -f commit_id=<reviewed-sha> -F body=@review.md
 ```
 
-Use `state=failure` when there are findings. Do not bypass the `main` rules; only the owner may.
-Say in the pull request what was validated and what was not. Release tags, package publishing,
-and repository settings stay with the owner.
+Do not bypass the `main` rules; only the owner may. Say in the pull request what was validated
+and what was not. Release tags, package publishing, and repository settings stay with the owner.
