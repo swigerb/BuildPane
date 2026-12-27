@@ -14,6 +14,7 @@ public static class ConfigValidator
         if (config.Runners is null) return ["Runners are required."];
         if (config.Hooks is null) errors.Add("Hooks are required.");
         if (config.Notifications is null) errors.Add("Notifications must be an object.");
+        if (config.Mcp is null) errors.Add("Mcp must be an object.");
         if (config.Settings.LowDiskThresholdGigabytes < 0) errors.Add("Low disk threshold must not be negative.");
         if (config.Settings.MetricsIntervalSeconds < 1) errors.Add("Metrics interval must be positive.");
         if (config.Settings.LogBufferLines < 1) errors.Add("Log buffer must be positive.");

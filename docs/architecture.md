@@ -303,6 +303,16 @@ An unknown enum value cannot be ignored: it makes the whole frame unreadable. `h
 - **Jobs do not inherit your tokens.** `GH_TOKEN`, `GITHUB_TOKEN` and `ACTIONS_RUNNER_INPUT_*` are removed from the listener's environment.
 - **Hook events are untrusted input.** Jobs run as the same user and can write to the queue. Events are limited to 64 KiB, validated, and used only for display and history.
 
+## AI assistants
+
+`buildpane mcp` is a Model Context Protocol server built on `ModelContextProtocol.Core`. One assistant starts it as a child process and talks to it over standard input and output; closing standard input ends it. While it runs, `Console` output goes to standard error, so standard output carries protocol messages only.
+
+- **Same documents.** Read tools return what the matching command prints with `--json`; `JsonOutput` builds both. `get_current_job` returns the active jobs in the shape of `currentJob`, and `get_recent_output` a list of the entries that `watch --json` streams.
+- **Another client of the daemon.** Each call that needs live data attaches, reads or sends one command, and detaches. Calls run one at a time, because the daemon accepts few clients. Without a daemon, history, statistics and status still work, and the other tools explain how to start one.
+- **Actions are opt-in.** Without `mcp.allowActions` in `config.json` the action tools are not listed. The setting is read again on every action, so turning it off works at once; turning it on takes a reconnect. `cancel_job` needs the id of the job, so an assistant cannot cancel a job that it has not seen.
+- **Redacted and limited.** Every text in a result passes through `ISecretRedactor` again and loses its control characters. A result is at most 48 KiB: long texts are shortened first, then the longest lists lose their oldest entries, and a second text block says what is missing.
+- **Untrusted text.** The server instructions and tool descriptions tell the assistant to treat job names, branches and output as data. That is advice to a model, not a barrier.
+
 ## Minutes saved
 
 ```text

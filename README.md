@@ -55,6 +55,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
 | `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts focused on the failure; a run ID shows all matching jobs | Yes |
 | `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | No |
+| `buildpane mcp` | Serve AI assistants through the Model Context Protocol; see [AI assistants](#ai-assistants) | No |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
@@ -95,6 +96,19 @@ If `buildpane runner remove <runner>` cannot delete the installation folder, clo
 Stop the runner first. If it is installed as a service, the error shows the commands that remove the service; the registration is kept. BuildPane never opens the runner's credential files. Your job hooks keep running, and a running daemon or dashboard starts the runner without a restart. The folder's path must not contain spaces.
 
 `buildpane runner remove` unregisters an imported runner like any other, but leaves its folder in place. Use `--local-only` to keep the registration as well.
+
+## AI assistants
+
+`buildpane mcp` lets an AI assistant look at your runners through the [Model Context Protocol](https://modelcontextprotocol.io). The assistant starts it and talks to it over standard input and output; it opens no network port. Add it to Claude Code or GitHub Copilot CLI:
+
+```sh
+claude mcp add --scope user buildpane -- buildpane mcp
+copilot mcp add buildpane -- buildpane mcp
+```
+
+The assistant can then list runners and read their status, current jobs with steps, recent output, run history, failure details and statistics. Current jobs and live output need the daemon, so run `buildpane start` first.
+
+Tools that change something are off. To let the assistant pause, resume and restart runners, rerun failed jobs and cancel jobs, set `"mcp": { "allowActions": true }` in `config.json` and reconnect. They are marked as changing state, so that the assistant can ask you first. Results are redacted and limited in size, but they are sent to your assistant's provider, and job output is untrusted text that can try to mislead an assistant.
 
 ## Start with your operating system
 

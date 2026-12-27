@@ -44,3 +44,20 @@ jobs:
             & $app $command
             if ($LASTEXITCODE -ne 0) { throw "$command exited with $LASTEXITCODE" }
           }
+          $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path $app).Path, "mcp")
+          $start.RedirectStandardInput = $true
+          $start.RedirectStandardOutput = $true
+          $mcp = [Diagnostics.Process]::Start($start)
+          function Request($message) {
+            $mcp.StandardInput.WriteLine($message)
+            $line = $mcp.StandardOutput.ReadLineAsync()
+            if (-not $line.Wait(30000)) { throw "mcp did not answer" }
+            ($line.Result | ConvertFrom-Json).result
+          }
+          $server = Request '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'
+          if ($server.serverInfo.name -ne "buildpane") { throw "mcp did not introduce itself" }
+          $mcp.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
+          $status = Request '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_status","arguments":{}}}'
+          if (($status.content[0].text | ConvertFrom-Json).daemonRunning -ne $false) { throw "mcp did not return the status" }
+          $mcp.StandardInput.Close()
+          if (-not $mcp.WaitForExit(15000) -or $mcp.ExitCode -ne 0) { throw "mcp did not exit cleanly" }

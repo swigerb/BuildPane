@@ -2,6 +2,7 @@ using BuildPane.Cli.Dashboard;
 using BuildPane.Cli.Commands;
 using BuildPane.Cli.Doctor;
 using BuildPane.Cli.Doctor.Checks;
+using BuildPane.Cli.Mcp;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Configuration;
 using BuildPane.Core.History;
@@ -47,6 +48,8 @@ public static class ServiceRegistration
             sp.GetRequiredService<IConfigStore>(), sp.GetRequiredService<IRunHistoryStore>(), token), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<BrowserLauncher>(sp => new(sp.GetRequiredService<IProcessRunner>()));
         services.AddSingleton<BuildsAccess>();
+        services.AddSingleton<StatusReader>();
+        services.AddSingleton<McpTools>();
         services.AddSingleton<IRunnerDownloader, RunnerDownloader>();
         services.AddSingleton<IRunnerRegistrar, RunnerRegistrar>();
         services.AddSingleton<IHookManager, HookManager>();
