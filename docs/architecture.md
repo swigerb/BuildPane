@@ -155,6 +155,26 @@ Redirected output does not affect either mechanism. `Process.Signal` cannot be u
 | second Ctrl+C, `buildpane stop --force`, `SIGTERM`, session end | cancel jobs |
 | `Q` or Ctrl+C while attached | detach; nothing stops |
 
+### Following the configuration
+
+The supervising process reads `config.json` every second and makes its runners match it. All of this is driven by the file, so it works the same for a daemon and a local `watch`, and other runners are not touched.
+
+| Change | Effect |
+| --- | --- |
+| Runner added, or `enabled` set to `true` | hooks are refreshed and the runner starts |
+| `enabled` set to `false`, or the runner deleted from the file | drain, then the runner leaves the dashboard |
+| `paused` changed | see [States](#states) |
+| Name, target, folder, labels or another setting changed | drain, then start again with the new settings |
+| `removing` set by `runner remove` | drain, or cancel the job with `--force`, then the runner leaves the dashboard |
+| `id` changed | the old runner drains, then the new one starts in the same folder |
+| Changed back while the runner drains | the job finishes, then the runner starts again |
+
+If the file is invalid or missing, the problem is logged once and the current runners stay as they are.
+
+`runner remove` first checks that it can get a removal token. It then sets `removing` on the runner and waits for its lock, which the supervisor releases when the listener has exited, before it unregisters and deletes anything. If unregistering fails or the command is interrupted, it clears `removing` and the supervisor starts the runner again. If the command is killed, `removing` stays set, so the runner is not started; the supervisor logs this at its next start, and running `runner remove` again finishes the removal. `runner list` shows such a runner as `Removing`.
+
+Changes are not followed while the supervising process itself is stopping: `runner remove --force` then waits for the drain, and `buildpane stop --force` cancels the jobs.
+
 ### Ephemeral runners
 
 An ephemeral runner deletes its registration after one job, so every cycle needs a new token. BuildPane requests it from `gh` immediately before registering. If `gh` is missing, signed out or lacks permission, the runner enters `NeedsRegistration` with instructions and is not retried in a loop. Setup warns about this in advance. A manually entered token covers only the first registration.

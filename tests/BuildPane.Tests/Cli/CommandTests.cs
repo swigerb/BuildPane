@@ -209,6 +209,32 @@ public sealed class CommandTests
         Assert.Contains(StopMode.CancelJobs, fleet.Stops);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Runner_remove_explains_the_wait_and_force_cancels_the_job(bool force)
+    {
+        using var setup = new Setup();
+        string[] arguments = force ? ["runner", "remove", "configured", "--force"] : ["runner", "remove", "configured"];
+        Assert.Equal(0, (await setup.Tester.RunAsync(arguments, TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(force ? StopMode.CancelJobs : StopMode.Drain, setup.Manager.RemovalMode);
+        Assert.Contains(force ? "canceling its active job" : "an active job finishes first", setup.Console.Output);
+        Assert.Contains("Removed configured.", setup.Console.Output);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Runner_add_says_when_a_running_instance_picks_the_runner_up(bool running)
+    {
+        using var setup = new Setup();
+        setup.GitHub.Visibility = RepositoryVisibility.Private;
+        setup.Lock.Held = running;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "add", "--name", "demo", "--repo", "owner/repo"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(running, setup.Console.Output.Contains("starts the new runner within a few seconds", StringComparison.Ordinal));
+        Assert.DoesNotContain("restart", setup.Console.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task Runner_commands_and_startup_are_wired_to_fakes()
     {
@@ -898,6 +924,7 @@ public sealed class CommandTests
         internal AddRunnerRequest? Request { get; private set; }
         internal string? Updated { get; private set; }
         internal bool LocalOnly { get; private set; }
+        internal StopMode? RemovalMode { get; private set; }
         public Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             Request = request;
@@ -905,8 +932,8 @@ public sealed class CommandTests
                 Labels = request.Labels, RunnerGroup = request.RunnerGroup },
                 "1.0", new(HookInstallState.Installed)));
         }
-        public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, CancellationToken cancellationToken = default)
-        { LocalOnly = localOnly; return Task.CompletedTask; }
+        public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, StopMode mode = StopMode.Drain, Action? waiting = null, CancellationToken cancellationToken = default)
+        { LocalOnly = localOnly; RemovalMode = mode; waiting?.Invoke(); return Task.CompletedTask; }
         public Task<string> UpdateAsync(string runnerId, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
         { Updated = runnerId; return Task.FromResult("1.0"); }
     }
@@ -1026,7 +1053,8 @@ public sealed class CommandTests
         public IDisposable? TryAcquire() => Available ? new Lease() : null;
         public IDisposable? TryAcquireRunner(RunnerProfile profile) => RunnerAvailable ? new Lease() : null;
         public IDisposable? TryAcquireCleaning(RunnerProfile profile) => new Lease();
-        public bool IsHeld() => false;
+        internal bool Held { get; set; }
+        public bool IsHeld() => Held;
         private sealed class Lease : IDisposable { public void Dispose() { } }
     }
 

@@ -62,6 +62,8 @@ Stored runs omit `steps` from `history --json`, `logs --json` and `status --json
 
 Use `buildpane watch --notify` for terminal notifications when jobs finish. Set `notifications.onFailure` or `notifications.onComplete` to `true` in `config.json` to enable them by default; both are off initially. They are never emitted in plain text, JSON or redirected output. `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
+A running daemon or dashboard picks up runners that you add or remove within a few seconds, without a restart. Setting `enabled` to `false` on a runner in `config.json` stops it after its job and hides it without unregistering it; `true` brings it back. If `config.json` cannot be read, BuildPane reports it and keeps the current runners.
+
 The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `4` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R` and `D` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners that need attention. Each tab keeps its selection and scroll position.
 
 **Builds** lists recent, queued and running GitHub Actions runs for the repositories of your runners, including jobs on GitHub-hosted runners. `Enter` opens a run with its jobs, steps and runners; on a job, `Enter` shows the live output when a local runner has it, and otherwise opens its log in the browser. `O` opens the run in the browser, `X` reruns failed jobs and `C` cancels the run; both ask first. To add repositories, list them in `config.json`, as `owner/repo` or `host/owner/repo`:
@@ -80,7 +82,7 @@ The active job shows known steps, elapsed time and a historical average when ava
 
 `doctor` allows up to 15 seconds to measure `_work` and warns if the measurement times out or the folders are missing or unreadable. `status` keeps its fallback scan short.
 
-If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry. Use `--local-only` to remove local configuration without unregistering from GitHub.
+If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry. A runner that BuildPane is supervising finishes its job first; `--force` cancels the job. Use `--local-only` to remove local configuration without unregistering from GitHub.
 
 ## Start with your operating system
 

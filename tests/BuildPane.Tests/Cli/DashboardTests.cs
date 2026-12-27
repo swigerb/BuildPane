@@ -446,6 +446,19 @@ public sealed class DashboardTests
         Assert.Contains(" > runner-01", output);
     }
 
+    [Fact]
+    public void Focus_returns_to_all_runners_when_the_focused_runner_is_removed()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        var view = new DashboardViewState();
+        view.CycleRunner(snapshot);
+        string focused = view.FocusedRunnerId!;
+        view.SyncRunners(snapshot);
+        Assert.Equal(focused, view.FocusedRunnerId);
+        view.SyncRunners(snapshot with { Runners = snapshot.Runners.Where(runner => runner.RunnerId != focused).ToArray() });
+        Assert.Null(view.FocusedRunnerId);
+    }
+
     [Theory]
     [InlineData(100, 30)]
     [InlineData(120, 30)]

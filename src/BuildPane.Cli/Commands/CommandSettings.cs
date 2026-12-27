@@ -144,6 +144,10 @@ public sealed class RunnerRemoveSettings : RunnerIdSettings
     [Description("Remove local configuration without contacting GitHub.")]
     public bool LocalOnly { get; init; }
 
+    [CommandOption("--force")]
+    [Description("Cancel an active job instead of waiting for it.")]
+    public bool Force { get; init; }
+
     [CommandOption("--token-stdin|--removal-token-stdin")]
     [Description("Read a removal token from standard input.")]
     public bool TokenStdin { get; init; }
