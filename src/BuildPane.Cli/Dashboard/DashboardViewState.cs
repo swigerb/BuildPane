@@ -121,9 +121,17 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         return Math.Clamp(runnerIndex, 0, Math.Max(0, snapshot.Runners.Count - 1));
     }
 
-    /// <summary>Keeps the selection on the same runner, or on its neighbor once that runner is gone.</summary>
+    /// <summary>
+    /// Keeps the selection on the same runner, or on its neighbor once that runner is gone.
+    /// Overview shows all runners again when its focused runner is gone.
+    /// </summary>
     public void SyncRunners(DashboardSnapshot snapshot)
     {
+        if (overviewFocus is not null && snapshot.Runners.All(runner => runner.RunnerId != overviewFocus))
+        {
+            overviewFocus = null;
+            if (Tab != DashboardTab.Runners) Logs.SetRunner(null);
+        }
         if (Tab != DashboardTab.Runners || snapshot.Runners.Count == 0) return;
         runnerIndex = RunnerIndexFor(snapshot);
         runnerSelection = snapshot.Runners[runnerIndex].RunnerId;

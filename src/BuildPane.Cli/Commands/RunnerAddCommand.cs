@@ -4,14 +4,14 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class RunnerAddCommand(CommandOutput outputService, IRunnerManager manager, IGitHubClient github, IAppPaths paths, IConfigStore config) : BuildPaneCommand<AddSettings>(outputService)
+public sealed class RunnerAddCommand(CommandOutput outputService, IRunnerManager manager, IGitHubClient github, IAppPaths paths, IConfigStore config, ISupervisorLock supervisorLock) : BuildPaneCommand<AddSettings>(outputService)
 {
     protected override async Task<int> RunAsync(AddSettings settings, CancellationToken cancellationToken)
     {
         var request = await RegistrationInput.RequestAsync(Output, settings, github, paths, config, false, cancellationToken);
         var result = await RegistrationInput.ProgressAsync(Output, progress => manager.AddAsync(request, progress, cancellationToken));
         Output.Line($"Added {result.Profile.Name} ({result.Profile.Id}), runner {result.RunnerVersion}.");
-        Output.Line("If a daemon is already running, restart it to load the new runner.");
+        if (supervisorLock.IsHeld()) Output.Line("BuildPane is already running and starts the new runner within a few seconds.");
         if (result.Hooks.Message is not null) Output.ErrorLine(result.Hooks.Message);
         RegistrationInput.WorkflowHint(Output, result.Profile);
         return 0;

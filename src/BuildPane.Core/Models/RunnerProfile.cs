@@ -43,4 +43,10 @@ public sealed record RunnerProfile
     /// so that it survives a reboot and can be changed while nothing is supervising.
     /// </summary>
     public bool Paused { get; init; }
+
+    /// <summary>
+    /// Set while <c>runner remove</c> waits for a supervisor to let go of the runner, and says what to do with its job.
+    /// The runner is not started while this is set.
+    /// </summary>
+    public StopMode? Removing { get; init; }
 }

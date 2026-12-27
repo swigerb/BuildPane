@@ -130,7 +130,7 @@ public sealed class CommandRevisionTests
             if (Report) { progress?.Report(new(ProvisioningStage.Downloading, new(4, 8))); await Task.Delay(300, cancellationToken); }
             return new ProvisioningResult(new() { Id = request.Name, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = "safe" }, "1", new(HookInstallState.Installed));
         }
-        public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, StopMode mode = StopMode.Drain, Action? waiting = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<string> UpdateAsync(string runnerId, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             if (Report) progress?.Report(new(ProvisioningStage.Downloading, new(4, 8)));

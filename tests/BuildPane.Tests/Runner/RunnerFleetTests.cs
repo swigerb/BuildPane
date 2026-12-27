@@ -99,6 +99,14 @@ public sealed class RunnerFleetTests
             RunnerState untouched = fleet.States.Single(state => state.RunnerId == other);
             Assert.Equal((RunnerStatus.Busy, otherJob), (untouched.Status, untouched.CurrentJob!.Id));
             Assert.Equal(0, children[1].Interrupts);
+
+            // A disabled runner drains; canceling its job lets it leave at once, without another start.
+            await config.UpdateAsync(value => value with { Runners = [.. value.Runners.Select(runner => runner.Id == other ? runner with { Enabled = false } : runner)] }, token);
+            await RunnerSupervisorTests.UntilAsync(() => fleet.States.Single(state => state.RunnerId == other).Status == RunnerStatus.Draining);
+            Assert.True((await fleet.CancelJobAsync(other, otherJob, token)).Accepted);
+            await RunnerSupervisorTests.UntilAsync(() => fleet.States.All(state => state.RunnerId != other));
+            Assert.Equal(1, children[1].Interrupts);
+            Assert.Equal(RunnerStatus.Listening, Assert.Single(fleet.States).Status);
             await fleet.StopAsync(StopMode.CancelJobs, token);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }

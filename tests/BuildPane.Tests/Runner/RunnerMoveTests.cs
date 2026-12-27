@@ -24,7 +24,7 @@ public sealed class RunnerMoveTests
             string install = Path.Combine(paths.RunnersDirectory, "demo");
             Assert.True(Directory.Exists(install));
             Assert.True(File.Exists(Path.Combine(paths.StateDirectory, "demo.owned")));
-            await manager.RemoveAsync("demo", null, true, TestContext.Current.CancellationToken);
+            await manager.RemoveAsync("demo", null, true, cancellationToken: TestContext.Current.CancellationToken);
             Assert.False(Directory.Exists(install));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
