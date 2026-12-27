@@ -733,6 +733,9 @@ public sealed class DashboardTests
         view.CycleRunner(snapshot);
         DashboardSnapshot replaced = snapshot with { Runners = [snapshot.Runners[0], snapshot.Runners[1] with { RunnerId = "third" }] };
         Assert.Empty(new HotkeyController(new FakeKeys('d')).Poll(replaced, view));
+        Assert.Null(view.FocusedRunnerId);
+        view.CycleRunner(snapshot);
+        view.CycleRunner(snapshot);
         DashboardCommand pause = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
         Assert.Equal(DashboardCommandKind.PauseRunner, pause.Kind);
         Assert.Equal("second", pause.RunnerId);

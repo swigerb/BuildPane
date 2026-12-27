@@ -9,6 +9,16 @@ namespace BuildPane.Cli.Commands;
 
 internal static class RegistrationInput
 {
+    private const string PublicWarning = "SECURITY WARNING: public repositories let anyone who can open a pull request execute workflows on this machine with your permissions. Use a dedicated, isolated machine.";
+    private const string OrganizationWarning = "Organization registration can receive jobs from repositories in that organization. Use only organizations you trust.";
+
+    /// <summary>For a runner that is registered already, so there is nothing to confirm.</summary>
+    internal static async Task WarnAsync(CommandOutput output, RegistrationTarget registration, IGitHubClient github, CancellationToken cancellationToken)
+    {
+        if (registration.Scope == RunnerScope.Organization) output.ErrorLine(OrganizationWarning);
+        else if (await github.GetVisibilityAsync(registration.Target, registration.GitHubUrl, cancellationToken) == RepositoryVisibility.Public) output.ErrorLine(PublicWarning);
+    }
+
     internal static void WorkflowHint(CommandOutput output, RunnerProfile runner)
     {
         string labels = string.Join(", ", RunnerLabels.Effective(runner.Labels).Select(Quote));
@@ -68,19 +78,18 @@ internal static class RegistrationInput
             var visibility = await github.GetVisibilityAsync(target, settings.GitHubUrl, cancellationToken);
             if (visibility == RepositoryVisibility.Public)
             {
-                const string warning = "SECURITY WARNING: public repositories let anyone who can open a pull request execute workflows on this machine with your permissions. Use a dedicated, isolated machine.";
                 if (!settings.AllowPublic)
                 {
-                    if (!interactive) throw new BuildPaneException(warning + " Pass --allow-public to explicitly confirm.");
-                    if (!await output.Console.ConfirmAsync(warning + " Continue?", false, cancellationToken))
+                    if (!interactive) throw new BuildPaneException(PublicWarning + " Pass --allow-public to explicitly confirm.");
+                    if (!await output.Console.ConfirmAsync(PublicWarning + " Continue?", false, cancellationToken))
                         throw new BuildPaneException("Public repository registration was not confirmed.");
                 }
-                else output.ErrorLine(warning);
+                else output.ErrorLine(PublicWarning);
             }
             else if (visibility == RepositoryVisibility.Unknown)
                 output.ErrorLine("Repository visibility is unknown. Use a private repository you trust; public repositories can execute untrusted code on this machine.");
         }
-        else output.ErrorLine("Organization registration can receive jobs from repositories in that organization. Use only organizations you trust.");
+        else output.ErrorLine(OrganizationWarning);
         bool ephemeral = settings.Ephemeral;
         if (wizard && interactive && !ephemeral)
             ephemeral = await output.Console.ConfirmAsync("Recycle this runner after one job (ephemeral)? Unattended recycling requires authenticated gh.", false, cancellationToken);
