@@ -66,6 +66,13 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         return true;
     }
 
+    public async Task<DashboardCommandResult> CancelJobAsync(string runnerId, Guid? jobId = null, CancellationToken cancellationToken = default)
+    {
+        // Also while the runner is leaving: its job still runs, and canceling it lets the runner go sooner.
+        RunnerSupervisor? runner = Find(runnerId)?.Supervisor;
+        return runner is null ? new(false, "Unknown runner.") : await runner.CancelJobAsync(jobId, cancellationToken);
+    }
+
     public async Task<bool> SetPausedAsync(string runnerId, bool paused, CancellationToken cancellationToken = default)
     {
         await applyGate.WaitAsync(cancellationToken);

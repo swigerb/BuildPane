@@ -5,6 +5,8 @@ namespace BuildPane.Runner.Supervision;
 
 public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers multipliers, SupervisorServices services) : IRunnerSupervisor
 {
+    // Longer than for a stop: a killed listener leaves its session open on GitHub, which can block the next start.
+    private static readonly TimeSpan CancelTimeout = TimeSpan.FromSeconds(60);
     private readonly object gate = new();
     private RunnerState state = new() { RunnerId = profile.Id, Name = profile.Name, Target = profile.Target, Status = profile.Paused ? RunnerStatus.Paused : RunnerStatus.Stopped, ChangedAt = services.Time.GetUtcNow(), Labels = profile.Labels, Ephemeral = profile.Ephemeral };
     private Task? loop;
@@ -17,6 +19,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private bool lockHeld;
     private bool restart;
     private bool jobFinished;
+    // The job being canceled; kept until the interrupted listener has exited.
+    private Guid? cancelingJob;
     private bool registrationLost;
     private int failures;
     private DateTimeOffset? healthy;
@@ -94,7 +98,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             stopping = true;
             restart = false;
             if (state.Status is RunnerStatus.Stopped or RunnerStatus.Paused && (loop is null || loop.IsCompleted)) return;
-            if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null && mode == StopMode.Drain) { Set(RunnerStatus.Draining); }
+            if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null && mode == StopMode.Drain) { Set(cancelingJob is null ? RunnerStatus.Draining : RunnerStatus.Stopping); }
             else if (state.Status == RunnerStatus.Draining && mode == StopMode.CancelJobs) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (!registering || mode == StopMode.CancelJobs && !finishRegistration) lifetime?.Cancel();
@@ -113,7 +117,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         Task start;
         lock (gate)
         {
-            if (stopping || paused) return;
+            // A canceled job already ends in a restart.
+            if (stopping || paused || cancelingJob is not null) return;
             if (state.Status is RunnerStatus.Faulted or RunnerStatus.NeedsRegistration or RunnerStatus.BackingOff or RunnerStatus.Updating)
             {
                 if (loop is not null && !loop.IsCompleted) { restart = true; lifetime?.Cancel(); return; }
@@ -130,6 +135,25 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             start = StartAsync(cancellationToken);
         }
         await start;
+    }
+
+    public Task<DashboardCommandResult> CancelJobAsync(Guid? jobId = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        string name;
+        lock (gate)
+        {
+            if (state.CurrentJob is not { CompletedAt: null } job || process is null)
+                return Task.FromResult(new DashboardCommandResult(false, jobId is null ? "The runner has no active job." : "That job has already finished."));
+            if (jobId is not null && job.Id != jobId) return Task.FromResult(new DashboardCommandResult(false, "That job has already finished; the runner is on another one."));
+            if (cancelingJob is not null) return Task.FromResult(new DashboardCommandResult(true, "The job is already being canceled."));
+            cancelingJob = job.Id;
+            name = job.JobName;
+            Set(RunnerStatus.Stopping, "Canceling the active job.");
+            Interrupt(CancelTimeout);
+        }
+        services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Warning, "Canceling job on request: " + name);
+        return Task.FromResult(new DashboardCommandResult(true));
     }
 
     public async Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default)
@@ -152,7 +176,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             if (paused)
             {
                 restart = false;
-                if (state.CurrentJob is { CompletedAt: null }) Set(RunnerStatus.Draining);
+                if (state.CurrentJob is { CompletedAt: null }) Set(cancelingJob is null ? RunnerStatus.Draining : RunnerStatus.Stopping);
                 else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
                 else if (loop is not null && !loop.IsCompleted)
                 {
@@ -163,7 +187,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             }
             else if (state.CurrentJob is { CompletedAt: null })
             {
-                Set(RunnerStatus.Busy);
+                Set(cancelingJob is null ? RunnerStatus.Busy : RunnerStatus.Stopping);
             }
             else if (loop is not null && !loop.IsCompleted)
             {
@@ -255,12 +279,23 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     lock (gate) process = null;
                     await child.DisposeAsync();
                 }
+                bool canceled;
                 lock (gate)
                 {
-                    if (state.CurrentJob is { CompletedAt: null } open) Complete(open, workerResult ?? JobResult.Unknown, services.Time.GetUtcNow());
+                    if (state.CurrentJob is { CompletedAt: null } open) Complete(open, cancelingJob is not null && workerResult is not (JobResult.Succeeded or JobResult.SucceededWithIssues) ? JobResult.Canceled : workerResult ?? JobResult.Unknown, services.Time.GetUtcNow());
+                    canceled = cancelingJob is not null;
+                    cancelingJob = null;
+                    // Keeps a pause or resume from canceling the loop while the registration is being removed.
+                    registering = profile.Ephemeral && jobFinished;
+                }
+                if (registering) await RemoveUsedRegistrationAsync();
+                lock (gate)
+                {
+                    registering = false;
                     if (stopping) break;
                     if (paused) break;
-                    if (restart) { restart = false; continue; }
+                    // The interrupt ended the listener as well, so start it again unless its exit needs other handling.
+                    if (restart || canceled && !registrationLost && code is not (3 or 4)) { restart = false; continue; }
                 }
                 if (registrationLost) { Set(RunnerStatus.NeedsRegistration); break; }
                 if (code == 0 && profile.Ephemeral && jobFinished) continue;
@@ -308,6 +343,17 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         }
     }
 
+    /// <summary>
+    /// A listener interrupted during its only job keeps its local configuration. That blocks registering again, and a later
+    /// start would use a registration that GitHub has already dropped, so remove it even when stopping or pausing.
+    /// </summary>
+    private async Task RemoveUsedRegistrationAsync()
+    {
+        try { if (services.Registrar.IsRegistered(profile)) await services.Registrar.UnregisterAsync(profile, null, CancellationToken.None); }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, "Could not remove the used registration: " + services.Redactor.Redact(exception.Message)); }
+    }
+
     private async Task ConsumeAsync(IManagedProcess child, CancellationToken cancellationToken)
     {
         try
@@ -331,7 +377,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             if (signal is RunnerVersionSignal version) { state = state with { RunnerVersion = version.Version }; return; }
             if (signal is RegistrationLostSignal lost) { registrationLost = true; Set(RunnerStatus.NeedsRegistration, services.Redactor.Redact(lost.Message)); return; }
             if (signal is ListeningSignal) { healthy = services.Time.GetUtcNow(); if (state.Status is RunnerStatus.Starting or RunnerStatus.Reconnecting) Set(RunnerStatus.Listening); return; }
-            if (signal is ConnectionLostSignal) { if (state.Status != RunnerStatus.Busy && state.Status != RunnerStatus.Draining) Set(RunnerStatus.Reconnecting); return; }
+            if (signal is ConnectionLostSignal) { if (cancelingJob is null && state.Status != RunnerStatus.Busy && state.Status != RunnerStatus.Draining) Set(RunnerStatus.Reconnecting); return; }
             if (signal is ReconnectedSignal) { if (state.Status == RunnerStatus.Reconnecting) Set(RunnerStatus.Listening); return; }
             if (signal is JobStartedSignal started)
             {
@@ -341,7 +387,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 workerResult = null;
                 JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = profile.Id, JobName = services.Redactor.Redact(started.JobName), StartedAt = signal.Timestamp ?? services.Time.GetUtcNow() };
                 capture = new();
-                state = state with { CurrentJob = job }; Set(RunnerStatus.Busy);
+                state = state with { CurrentJob = job }; Set(cancelingJob is null ? RunnerStatus.Busy : RunnerStatus.Stopping);
                 jobCancellation = new();
                 diagnostics = ObserveDiagnosticsAsync(job, capture, jobCancellation.Token);
                 hookEvents = ObserveHooksAsync(job, capture, jobCancellation.Token);
@@ -350,7 +396,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             if (signal is JobCompletedSignal completed && state.CurrentJob is not null)
             {
                 Complete(state.CurrentJob, completed.Result, signal.Timestamp ?? services.Time.GetUtcNow());
-                if (paused) { Interrupt(); }
+                if (cancelingJob is not null) Set(RunnerStatus.Stopping);
+                else if (paused) { Interrupt(); }
                 else if (restart) { Set(RunnerStatus.Stopping); Interrupt(); }
                 else if (stopping) { Set(RunnerStatus.Stopping); Interrupt(); }
                 else Set(profile.Ephemeral ? RunnerStatus.Recycling : RunnerStatus.Listening);
@@ -525,7 +572,9 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         catch (Exception exception) when (exception is not OutOfMemoryException) { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, services.Redactor.Redact(exception.Message)); }
     }
 
-    private void Interrupt()
+    private void Interrupt() => Interrupt(TimeSpan.FromSeconds(30));
+
+    private void Interrupt(TimeSpan timeout)
     {
         IManagedProcess? child = process;
         if (child is null) return;
@@ -533,9 +582,9 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         {
             bool interrupted = child.Interrupt();
             if (!interrupted && child.Completion.IsCompleted) return;
-            _ = KillAfterTimeoutAsync(child);
+            _ = KillAfterTimeoutAsync(child, timeout);
         }
-        catch (InvalidOperationException) { _ = KillAfterTimeoutAsync(child); }
+        catch (InvalidOperationException) { _ = KillAfterTimeoutAsync(child, timeout); }
     }
 
     private async Task WaitForCleaningAsync(CancellationToken token)
@@ -548,11 +597,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         }
     }
 
-    private async Task KillAfterTimeoutAsync(IManagedProcess child)
+    private async Task KillAfterTimeoutAsync(IManagedProcess child, TimeSpan timeout)
     {
         try
         {
-            await child.Completion.WaitAsync(TimeSpan.FromSeconds(30), services.Time);
+            await child.Completion.WaitAsync(timeout, services.Time);
         }
         catch (TimeoutException) { child.KillTree(); }
     }

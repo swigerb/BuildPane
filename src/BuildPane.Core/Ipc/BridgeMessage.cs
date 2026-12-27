@@ -12,10 +12,13 @@ public static class BridgeProtocol
     /// Raised for additions a peer must know about before they are used, above all new enum values, which an older peer
     /// cannot read. Both sides announce theirs; peers from before revisions existed count as 0.
     /// </summary>
-    public const int Revision = 1;
+    public const int Revision = 2;
 
     /// <summary>First revision with <see cref="RunnerStatus.Paused"/> and the pause and resume commands.</summary>
     public const int PauseRevision = 1;
+
+    /// <summary>First revision with the command that cancels one job.</summary>
+    public const int CancelRevision = 2;
 
     /// <summary>Limits apply to the JSON payload and are checked before it is read.</summary>
     public const int MaxClientFrameBytes = 64 * 1024;
