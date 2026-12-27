@@ -71,7 +71,7 @@ public sealed class DashboardImageTests
                 Assert.Contains("_work: 18 GiB", svg);
             }
             Assert.DoesNotContain("~", svg.Replace("~02:00", "", StringComparison.Ordinal));
-            if (!history) Assert.Contains("+1 more", svg);
+            if (!history) Assert.Contains("+2 more", svg);
             Assert.DoesNotContain("\u001b", svg);
             Assert.Equal("svg", XDocument.Parse(svg).Root!.Name.LocalName);
             if (destination is not null)
