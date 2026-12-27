@@ -35,15 +35,15 @@ public sealed class HotkeyController(IKeyReader keys)
             return null;
         }
         if (DashboardTabs.ForKey(key.KeyChar) is { } tab) { view.SelectTab(tab); return null; }
+        if (view.SelectedRunnerRemoved(snapshot) && char.ToUpperInvariant(key.KeyChar) is ('R' or 'D' or 'C'))
+        {
+            // Never act on another runner that the user has not seen selected yet.
+            view.SyncRunners(snapshot);
+            view.SetNotice("The selected runner was removed.");
+            return null;
+        }
         if (view.Tab == DashboardTab.Runners)
         {
-            if (view.SelectedRunnerRemoved(snapshot) && char.ToUpperInvariant(key.KeyChar) is ('R' or 'D' or 'C'))
-            {
-                // Never act on a neighbor that the user has not seen selected yet.
-                view.SyncRunners(snapshot);
-                view.SetNotice("The selected runner was removed.");
-                return null;
-            }
             view.SyncRunners(snapshot);
             switch (key.Key)
             {

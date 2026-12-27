@@ -122,6 +122,23 @@ public sealed class DashboardTabsTests
         Press(view, none, 'n');
     }
 
+    [Theory]
+    [InlineData('r')]
+    [InlineData('d')]
+    public void Overview_hotkeys_do_not_fall_back_to_the_last_runner_when_the_focused_one_was_just_removed(char key)
+    {
+        DashboardSnapshot snapshot = Snapshot(2);
+        var view = new DashboardViewState();
+        Press(view, snapshot, 'n');
+        DashboardSnapshot left = snapshot with { Runners = [snapshot.Runners[1]] };
+        Assert.Null(Press(view, left, key));
+        Assert.Contains("was removed", view.Notice);
+        Assert.Equal("runner-01", Press(view, left, key)?.RunnerId);
+        Press(view, snapshot, 'n');
+        Assert.Null(Press(view, left, 'c'));
+        Assert.Null(view.CancelRequest);
+    }
+
     [Fact]
     public void Removing_the_runner_focused_on_overview_keeps_the_runners_selection()
     {

@@ -4,8 +4,12 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Runner.Hooks;
 
-public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConfigStore? config = null) : IHookManager
+public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConfigStore? config = null, Func<string, string?>? environment = null) : IHookManager
 {
+    // A job inherits the hooks of the runner that runs it, which are not this runner's.
+    private readonly Func<string, string?> environment = environment ??
+        (name => Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" ? null : Environment.GetEnvironmentVariable(name));
+
     public async Task<HookStatus> InstallAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
     {
         bool ignore = await IgnoreAsync(cancellationToken);
@@ -43,7 +47,15 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConf
         string? started = RunnerEnvFile.Get(lines, RunnerEnvFile.Started), completed = RunnerEnvFile.Get(lines, RunnerEnvFile.Completed);
         string saved = State(profile);
         if (File.Exists(saved)) (started, completed) = ReadSaved(saved);
-        else WriteSaved(saved, started, completed);
+        else
+        {
+            // The runner prefers .env to its environment, so the entries written below would hide hooks that are set there.
+            string? inheritedStart = started is null ? Inherited(RunnerEnvFile.Started) : null;
+            string? inheritedEnd = completed is null ? Inherited(RunnerEnvFile.Completed) : null;
+            started ??= inheritedStart;
+            completed ??= inheritedEnd;
+            WriteSaved(saved, started, completed, inheritedStart is not null, inheritedEnd is not null);
+        }
         string startScript = Path.Combine(directory, "job-started" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
         string endScript = Path.Combine(directory, "job-completed" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
         await WriteScriptAsync(startScript, HookScripts.Script(profile, queue, HookEventKind.JobStarted, started, ignore), cancellationToken);
@@ -56,7 +68,8 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConf
         lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Started, startScript);
         lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Completed, endScript);
         await RunnerEnvFile.WriteAsync(profile.InstallDirectory, lines, cancellationToken);
-        return new(HookInstallState.Installed, started is not null || completed is not null, Policy(started is not null || completed is not null, ignore));
+        bool chained = !string.IsNullOrEmpty(started) || !string.IsNullOrEmpty(completed);
+        return new(HookInstallState.Installed, chained, Policy(chained, ignore));
     }
 
     public async Task<HookStatus> RefreshAsync(RunnerProfile profile, CancellationToken cancellationToken = default)
@@ -85,18 +98,23 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConf
     {
         string saved = State(profile);
         string? oldStart = null, oldEnd = null;
+        bool startInherited = false, endInherited = false;
         if (File.Exists(saved))
         {
-            (string? started, string? completed) = ReadSaved(saved);
-            oldStart = started; oldEnd = completed;
+            (oldStart, oldEnd) = ReadSaved(saved);
+            (startInherited, endInherited) = ReadInherited(saved);
+        }
+        // Also without saved hooks, because .env must not keep pointing at scripts that are deleted below.
+        if (Directory.Exists(profile.InstallDirectory))
+        {
             string[] lines = RunnerEnvFile.Read(profile.InstallDirectory);
             string startScript = Path.Combine(paths.HooksDirectory, profile.Id, "job-started" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
             string endScript = Path.Combine(paths.HooksDirectory, profile.Id, "job-completed" + (OperatingSystem.IsWindows() ? ".ps1" : ".sh"));
-            if (RunnerEnvFile.Get(lines, RunnerEnvFile.Started) == startScript) lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Started, started);
-            if (RunnerEnvFile.Get(lines, RunnerEnvFile.Completed) == endScript) lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Completed, completed);
-            if (Directory.Exists(profile.InstallDirectory)) await RunnerEnvFile.WriteAsync(profile.InstallDirectory, lines, cancellationToken);
-            File.Delete(saved);
+            if (RunnerEnvFile.Get(lines, RunnerEnvFile.Started) == startScript) lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Started, startInherited ? null : oldStart);
+            if (RunnerEnvFile.Get(lines, RunnerEnvFile.Completed) == endScript) lines = RunnerEnvFile.Replace(lines, RunnerEnvFile.Completed, endInherited ? null : oldEnd);
+            if (!lines.SequenceEqual(RunnerEnvFile.Read(profile.InstallDirectory))) await RunnerEnvFile.WriteAsync(profile.InstallDirectory, lines, cancellationToken);
         }
+        if (File.Exists(saved)) File.Delete(saved);
         string directory = Path.Combine(paths.HooksDirectory, profile.Id);
         if (Directory.Exists(directory))
         {
@@ -121,7 +139,7 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConf
         if (started != startScript || completed != endScript)
             return new(File.Exists(saved) ? HookInstallState.Overridden : HookInstallState.NotInstalled);
         (string? oldStart, string? oldEnd) = File.Exists(saved) ? ReadSaved(saved) : (null, null);
-        bool chained = oldStart is not null || oldEnd is not null;
+        bool chained = !string.IsNullOrEmpty(oldStart) || !string.IsNullOrEmpty(oldEnd);
         if (!File.Exists(startScript) || !File.Exists(endScript)) return new(HookInstallState.Damaged, chained);
         string queue = Path.Combine(paths.EventsDirectory, profile.Id);
         bool ignore = await IgnoreAsync(cancellationToken);
@@ -133,6 +151,8 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConf
             return new(HookInstallState.Outdated, chained, ("BuildPane-owned hook scripts are outdated and will be refreshed before supervision starts. " + Policy(chained, ignore)).TrimEnd());
         return new(HookInstallState.Installed, chained, Policy(chained, ignore));
     }
+
+    private string? Inherited(string name) => environment(name) is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;
 
     private async Task<bool> IgnoreAsync(CancellationToken cancellationToken) =>
         config is not null && (await config.LoadAsync(cancellationToken)).Hooks.IgnoreChainedHookExitCode;
@@ -162,5 +182,7 @@ public sealed class HookManager(IAppPaths paths, IProcessRunner processes, IConf
 
     private string State(RunnerProfile profile) => Path.Combine(paths.StateDirectory, profile.Id + ".hooks.json");
     private static (string?, string?) ReadSaved(string path) { string[] data = JsonSerializer.Deserialize<string?[]>(File.ReadAllText(path))!; return (data[0], data[1]); }
-    private static void WriteSaved(string path, string? started, string? completed) { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, JsonSerializer.Serialize(new[] { started, completed })); }
+    private static (bool, bool) ReadInherited(string path) { string[] data = JsonSerializer.Deserialize<string?[]>(File.ReadAllText(path))!; return data.Length < 4 ? (false, false) : (data[2] is not null, data[3] is not null); }
+    // The last two entries tell which hooks came from the environment and don't belong in .env. Older versions ignore them.
+    private static void WriteSaved(string path, string? started, string? completed, bool startInherited, bool endInherited) { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, JsonSerializer.Serialize(new[] { started, completed, startInherited ? "environment" : null, endInherited ? "environment" : null })); }
 }

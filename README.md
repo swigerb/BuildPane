@@ -42,6 +42,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane` / `buildpane watch` | Open the dashboard; attach to a daemon if one is running | Yes (`watch`; the default command also accepts it) |
 | `buildpane init` | Set up a runner interactively | No |
 | `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | No |
+| `buildpane runner import <folder>` | Take over a runner that is already installed and registered | No |
 | `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | No |
 | `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | No |
 | `buildpane runner list` | List configured runners | Yes |
@@ -77,6 +78,14 @@ The active job shows known steps, elapsed time and a historical average when ava
 `doctor` allows up to 15 seconds to measure `_work` and warns if the measurement times out or the folders are missing or unreadable. `status` keeps its fallback scan short.
 
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry. A runner that BuildPane is supervising finishes its job first; `--force` cancels the job. Use `--local-only` to remove local configuration without unregistering from GitHub.
+
+### Take over an existing runner
+
+`buildpane runner import <folder>` adds a runner that you already installed and registered, without registering it again. BuildPane reads its name, repository or organization, runner group and work directory from the runner's settings, and its custom labels from GitHub through `gh`. It asks for what it cannot read; without a terminal, the error names the options to pass, such as `--labels`.
+
+Stop the runner first. If it is installed as a service, the error shows the commands that remove the service; the registration is kept. BuildPane never opens the runner's credential files. Your job hooks keep running, and a running daemon or dashboard starts the runner without a restart. The folder's path must not contain spaces.
+
+`buildpane runner remove` unregisters an imported runner like any other, but leaves its folder in place. Use `--local-only` to keep the registration as well.
 
 ## Start with your operating system
 

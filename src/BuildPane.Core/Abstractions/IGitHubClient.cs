@@ -38,6 +38,14 @@ public interface IGitHubClient
         string gitHubUrl,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Custom labels of a registered runner through signed-in gh, or null when they cannot be read.</summary>
+    Task<IReadOnlyList<string>?> GetRunnerLabelsAsync(
+        RunnerScope scope,
+        string target,
+        string gitHubUrl,
+        long runnerId,
+        CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<string>?>(null);
+
     /// <summary>Gets public release metadata through signed-in gh, or returns null when gh is unavailable.</summary>
     Task<string?> GetLatestRunnerReleaseAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
 }

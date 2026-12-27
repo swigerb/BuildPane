@@ -39,6 +39,7 @@
         <tr><td><code>buildpane</code> / <code>buildpane watch</code></td><td>Open the dashboard; attach to a daemon if it is running.</td></tr>
         <tr><td><code>buildpane init</code></td><td>Set up a runner interactively.</td></tr>
         <tr><td><code>buildpane runner add</code></td><td>Register a runner; a running daemon or dashboard starts it without a restart. Setup prints a workflow <code>runs-on</code> snippet.</td></tr>
+        <tr><td><code>buildpane runner import &lt;folder&gt;</code></td><td>Take over a runner that is already installed and registered. Stop it, and remove its service, first. Removing it later keeps its folder.</td></tr>
         <tr><td><code>buildpane runner list</code></td><td>List configured runners.</td></tr>
         <tr><td><code>buildpane runner remove &lt;runner&gt;</code></td><td>Remove a runner; an active job finishes first, or <code>--force</code> cancels it. <code>--local-only</code> skips unregistering from GitHub.</td></tr>
         <tr><td><code>buildpane runner update &lt;runner&gt;</code></td><td>Update a runner by its configured ID.</td></tr>
