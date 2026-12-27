@@ -40,7 +40,6 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     view.StampNotice(time.GetUtcNow());
                     view.ExpireNotice(time.GetUtcNow());
                     view.SyncHistory(source.Current);
-                    view.SyncRunners(source.Current);
                     Notify();
                     foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                     {
