@@ -61,6 +61,12 @@ public sealed class LogBuffer(int capacity = 2000)
         Clamp();
     }
 
+    public void SetOffset(int value)
+    {
+        offset = frozen is null ? 0 : Math.Max(0, value);
+        Clamp();
+    }
+
     public void ScrollPage(int direction) => Scroll(direction > 0 ? pageSize : direction < 0 ? -pageSize : 0);
 
     public void GoLive()
