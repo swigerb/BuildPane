@@ -122,6 +122,21 @@ public sealed class DashboardTabsTests
         Press(view, none, 'n');
     }
 
+    [Fact]
+    public void Removing_the_runner_focused_on_overview_keeps_the_runners_selection()
+    {
+        DashboardSnapshot snapshot = Snapshot(3);
+        var view = new DashboardViewState();
+        Press(view, snapshot, 'n');
+        Assert.Equal("runner-00", view.FocusedRunnerId);
+        Press(view, snapshot, '2');
+        Press(view, snapshot, ConsoleKey.DownArrow);
+        view.SyncRunners(snapshot with { Runners = [.. snapshot.Runners.Skip(1)] });
+        Assert.Equal("runner-01", view.FocusedRunnerId);
+        Press(view, snapshot, '1');
+        Assert.Null(view.FocusedRunnerId);
+    }
+
     [Theory]
     [InlineData('r')]
     [InlineData('d')]

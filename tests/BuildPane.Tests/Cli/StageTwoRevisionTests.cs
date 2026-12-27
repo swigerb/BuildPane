@@ -287,7 +287,7 @@ public sealed class StageTwoRevisionTests
     private sealed class Manager : IRunnerManager
     {
         public Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, StopMode mode = StopMode.Drain, Action? waiting = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<string> UpdateAsync(string runnerId, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default) =>
             throw new OperationCanceledException("rollback failed", cancellationToken);
     }
