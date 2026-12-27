@@ -217,6 +217,29 @@ public sealed class RunnerSupervisorTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Resume_while_the_used_registration_is_being_removed_is_not_lost(bool pauseBefore)
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var registrar = new Registrar { ReleaseRemoval = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+            var processes = new Processes(new Child(0, ["Running job: build"], hold: true), new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile with { Ephemeral = true }, new(), services with { Processes = processes, Registrar = registrar, GitHub = new GitHub() });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            if (pauseBefore) await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            await registrar.Removing.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            if (!pauseBefore) await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            registrar.ReleaseRemoval.SetResult();
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, registrar.Calls);
+        });
+    }
+
     [Fact]
     public async Task Cancel_on_an_ephemeral_runner_registers_it_again()
     {
@@ -1344,6 +1367,8 @@ public sealed class RunnerSupervisorTests
         public bool Registered { get; private set; }
         internal int Calls { get; private set; }
         internal bool Block { get; init; }
+        internal TaskCompletionSource Removing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource? ReleaseRemoval { get; init; }
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool IsRegistered(RunnerProfile profile) => Registered;
@@ -1355,7 +1380,7 @@ public sealed class RunnerSupervisorTests
             if (Registered) throw new BuildPaneException("Cannot configure the runner because it is already configured.");
             Registered = true;
         }
-        public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default) { Registered = false; return Task.CompletedTask; }
+        public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default) { Registered = false; Removing.TrySetResult(); return ReleaseRemoval?.Task ?? Task.CompletedTask; }
     }
 
     private sealed class Tailer : IDiagnosticsTailer

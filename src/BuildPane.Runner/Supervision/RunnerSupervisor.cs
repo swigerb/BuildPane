@@ -261,10 +261,13 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     if (state.CurrentJob is { CompletedAt: null } open) Complete(open, cancelingJob is not null && workerResult is not (JobResult.Succeeded or JobResult.SucceededWithIssues) ? JobResult.Canceled : workerResult ?? JobResult.Unknown, services.Time.GetUtcNow());
                     canceled = cancelingJob is not null;
                     cancelingJob = null;
+                    // Keeps a pause or resume from canceling the loop while the registration is being removed.
+                    registering = profile.Ephemeral && jobFinished;
                 }
-                if (profile.Ephemeral && jobFinished) await RemoveUsedRegistrationAsync();
+                if (registering) await RemoveUsedRegistrationAsync();
                 lock (gate)
                 {
+                    registering = false;
                     if (stopping) break;
                     if (paused) break;
                     // The interrupt ended the listener as well, so start it again unless its exit needs other handling.
