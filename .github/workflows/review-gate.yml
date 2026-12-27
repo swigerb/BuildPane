@@ -1,0 +1,57 @@
+name: Review gate
+
+# Sets the independent-review status that main requires. GitHub doesn't let an author approve
+# their own pull request, and one account owns every pull request here, so a review comment
+# with an agreed first line counts as the verdict for the exact commit it was made on.
+
+on:
+  pull_request:
+    branches: [main]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: review-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Record the review verdict
+    if: github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.pull_request.number;
+            const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number });
+            const sha = pull.head.sha;
+            const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number, per_page: 100 });
+            const verdictOf = review => {
+              if (review.state === 'APPROVED') return 'success';
+              if (review.state === 'CHANGES_REQUESTED') return 'failure';
+              if (review.state !== 'COMMENTED') return undefined;
+              const line = (review.body || '').split(/\r?\n/, 1)[0].trim().toLowerCase();
+              return { 'independent review: passed': 'success', 'independent review: findings': 'failure' }[line];
+            };
+            const verdict = reviews
+              .filter(review => review.commit_id === sha && review.user?.login === owner)
+              .map(verdictOf).filter(Boolean).at(-1);
+            let state = verdict ?? 'pending';
+            let description = {
+              success: 'The review of this commit found no problems.',
+              failure: 'The review of this commit has findings to fix.',
+              pending: 'Waiting for a review of this exact commit.'
+            }[state];
+            if (pull.head.ref !== 'dev') {
+              state = 'failure';
+              description = 'main accepts pull requests from dev only.';
+            }
+            await github.rest.repos.createCommitStatus({ owner, repo, sha, context: 'independent-review', state, description, target_url: pull.html_url });
+            core.info(`${sha}: ${state}: ${description}`);
