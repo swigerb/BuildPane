@@ -224,3 +224,7 @@ All below `src/BuildPane.Platform/`.
 ### 2026-12-27: Claude may merge dev into main
 **By:** swigerb (recorded by Claude)
 **What:** Claude may merge pull requests from `dev` to `main` once checks and an independent review of the exact commit pass. Releases stay with the owner.
+
+### 2026-12-27: Brian is the only contributor
+**By:** swigerb (recorded by Claude)
+**What:** GitHub must show only `swigerb` as a contributor. AI clients commit with the owner's identity and add no co-author, session, or "Generated with" lines. The rule is in `.github/copilot-instructions.md`, and `attribution` in `.claude/settings.json` turns off Claude Code's defaults. A Squad upgrade can bring back the Copilot co-author lines in `.squad/templates/issue-lifecycle.md` and `.squad/templates/skills/pr-review-response/SKILL.md`; remove them again, then run `squad client sync`.
