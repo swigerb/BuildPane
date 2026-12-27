@@ -260,7 +260,7 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 
 A daemon-supervised runner can be cleaned once it is fully paused and its runner lock is free. Run `buildpane runner pause <runner>` first and wait until the runner is paused; draining, busy and idle supervised runners are skipped. A paused runner whose lock is held (for example, by an update or removal) is also skipped. Local `watch` and other supervised runners are skipped; stop BuildPane supervision with `buildpane stop` and retry. External runner listeners or workers cause their runner to be skipped; stop those runners before cleaning. Activity is checked again before deletion, but an external runner started in the small window after that check cannot be prevented. Resume is accepted during cleanup, but the listener waits until cleanup finishes. A checkout containing both `config.sh` and `run.sh` is treated as a runner installation and preserved with exit code `1`. Unsafe paths, access errors and locked files are reported without blocking cleanup of other entries. Exit code `1` means a cleanup or access failure; skipped busy, missing or newer entries alone return `0`. `--json` still emits a result for partial failures. `status` and `doctor` report total `_work` size, including the tool cache; `status --json` calls it `workBytes`, and an unmeasured size is shown as unavailable.
 
-`doctor` allows up to 15 seconds for its own low-priority work-folder scan and distinguishes a timeout from missing or unreadable folders. `status` uses a 250 ms fallback when the daemon has no complete cached measurement, so it stays quick.
+`doctor` allows up to 15 seconds for its own low-priority work-folder scan and distinguishes a timeout from missing or unreadable folders. `status` uses a 250 ms fallback when the daemon has no complete cached measurement, so it does not wait for the scan. Checking for queued jobs can take longer; see [Job alerts](#job-alerts).
 
 ## Daemon protocol
 
@@ -345,7 +345,7 @@ Steps are live-only and are not stored in history. CLI JSON omits `steps` from `
 
 Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
 
-The dashboard is organized into tabs, listed in `DashboardTabs`: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them and number keys jump to one. Each tab keeps its own selection and log scroll position, and leaving a tab cancels a pending confirmation. The bar shortens its names on narrow terminals, never wraps, and disappears when there are too few rows. A tab can show the number of things that need attention; on Runners these are runners that are retrying, unregistered or faulted. The Runners tab has its own selection, which its output pane, `R`, `D` and `C` follow; `Enter` focuses that runner on Overview.
+The dashboard is organized into tabs, listed in `DashboardTabs`: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them and number keys jump to one. Each tab keeps its own selection and log scroll position, and leaving a tab cancels a pending confirmation. The bar shortens its names on narrow terminals, never wraps, and disappears when there are too few rows. A tab can show the number of things that need attention; on Runners these are runners that are retrying, unregistered or faulted, or that have a job alert, and on Builds the alerts about queued jobs. The Runners tab has its own selection, which its output pane, `R`, `D` and `C` follow; `Enter` focuses that runner on Overview.
 
 The Builds tab shows what GitHub reports, not what BuildPane supervises. `BuildsMonitor` polls in the dashboard's own process, attached or local, so the daemon needs no GitHub access for it and the daemon protocol does not carry it. `GitHubBuildsClient` makes every request with `gh api --include`:
 
@@ -353,11 +353,24 @@ The Builds tab shows what GitHub reports, not what BuildPane supervises. `Builds
 | --- | --- |
 | Repositories | Those of enabled runners and `settings.repositories`; for an organization runner, the ten it built most often according to history |
 | Runs | The newest 30 per repository, every 15 seconds while one is active and every minute otherwise. If there are more, older runs that are still active are looked up once a minute |
-| Jobs | Only for the opened run, every 10 seconds until it finishes |
+| Jobs | For the opened run, every 10 seconds until it finishes. For job alerts, once a minute for up to 10 runs that have been active longer than `waitingMinutes` |
 | Rate limit | Unchanged answers use ETags and are free. Polling uses at most about a quarter of the hourly limit, so it slows down with many repositories, and pauses until the reset when a tenth is left. A pause that GitHub asks for is respected |
 | Failures | Shown per cause. Known runs stay visible, except for a repository the account can no longer read |
 
-A job counts as local when its runner name matches a configured runner that serves the repository. GitHub offers no live output for other jobs, so their logs open in the browser. Addresses are built from the validated repository and numeric IDs, never taken from an answer. `buildpane builds` prints the same list; it exits with 1 when any repository could not be read, and prints the reasons to standard error.
+A job counts as local when its runner name matches a configured runner that serves the repository, including one that was disabled or removed while the dashboard is open. GitHub offers no live output for other jobs, so their logs open in the browser. Addresses are built from the validated repository and numeric IDs, never taken from an answer. `buildpane builds` prints the same list; it exits with 1 when any repository could not be read, and prints the reasons to standard error.
+
+### Job alerts
+
+A `JobAlert` has a kind, a reason and a command to try. Alerts are worked out again on every update, so they clear by themselves, and nothing is canceled. Thresholds are in `settings.alerts`; `0` turns an alert off.
+
+| Alert | Worked out by | From |
+| --- | --- | --- |
+| Slow, possibly stuck | `JobWatch`, in the process that supervises the runners; part of `DashboardSnapshot.Alerts`, so the daemon sends them to every client | Job history, runner output and `IProcessSampler` |
+| Waiting, no matching runner | `QueueWatch`, in the process that shows them, because the daemon has no GitHub access | `BuildsMonitor` and the runner states |
+
+`IProcessSampler` reads the CPU time of all processes every 10 seconds while a job runs: `/proc` on Linux, `NtQuerySystemInformation` on Windows and `proc_pidinfo` on macOS. `JobWatch` adds up what the listener and everything below it used. Below 2% of one core counts as idle. Without a measurement, or after a gap such as sleep, a job counts as busy, so a missing value never raises an alert. Work outside that process tree, such as in a container that the Docker daemon runs, is not seen, and neither are processes of other users on macOS, for example under `sudo`; such a job is only called stuck if no output arrives either. The runner hands over output in blocks of a few kilobytes, so a job that prints very little can look silent for a while.
+
+A slow job also has to be at least a minute over its usual time. A queued job matches a runner that serves its repository and has all its labels, including the ones GitHub assigns. Jobs without labels (runner groups only) and jobs with a GitHub-hosted label are skipped, and so are jobs that a concurrency group holds back. `buildpane status` and the `get_status` tool ask GitHub once, for at most 10 seconds, and leave the queue alerts out when `gh` is missing or signed out. When it could not check everything for another reason, `status` says so on standard error and `get_status` in a note.
 
 `H` opens the History tab, with recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner and `C` cancels its job after asking. With several runners, `R`, `D` and `C` require an explicit selection.
 

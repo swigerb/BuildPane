@@ -48,7 +48,7 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
     {
         yield return Read(ListRunnersAsync, "list_runners", "List runners", "List the configured runners with their ids, targets and labels. The other tools take these ids.");
         yield return Read(GetStatusAsync, "get_status", "Get status",
-            "Show whether the daemon is running, the state of each runner with its current and last job, recent runs, and processor, memory and disk use." + Untrusted);
+            "Show whether the daemon is running, the state of each runner with its current and last job, alerts about slow, stuck and waiting jobs, recent runs, and processor, memory and disk use." + Untrusted);
         yield return Read(GetCurrentJobAsync, "get_current_job", "Get current jobs", "Show the jobs that are running now, with their steps. Empty when the runners are idle. Needs the daemon." + Untrusted);
         yield return Read(GetRecentOutputAsync, "get_recent_output", "Get recent output",
             "Show the newest lines of live runner and job output, oldest first. Needs the daemon. For a finished job that failed, use get_failure_details." + Untrusted);
@@ -83,9 +83,10 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
 
     private Task<CallToolResult> GetStatusAsync(CancellationToken cancellationToken) => RunAsync(async () =>
     {
-        var (current, _) = await status.ReadAsync(cancellationToken);
+        var (current, _, problem) = await status.ReadAsync(cancellationToken);
         CallToolResult result = McpContent.Create(redactor, JsonOutput.Status(current));
         if (!current.DaemonRunning) result.Content.Add(new TextContentBlock { Text = NoDaemon() });
+        if (problem is not null) foreach (ContentBlock note in McpContent.Message(redactor, StatusReader.Unchecked(problem)).Content) result.Content.Add(note);
         return result;
     }, cancellationToken);
 

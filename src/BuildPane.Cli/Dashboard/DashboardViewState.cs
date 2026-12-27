@@ -56,6 +56,8 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public void SetPersistentNotice(string? notice) => PersistentNotice = notice;
     /// <summary>The job a pending cancel question is about.</summary>
     public (string RunnerId, Guid JobId)? CancelRequest { get; private set; }
+    /// <summary>False when the terminal has too few rows to show the question. Nothing is asked or confirmed then.</summary>
+    public bool CancelVisible { get; set; } = true;
     private string? cancelQuestion;
     public void AskCancel(RunnerState runner, JobExecution job)
     {

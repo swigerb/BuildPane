@@ -11,6 +11,7 @@ using BuildPane.Core.Models;
 using BuildPane.Core.Redaction;
 using BuildPane.Platform.Ipc;
 using BuildPane.Platform.Metrics;
+using BuildPane.Platform.Processes;
 using BuildPane.Platform.Startup;
 using BuildPane.Runner.Builds;
 using BuildPane.Runner.Diagnostics;
@@ -44,8 +45,8 @@ public static class ServiceRegistration
         services.AddSingleton<IGitHubClient, GitHubClient>();
         services.AddSingleton<RerunService>();
         services.AddSingleton<IBuildsClient, GitHubBuildsClient>();
-        services.AddSingleton<BuildsMonitor>(sp => new(sp.GetRequiredService<IBuildsClient>(), token => BuildTargets.LoadAsync(
-            sp.GetRequiredService<IConfigStore>(), sp.GetRequiredService<IRunHistoryStore>(), token), sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<BuildsMonitor>(sp => new(sp.GetRequiredService<IBuildsClient>(), BuildTargets.Loader(
+            sp.GetRequiredService<IConfigStore>(), sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<IAppPaths>()), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<BrowserLauncher>(sp => new(sp.GetRequiredService<IProcessRunner>()));
         services.AddSingleton<BuildsAccess>();
         services.AddSingleton<StatusReader>();
@@ -63,6 +64,7 @@ public static class ServiceRegistration
         services.AddSingleton<IRunnerImporter, RunnerImporter>();
         services.AddSingleton<RunnerCleaner>();
         services.AddSingleton<IHostMetricsProvider, HostMetricsProvider>();
+        services.AddSingleton<IProcessSampler, ProcessSampler>();
         services.AddSingleton<IRunnerBridge>(sp => new RunnerBridge(sp.GetRequiredService<IAppPaths>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<LaunchCommand>(_ => ApplicationVersion.Launch());
         services.AddSingleton<IStartupManager>(sp => StartupManagerFactory.Create(sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<IAppPaths>(),
@@ -70,7 +72,7 @@ public static class ServiceRegistration
         services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
             sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>()));
+            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>()));
         services.AddSingleton<SupervisionHost>();
         services.AddSingleton<ShutdownSignals>();
         services.AddSingleton<DaemonLauncher>();

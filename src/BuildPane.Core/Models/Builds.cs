@@ -51,7 +51,7 @@ public enum BuildState
     Unknown,
     Queued,
 
-    /// <summary>Held until someone approves it or a rule lets it continue.</summary>
+    /// <summary>Held until someone approves it, or until a rule or another run lets it continue.</summary>
     Waiting,
 
     /// <summary>Finished without running, because someone has to approve it first.</summary>
@@ -164,4 +164,10 @@ public sealed record BuildsSnapshot
     public long? JobsRunId { get; init; }
     public IReadOnlyList<WorkflowJob> Jobs { get; init; } = [];
     public BuildsError? JobsError { get; init; }
+
+    /// <summary>Jobs that wait for a runner, in the runs that have been active for a while.</summary>
+    public IReadOnlyList<WorkflowJob> QueuedJobs { get; init; } = [];
+
+    /// <summary>Why some queued jobs may be missing.</summary>
+    public BuildsError? QueueError { get; init; }
 }

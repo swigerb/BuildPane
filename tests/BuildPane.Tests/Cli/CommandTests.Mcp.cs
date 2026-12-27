@@ -59,6 +59,7 @@ public sealed partial class CommandTests
     public async Task Mcp_reads_the_same_documents_as_the_json_option()
     {
         using var setup = new Setup();
+        setup.Processes.Result = new(4, "", "To get started with GitHub CLI, please run:  gh auth login");
         DateTimeOffset now = DateTimeOffset.UtcNow;
         var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = now, Steps = [new(1, "compile", StepStatus.Running, now)] };
         setup.Bridge.Source.Current = setup.Bridge.Source.Current with
@@ -100,6 +101,55 @@ public sealed partial class CommandTests
         using var jobs = JsonDocument.Parse((await session.CallAsync("get_current_job")).Text);
         Assert.Equal(job.Id, jobs.RootElement[0].GetProperty("id").GetGuid());
         Assert.Equal("compile", jobs.RootElement[0].GetProperty("steps")[0].GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task Mcp_status_has_the_job_alerts_and_says_when_queued_jobs_were_not_checked()
+    {
+        using var setup = new Setup();
+        setup.Bridge.Source.Current = setup.Bridge.Source.Current with
+        {
+            Alerts = [new(JobAlertKind.Stuck, "build", "o/r", "configured", DateTimeOffset.UnixEpoch, "No output for 15m", "buildpane watch")],
+        };
+        setup.Processes.Result = new(1, "", "error connecting to api.github.com");
+        await using var session = await McpSession.StartAsync(setup);
+        var (error, text, note) = await session.CallAsync("get_status");
+        Assert.False(error, text);
+        using var status = JsonDocument.Parse(text);
+        Assert.Equal("Stuck", Assert.Single(status.RootElement.GetProperty("snapshot").GetProperty("alerts").EnumerateArray()).GetProperty("kind").GetString());
+        Assert.StartsWith("Some queued jobs were not checked: ", note);
+    }
+
+    [Fact]
+    public async Task Mcp_status_obeys_a_pause_that_GitHub_asks_for()
+    {
+        using var setup = new Setup();
+        setup.Processes.Result = new(1, "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 600\r\n\r\n{}", "");
+        await using var session = await McpSession.StartAsync(setup);
+        Assert.Contains("request limit is used up", (await session.CallAsync("get_status")).Note);
+        int calls = setup.Processes.Calls;
+        Assert.Contains("asked for a pause", (await session.CallAsync("get_status")).Note);
+        Assert.Equal(calls, setup.Processes.Calls);
+    }
+
+    [Fact]
+    public async Task Mcp_status_reports_a_queued_job_without_a_matching_runner()
+    {
+        using var setup = new Setup();
+        // The same answer serves the list of runs and the list of jobs.
+        setup.Processes.Result = new(0, """
+            HTTP/2.0 200 OK
+
+            {"workflow_runs":[{"id":7,"status":"queued","created_at":"2020-01-01T00:00:00Z"}],
+             "jobs":[{"id":8,"name":"train","status":"queued","created_at":"2020-01-01T00:00:00Z","labels":["self-hosted","no-such-label"]}]}
+            """.ReplaceLineEndings("\r\n"), "");
+        await using var session = await McpSession.StartAsync(setup);
+        var (error, text, note) = await session.CallAsync("get_status");
+        Assert.False(error, text);
+        Assert.Null(note);
+        using var status = JsonDocument.Parse(text);
+        JsonElement alert = Assert.Single(status.RootElement.GetProperty("snapshot").GetProperty("alerts").EnumerateArray());
+        Assert.Equal(("NoMatchingRunner", "train"), (alert.GetProperty("kind").GetString(), alert.GetProperty("job").GetString()));
     }
 
     [Fact]
@@ -192,6 +242,7 @@ public sealed partial class CommandTests
     public async Task Mcp_explains_a_missing_or_older_daemon(BridgeConnectStatus status, bool watching, string expected)
     {
         using var setup = new Setup();
+        setup.Processes.Result = new(4, "", "To get started with GitHub CLI, please run:  gh auth login");
         setup.Config.Configuration = setup.Config.Configuration with { Mcp = new() { AllowActions = true } };
         setup.Bridge.Refusal = new(status, Message: status == BridgeConnectStatus.IncompatibleVersion ? "Restart the daemon." : null);
         setup.Lock.Held = watching;

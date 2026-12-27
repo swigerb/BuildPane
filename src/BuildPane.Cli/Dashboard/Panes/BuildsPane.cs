@@ -6,18 +6,21 @@ namespace BuildPane.Cli.Dashboard.Panes;
 
 internal static class BuildsPane
 {
-    public static IRenderable Render(BuildsViewState view, int height, int width, DateTimeOffset now)
+    public static IRenderable Render(BuildsViewState view, int height, int width, DateTimeOffset now, IReadOnlyList<JobAlert> alerts)
     {
         int available = Math.Max(1, height - (height >= 3 ? 2 : 1));
         int contentWidth = Math.Max(0, width - (height >= 3 && width >= 3 ? 2 : 0));
-        return view.Opened is { } run ? Run(view, run, height, available, contentWidth, now) : List(view, height, available, contentWidth, now);
+        return view.Opened is { } run ? Run(view, run, height, available, contentWidth, now) : List(view, height, available, contentWidth, now, alerts);
     }
+
+    /// <summary>Alerts about jobs that no runner has yet belong to this tab.</summary>
+    internal static bool IsQueued(JobAlert alert) => alert.Kind is JobAlertKind.Waiting or JobAlertKind.NoMatchingRunner;
 
     /// <summary>One line for an error, with the time GitHub can be asked again.</summary>
     internal static string Describe(BuildsError error) =>
         error.RetryAt is { } retry ? $"{error.Message} Next try at {retry.ToLocalTime():HH:mm}." : error.Message;
 
-    private static PaneContent List(BuildsViewState view, int height, int available, int width, DateTimeOffset now)
+    private static PaneContent List(BuildsViewState view, int height, int available, int width, DateTimeOffset now, IReadOnlyList<JobAlert> alerts)
     {
         BuildsSnapshot? snapshot = view.Snapshot;
         var lines = new List<PaneLine>();
@@ -35,6 +38,8 @@ internal static class BuildsPane
             }
             else if (snapshot.Runs.Count == 0 && snapshot.Errors.Count == 0) lines.Add(PaneLine.Text(" No builds yet.", Color.Grey));
         }
+        foreach (JobAlert alert in alerts.Where(IsQueued).Take(available >= 14 ? 3 : available >= 6 ? 1 : 0))
+            lines.Add(PaneLine.Text(" ! " + Display.Alert(alert, Math.Max(0, width - 3)), Color.Yellow));
         bool hint = available >= 5;
         int rows = Math.Max(0, available - lines.Count - (hint ? 1 : 0));
         int count = snapshot?.Runs.Count ?? 0;
@@ -146,9 +151,9 @@ internal static class BuildsPane
     {
         if (view.Confirming is not var (action, run)) return null;
         const string answers = " [Y] Yes  [N/Esc] No";
-        string about = $" {(action == BuildAction.CancelRun ? "Cancel" : "Rerun failed jobs of")} {run.Workflow}";
+        string verb = action == BuildAction.CancelRun ? " Cancel " : " Rerun failed jobs of ";
         string number = $" #{run.RunNumber}?";
-        return PaneContent.Shorten(about, width - PaneContent.Cells(number + answers)) + number + answers;
+        return verb + PaneContent.Shorten(run.Workflow, Math.Max(0, width - PaneContent.Cells(verb + number + answers))) + number + answers;
     }
 
     private static string Time(WorkflowRun run, DateTimeOffset now) =>

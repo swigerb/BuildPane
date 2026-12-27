@@ -53,6 +53,33 @@ public sealed class LocalDashboardSourceTests
     }
 
     [Fact]
+    public async Task Alerts_are_part_of_the_snapshot_and_follow_changed_settings()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var store = new JsonConfigStore(paths);
+            await store.UpdateAsync(config => config with { Settings = config.Settings with { MetricsIntervalSeconds = 1 } }, TestContext.Current.CancellationToken);
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+            var fleet = new Fleet { Job = new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "build", StartedAt = time.GetUtcNow().AddMinutes(-9), AverageDuration = TimeSpan.FromMinutes(4) } };
+            fleet.Change();
+            await using var source = LocalDashboardSource.FromConfigStore(fleet, new Metrics(), new SqliteRunHistoryStore(paths), new LogHub(new SecretRedactor(), TimeProvider.System),
+                store, "1", time, processes: new NoProcesses());
+            await source.StartAsync(TestContext.Current.CancellationToken);
+            await WaitAsync(() => source.Current.Alerts is [{ Kind: JobAlertKind.Slow, RunnerId: "r" }]);
+            await store.UpdateAsync(config => config with { Settings = config.Settings with { Alerts = new() { SlowMultiplier = 0 } } }, TestContext.Current.CancellationToken);
+            await WaitAsync(() => { time.Advance(TimeSpan.FromSeconds(1)); return source.Current.Alerts.Count == 0; });
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    private sealed class NoProcesses : IProcessSampler
+    {
+        public IReadOnlyList<ProcessUsage>? Sample() => null;
+    }
+
+    [Fact]
     public async Task Restart_command_requires_an_id_and_shutdown_completes_source()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));

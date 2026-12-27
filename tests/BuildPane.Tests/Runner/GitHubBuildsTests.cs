@@ -91,8 +91,10 @@ public sealed class GitHubBuildsTests
     {
         var gh = new Gh();
         gh.Answers["actions/runs"] = new(exitCode, output, error);
-        BuildsException failure = await Assert.ThrowsAsync<BuildsException>(() => Client(gh).GetRunsAsync(Api, Token));
+        GitHubBuildsClient client = Client(gh);
+        BuildsException failure = await Assert.ThrowsAsync<BuildsException>(() => client.GetRunsAsync(Api, Token));
         Assert.Equal(expected, failure.Error.Kind);
+        Assert.Equal(failure.Error.RetryAt, client.RetryAt(Api.Host));
         Assert.Equal(output.Contains("Retry-After", StringComparison.Ordinal) ? Now.AddSeconds(90) : expected == BuildsErrorKind.RateLimited ? Now.AddMinutes(1) : null, failure.Error.RetryAt);
     }
 
@@ -160,6 +162,37 @@ public sealed class GitHubBuildsTests
     }
 
     [Fact]
+    public async Task A_missing_configuration_keeps_the_builds_and_a_removed_runner_stays_local()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"buildpane-builds-{Guid.NewGuid():N}");
+        try
+        {
+            var paths = new AppPaths(root);
+            var store = new JsonConfigStore(paths);
+            using var history = new SqliteRunHistoryStore(paths);
+            var client = new FakeBuilds();
+            client.Runs[Api] = [Build(1, BuildState.Running, 1)];
+            Func<CancellationToken, Task<BuildTargets>> load = BuildTargets.Loader(store, history, paths);
+            var monitor = new BuildsMonitor(client, load, new FakeTimeProvider(Now));
+            Assert.Empty((await monitor.FetchAsync(Token)).Errors);
+            await store.UpdateAsync(config => config with { Runners = [Runner("one", "octo/api"), Runner("two", "octo/api")] }, Token);
+            Assert.Single((await monitor.FetchAsync(Token)).Runs);
+            File.Delete(paths.ConfigFile);
+            BuildsSnapshot snapshot = await monitor.FetchAsync(Token);
+            Assert.Single(snapshot.Runs);
+            Assert.Contains("is missing", Assert.Single(snapshot.Errors).Message);
+
+            await store.UpdateAsync(config => config with { Runners = [Runner("two", "octo/api") with { Enabled = false }] }, Token);
+            BuildTargets targets = await load(Token);
+            Assert.Empty(targets.Runners);
+            var job = new WorkflowJob { Id = 1, RunId = 1, Repository = Api, Name = "j", State = BuildState.Running, RunnerName = "one", RunnerKind = BuildRunnerKind.OtherSelfHosted };
+            Assert.Equal("one", targets.Classify(job).RunnerId);
+            Assert.Equal("two", targets.Classify(job with { RunnerName = "two" }).RunnerId);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Active_runs_are_asked_for_by_status()
     {
         var gh = new Gh();
@@ -168,7 +201,8 @@ public sealed class GitHubBuildsTests
         gh.Answers["status=waiting"] = Answer(200, Runs(Run(3, "completed", "success")));
         gh.Answers["status=pending"] = Answer(200, Runs(Run(4, "pending")));
         gh.Answers["status=requested"] = Answer(200, Runs(Run(5, "requested")));
-        Assert.Equal([(1, BuildState.Queued), (2, BuildState.Running), (4, BuildState.Queued), (5, BuildState.Queued)], (await Client(gh).GetActiveRunsAsync(Api, Token)).Select(run => (run.Id, run.State)));
+        Assert.Equal([(1, BuildState.Queued), (2, BuildState.Running), (4, BuildState.Waiting), (5, BuildState.Queued)],
+            (await Client(gh).GetActiveRunsAsync(Api, Token)).OrderBy(run => run.Id).Select(run => (run.Id, run.State)));
     }
 
     [Fact]
@@ -355,6 +389,50 @@ public sealed class GitHubBuildsTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
     }
 
+    [Fact]
+    public async Task Queued_jobs_are_looked_up_once_a_minute_and_their_alerts_clear()
+    {
+        var time = new FakeTimeProvider(Now);
+        var client = new FakeBuilds { Jobs = [Hosted(BuildState.Queued) with { RunnerKind = BuildRunnerKind.None, Labels = ["self-hosted"], CreatedAt = Now.AddMinutes(-20) }, Hosted(BuildState.Running) with { Id = 2 }] };
+        client.Runs[Api] = [Build(1, BuildState.Running, 20), Build(2, BuildState.Queued, 5), Build(3, BuildState.Succeeded, 30), Build(4, BuildState.Waiting, 30)];
+        var monitor = new BuildsMonitor(client, _ => Task.FromResult(new BuildTargets([Api], [Runner("pc", "octo/api")])), time);
+        await monitor.FetchAsync(Token);
+        Assert.Empty(monitor.Current.QueuedJobs);
+        BuildsSnapshot snapshot = await monitor.FetchQueueAsync(Token);
+        // Only the run that has been active for long enough was asked about.
+        Assert.Equal(1, Assert.Single(snapshot.QueuedJobs).Id);
+        Assert.Null(snapshot.QueueError);
+        client.JobsFailure = new(BuildsErrorKind.Unreachable, "offline", Api);
+        snapshot = await monitor.FetchQueueAsync(Token);
+        Assert.Equal((0, "offline"), (snapshot.QueuedJobs.Count, snapshot.QueueError?.Message));
+        client.JobsFailure = null;
+        await monitor.FetchQueueAsync(Token);
+        var listening = new RunnerState { RunnerId = "pc", Name = "pc", Target = "octo/api", Status = RunnerStatus.Listening, ChangedAt = Now.AddHours(-1) };
+        Assert.Equal(JobAlertKind.Waiting, Assert.Single(monitor.QueueAlerts([listening])).Kind);
+        Assert.Empty(monitor.QueueAlerts([listening with { Status = RunnerStatus.Busy }]));
+        client.Runs[Api] = [Build(1, BuildState.Canceled, 20)];
+        await monitor.FetchAsync(Token);
+        Assert.Empty(monitor.QueueAlerts([listening]));
+
+        client.Runs[Api] = [Build(1, BuildState.Running, 20)];
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        Task running = monitor.RunAsync(stop.Token);
+        await Until(() => monitor.QueueAlerts([listening]).Count == 1);
+        client.Jobs = [Hosted(BuildState.Running)];
+        await Until(() => { time.Advance(TimeSpan.FromSeconds(5)); return monitor.Current.QueuedJobs.Count == 0; });
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+    }
+
+    [Fact]
+    public async Task Turned_off_queue_alerts_cost_no_requests()
+    {
+        var client = new FakeBuilds { Jobs = [Hosted(BuildState.Queued)] };
+        client.Runs[Api] = [Build(1, BuildState.Queued, 60)];
+        var monitor = new BuildsMonitor(client, _ => Task.FromResult(new BuildTargets([Api], []) { Alerts = new() { WaitingMinutes = 0 } }), new FakeTimeProvider(Now));
+        Assert.Empty((await monitor.FetchQueueAsync(Token)).QueuedJobs);
+    }
+
     private static async Task Until(Func<bool> condition)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
@@ -425,16 +503,19 @@ public sealed class GitHubBuildsTests
             OlderCalls++;
             return Task.FromResult(Older);
         }
+        internal BuildsError? JobsFailure { get; set; }
         internal WorkflowRun? Single { get; set; }
         public Task<WorkflowRun> GetRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) =>
             Single is { } run ? Task.FromResult(run) : throw new BuildsException(new(BuildsErrorKind.NoAccess, "gone", repository));
         public Task<IReadOnlyList<WorkflowJob>> GetJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref jobCalls);
+            if (JobsFailure is { } failure) throw new BuildsException(failure);
             return Task.FromResult(Jobs);
         }
         public Task RerunFailedJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task CancelRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public GitHubRateLimit? RateLimit(string host) => Limit;
+        public DateTimeOffset? RetryAt(string host) => Errors.Values.Append(JobsFailure).Max(error => error?.RetryAt);
     }
 }

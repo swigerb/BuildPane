@@ -18,6 +18,7 @@ public static class DashboardView
         view.SyncCancel(snapshot);
         view.SyncRunners(snapshot);
         int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
+        view.CancelVisible = height >= 3;
         int footerHeight = height > headerHeight ? 1 : 0;
         int remaining = height - headerHeight - footerHeight;
         int tabHeight = remaining >= 9 ? 1 : 0;
@@ -50,7 +51,7 @@ public static class DashboardView
             }
             else if (view.Tab == DashboardTab.Builds)
             {
-                main.Update(BuildsPane.Render(view.Builds, mainHeight, width, now));
+                main.Update(BuildsPane.Render(view.Builds, mainHeight, width, now, snapshot.Alerts));
             }
             else if (width >= 100)
             {
