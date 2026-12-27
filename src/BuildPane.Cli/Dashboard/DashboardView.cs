@@ -28,6 +28,7 @@ public static class DashboardView
         if (view.HelpOpen && remaining >= 9) logHeight = Math.Clamp(remaining - HelpPane.FullHeight, 3, logHeight);
         else if (view.Tab is DashboardTab.Runners or DashboardTab.Builds && remaining >= 9) logHeight = Math.Min(logHeight, Math.Max(3, remaining / 3));
         int mainHeight = remaining - logHeight;
+        view.Builds.Visible = mainHeight > 0;
         var root = new Layout("root");
         var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width, view.VisibleNotice)).Size(headerHeight) };
         if (tabHeight > 0) rows.Add(new Layout("tabs", TabBar.Render(snapshot, view.Tab, width)).Size(tabHeight));

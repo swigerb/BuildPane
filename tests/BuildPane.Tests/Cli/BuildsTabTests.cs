@@ -191,6 +191,34 @@ public sealed class BuildsTabTests
     }
 
     [Fact]
+    public void Help_and_a_missing_pane_never_hide_a_question()
+    {
+        DashboardViewState view = View();
+        view.Builds.Update(Loaded());
+        Press(view, '?');
+        Press(view, 'c');
+        Assert.False(view.HelpOpen);
+        Assert.Contains("[Y] Yes", Frame(view, 160, 45));
+        Assert.Single(Press(view, 'y').BuildRequests);
+        Press(view, '?');
+        Press(view, ConsoleKey.Escape);
+        Assert.Equal((false, DashboardTab.Builds), (view.HelpOpen, view.Tab));
+
+        for (int height = 1; height <= 6; height++)
+            foreach (bool late in new[] { false, true })
+            {
+                view = View();
+                view.Builds.Update(Loaded());
+                if (late) Press(view, 'c');
+                Frame(view, 80, height);
+                if (!late) Press(view, 'c');
+                bool shown = Frame(view, 80, height).Contains("[Y] Yes", StringComparison.Ordinal);
+                Assert.Equal(shown ? 1 : 0, Press(view, 'y').BuildRequests.Count);
+                Assert.True(shown || height < 4);
+            }
+    }
+
+    [Fact]
     public void Messages_go_away_after_a_while()
     {
         DashboardViewState view = View();

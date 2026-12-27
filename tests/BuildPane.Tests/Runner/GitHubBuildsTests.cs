@@ -127,6 +127,12 @@ public sealed class GitHubBuildsTests
         BuildTargets targets = BuildTargets.From(config, [new("acme/a", 1, 1, 0, TimeSpan.Zero, 0), new("acme/b", 5, 5, 0, TimeSpan.Zero, 0), new("acmecorp/c", 9, 9, 0, TimeSpan.Zero, 0)]);
         Assert.Equal(["octo/api", "acme/b", "acme/a", "octo/web"], targets.Repositories.Select(repository => repository.ToString()));
 
+        RunnerProfile organization = Runner("org", "acme") with { Scope = RunnerScope.Organization };
+        targets = BuildTargets.From(new() { Runners = [organization, organization with { Id = "org2", Name = "org2" }], Settings = new() { Repositories = ["acme/b"] } },
+            [new("acme/a", 1, 1, 0, TimeSpan.Zero, 0), new("acme/b", 5, 5, 0, TimeSpan.Zero, 0)]);
+        Assert.Equal("acme/a", Assert.Single(targets.FromHistory).ToString());
+        targets = BuildTargets.From(config, []);
+
         var job = new WorkflowJob { Id = 1, RunId = 1, Repository = Repository("acme/a"), Name = "j", State = BuildState.Running, RunnerName = "ORG", RunnerKind = BuildRunnerKind.OtherSelfHosted };
         Assert.Equal((BuildRunnerKind.Local, "org"), (targets.Classify(job).RunnerKind, targets.Classify(job).RunnerId));
         Assert.Equal(BuildRunnerKind.OtherSelfHosted, targets.Classify(job with { RunnerName = "one" }).RunnerKind);
@@ -160,7 +166,9 @@ public sealed class GitHubBuildsTests
         gh.Answers["status=queued"] = Answer(200, Runs(Run(1, "queued"), Run(2, "queued")));
         gh.Answers["status=in_progress"] = Answer(200, Runs(Run(2, "in_progress")));
         gh.Answers["status=waiting"] = Answer(200, Runs(Run(3, "completed", "success")));
-        Assert.Equal([(1, BuildState.Queued), (2, BuildState.Running)], (await Client(gh).GetActiveRunsAsync(Api, Token)).Select(run => (run.Id, run.State)));
+        gh.Answers["status=pending"] = Answer(200, Runs(Run(4, "pending")));
+        gh.Answers["status=requested"] = Answer(200, Runs(Run(5, "requested")));
+        Assert.Equal([(1, BuildState.Queued), (2, BuildState.Running), (4, BuildState.Queued), (5, BuildState.Queued)], (await Client(gh).GetActiveRunsAsync(Api, Token)).Select(run => (run.Id, run.State)));
     }
 
     [Fact]
@@ -262,6 +270,22 @@ public sealed class GitHubBuildsTests
         client.Runs[Api] = [Build(1, BuildState.Succeeded, 1)];
         await monitor.FetchAsync(Token);
         Assert.Equal(2, client.OlderCalls);
+    }
+
+    [Fact]
+    public async Task Refresh_asks_again_for_older_runs()
+    {
+        var client = new FakeBuilds { Older = [Build(500, BuildState.Queued, 600)] };
+        client.Runs[Api] = [.. Enumerable.Range(1, 30).Select(id => Build(id, BuildState.Succeeded, id))];
+        var monitor = Monitor(client, new FakeTimeProvider(Now), Api);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        Task running = monitor.RunAsync(stop.Token);
+        await Until(() => monitor.Current.Runs.Any(run => run.Id == 500));
+        client.Older = [];
+        monitor.Refresh();
+        await Until(() => monitor.Current.Runs.All(run => run.Id != 500));
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
     }
 
     [Fact]

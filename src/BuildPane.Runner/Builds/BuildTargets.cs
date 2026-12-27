@@ -31,17 +31,18 @@ public sealed record BuildTargets(IReadOnlyList<GitHubRepository> Repositories, 
         RunnerProfile[] runners = configuration.Runners.Where(runner => runner.Enabled).ToArray();
         List<GitHubRepository> repositories = [];
         HashSet<GitHubRepository> guessed = [];
+        HashSet<GitHubRepository> chosen = [];
         foreach (RunnerProfile runner in runners)
         {
-            if (runner.Scope == RunnerScope.Repository) Add(Host(runner), runner.Target);
+            if (runner.Scope == RunnerScope.Repository) { if (Add(Host(runner), runner.Target) is { } own) chosen.Add(own); }
             else
                 foreach (RepositorySummary known in history.Where(item => item.Repository?.StartsWith(runner.Target + "/", StringComparison.OrdinalIgnoreCase) == true)
                     .OrderByDescending(item => item.TotalRuns).Take(MaxRepositoriesPerOrganization))
                     if (Add(Host(runner), known.Repository!) is { } found) guessed.Add(found);
         }
         foreach (string text in configuration.Settings.Repositories)
-            if (GitHubRepository.TryParse(text, out GitHubRepository? repository)) repositories.Add(repository);
-        guessed.RemoveWhere(repository => repositories.Count(item => item.Equals(repository)) > 1);
+            if (GitHubRepository.TryParse(text, out GitHubRepository? repository)) { repositories.Add(repository); chosen.Add(repository); }
+        guessed.ExceptWith(chosen);
         return new(repositories.Distinct().ToArray(), runners) { FromHistory = guessed };
 
         GitHubRepository? Add(string host, string name)
