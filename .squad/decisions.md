@@ -207,3 +207,16 @@ All below `src/BuildPane.Platform/`.
 - Release rehearsals (pull requests and manual dispatches) never publish. Only a `v*` tag on `main` creates a GitHub Release; a hyphen marks a prerelease. NuGet is published last, after GitHub assets are verified, and only when configured.
 - Real GitHub job tests use a separate private repository via `E2E_REPOSITORY`; never store the owner's personal `gh` token as the `E2E_TOKEN` secret. They register real runners and use a dedicated credential.
 - Hosted startup tests do not prove a macOS login or reboot, or a Windows reboot. They exercise macOS `launchd` bootstrap, Windows RDP login and Linux login/reboot; do not run these scripts on a personal PC.
+
+### 2026-12-27: Claude joins Copilot as a Squad client
+**By:** swigerb (recorded by Claude)
+
+- `squad upgrade --client copilot,claude` (CLI 2.0.0) added the Claude files. Copilot keeps its models. The optional `squad-*` and `sync-squad-labels` workflows it creates were not kept; remove them again after an upgrade.
+- An upgrade also replaces the customized `git-workflow` skill, even when it reports that nothing changed. Restore `.github/skills/git-workflow/SKILL.md` and `.squad/templates/skills/git-workflow/SKILL.md` from git, delete the `*.local-backup` files, then run `squad client sync`.
+- Claude only: Opus 5.6 for the coordinator and Lead, Sonnet 5.6 for developers and testers, Haiku for the Scribe and documentation. `CLAUDE.md` and `.claude/settings.json` hold these.
+- `.github/copilot-instructions.md` holds the rules both clients share; `CLAUDE.md` imports it.
+- Claude's skills are generated from `.squad/templates/skills/`. Change `git-workflow` there and in `.github/skills/` together, then run `squad client sync`.
+
+### 2026-12-27: Only dev and main
+**By:** swigerb (recorded by Claude)
+**What:** Development lands on `dev` and reaches `main` only through a reviewed pull request. Agents may merge into `dev` after checks and an independent review pass. This replaces the branch, worktree, pull request and merge rules in "Sessions and pull requests" of 2026-12-23; its rule on the noreply commit address still applies. The rules are in `.github/copilot-instructions.md`. The `main` ruleset requires the `independent-review` status that `review-gate.yml` sets, because one account owns every pull request and GitHub doesn't let authors approve their own.
