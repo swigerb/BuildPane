@@ -120,6 +120,31 @@ internal static class Display
         _ => "?",
     };
 
+    public static string Build(BuildState state, DateTimeOffset now) => state switch
+    {
+        BuildState.Running => Spinner(now),
+        BuildState.Queued => "○",
+        BuildState.Waiting or BuildState.ActionRequired => "‖",
+        BuildState.Succeeded => "✓",
+        BuildState.Failed => "✖",
+        BuildState.Canceled => "×",
+        BuildState.Skipped => "·",
+        _ => "?",
+    };
+
+    public static Color BuildColor(BuildState state) => state switch
+    {
+        BuildState.Running => Color.Cyan1,
+        BuildState.Succeeded => Color.Green,
+        BuildState.Failed => Color.Red,
+        BuildState.Queued or BuildState.Waiting or BuildState.ActionRequired or BuildState.Canceled => Color.Yellow,
+        _ => Color.Grey,
+    };
+
+    /// <summary>How long a run has taken, or null while it waits for its first runner.</summary>
+    public static TimeSpan? BuildElapsed(WorkflowRun run, DateTimeOffset now) =>
+        run.State is BuildState.Queued or BuildState.Waiting or BuildState.ActionRequired || run.StartedAt is not { } started ? null : (run.CompletedAt ?? now) - started;
+
     private static string Spinner(DateTimeOffset now)
     {
         const string frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";

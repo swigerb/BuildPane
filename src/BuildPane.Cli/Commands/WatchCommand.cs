@@ -7,7 +7,7 @@ using Spectre.Console.Cli;
 namespace BuildPane.Cli.Commands;
 
 public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, IKeyReader keys, TimeProvider time,
-    ShutdownSignals signals, IConfigStore? config = null, IRunHistoryStore? history = null, RerunService? rerun = null) : BuildPaneCommand<WatchSettings>(outputService)
+    ShutdownSignals signals, IConfigStore? config = null, IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null) : BuildPaneCommand<WatchSettings>(outputService)
 {
     protected override async Task<int> RunAsync(WatchSettings settings, CancellationToken cancellationToken)
     {
@@ -15,7 +15,7 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         if (connection.Status == BridgeConnectStatus.Connected)
         {
             await using IDashboardSource source = connection.Source!;
-            await DisplayAsync(Output, source, settings, keys, time, cancellationToken, config, history, rerun);
+            await DisplayAsync(Output, source, settings, keys, time, cancellationToken, config, history, rerun, builds);
             return 0;
         }
         if (connection.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
@@ -29,12 +29,12 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         {
             if (settings.NoTui && !settings.Json) Output.ErrorLine("Canceling active jobs.");
         });
-        await host.RunAsync((source, token) => DisplayAsync(Output, source, settings, keys, time, token, config, history, rerun), cancellationToken);
+        await host.RunAsync((source, token) => DisplayAsync(Output, source, settings, keys, time, token, config, history, rerun, builds), cancellationToken);
         return 0;
     }
 
     internal static async Task DisplayAsync(CommandOutput output, IDashboardSource source, WatchSettings settings, IKeyReader keys, TimeProvider time, CancellationToken cancellationToken, IConfigStore? config = null,
-        IRunHistoryStore? history = null, RerunService? rerun = null)
+        IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null)
     {
         string? reason;
         if (settings.NoTui || settings.Json || !CommandHelpers.Interactive(output))
@@ -61,7 +61,7 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
             }
             if (output.OutputRedirected) notifications = null;
             else if (settings.Notify) notifications = new() { OnComplete = true };
-            try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines, multipliers, notifications, history, rerun).RunAsync(cancellationToken); }
+            try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines, multipliers, notifications, history, rerun, builds).RunAsync(cancellationToken); }
             catch (IOException)
             {
                 if (source.Mode == DashboardMode.Attached) return;

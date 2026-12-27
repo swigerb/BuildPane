@@ -10,6 +10,21 @@ public class OutputSettings : CommandSettings
     public bool Json { get; init; }
 }
 
+public sealed class BuildsSettings : OutputSettings
+{
+    [CommandOption("--repository")]
+    [Description("Only this repository (owner/repo), configured or not.")]
+    public string? Repository { get; init; }
+
+    [CommandOption("--active")]
+    [Description("Only queued, waiting and running builds.")]
+    public bool Active { get; init; }
+
+    [CommandOption("--limit")]
+    [Description("Maximum number of builds (default: 50).")]
+    public int Limit { get; init; } = 50;
+}
+
 public class WatchSettings : OutputSettings
 {
     [CommandOption("--no-tui")]

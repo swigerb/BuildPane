@@ -9,9 +9,15 @@ public sealed class HotkeyController(IKeyReader keys)
     public bool RerunRequested => rerunRequests.Count > 0;
     public IReadOnlyList<Guid> HistoryRequests => historyRequests;
     public IReadOnlyList<Guid> RerunRequests => rerunRequests;
+    /// <summary>Confirmed actions on builds, for the dashboard to carry out.</summary>
+    public IReadOnlyList<(WorkflowRun Run, BuildAction Action)> BuildRequests => buildRequests;
+    public IReadOnlyList<(long RunId, string Url)> BrowserRequests => browserRequests;
+    private readonly List<(WorkflowRun, BuildAction)> buildRequests = [];
+    private readonly List<(long, string)> browserRequests = [];
     private readonly List<Guid> historyRequests = [];
     private readonly List<Guid> rerunRequests = [];
     public void ResetQuit() { QuitRequested = false; }
+    public void ResetBuildRequests() { buildRequests.Clear(); browserRequests.Clear(); }
     public void ResetHistoryRequests() { historyRequests.Clear(); rerunRequests.Clear(); }
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
@@ -42,6 +48,7 @@ public sealed class HotkeyController(IKeyReader keys)
                 case ConsoleKey.Enter: view.OpenRunner(snapshot); return null;
             }
         }
+        if (view.Tab == DashboardTab.Builds && HandleBuilds(key, snapshot, view)) return null;
         if (view.HistoryOpen)
         {
             view.SyncHistory(snapshot);
@@ -147,6 +154,42 @@ public sealed class HotkeyController(IKeyReader keys)
                 return null;
             default:
                 return null;
+        }
+    }
+
+    private bool HandleBuilds(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
+    {
+        BuildsViewState builds = view.Builds;
+        char letter = char.ToUpperInvariant(key.KeyChar);
+        if (builds.Confirming is { } question)
+        {
+            // Only Y acts, so a stray Enter cancels nothing. The question has to be answered or left before other keys work.
+            if (letter == 'Y') buildRequests.Add((question.Run, question.Action));
+            else if (key.Key != ConsoleKey.Escape && letter != 'N') return letter != 'Q';
+            builds.ClearConfirmation();
+            return true;
+        }
+        switch (key.Key)
+        {
+            case ConsoleKey.Escape: if (!builds.Escape()) view.SelectTab(DashboardTab.Overview); return true;
+            case ConsoleKey.UpArrow: builds.Move(-1); return true;
+            case ConsoleKey.DownArrow: builds.Move(1); return true;
+            case ConsoleKey.PageUp: builds.Move(-8); return true;
+            case ConsoleKey.PageDown: builds.Move(8); return true;
+            case ConsoleKey.Enter:
+                if (builds.Opened is null) builds.Open();
+                else if (builds.SelectedJob is { } job && !(job is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } && view.ShowRunner(snapshot, job.RunnerId!)))
+                    browserRequests.Add((job.RunId, job.Url));
+                return true;
+        }
+        switch (letter)
+        {
+            case 'O': if (builds.SelectedRun is { } run) browserRequests.Add((run.Id, run.Url)); return true;
+            case 'X': builds.Ask(BuildAction.RerunFailedJobs); return true;
+            case 'C': builds.Ask(BuildAction.CancelRun); return true;
+            // These act on a runner, and this tab shows none.
+            case 'R' or 'D' or 'N': return true;
+            default: return false;
         }
     }
 
