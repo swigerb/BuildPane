@@ -197,23 +197,58 @@ public sealed class RunnerFleetChangeTests
         Assert.False(registrar.IsRegistered(profile));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_ephemeral_runner_registers_again_when_its_removal_is_called_off_after_its_job(bool fails)
+    {
+        var registrar = new SlowRegistrar { RejectsTokens = fails };
+        registrar.Release.SetResult();
+        await using var home = new Home(registrar);
+        RunnerProfile profile = home.Profile("a") with { Ephemeral = true };
+        await home.SaveAsync(profile);
+        await home.RunAsync();
+        await home.UntilAsync(() => home.Listeners.Of("a").Count == 1);
+        Child listener = home.Listeners.Only("a");
+        listener.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        Task removal = home.Manager(registrar).RemoveAsync("a", null, false, fails ? StopMode.CancelJobs : StopMode.Drain, cancellationToken: cancel.Token);
+        if (fails) await Assert.ThrowsAsync<BuildPaneException>(() => removal.WaitAsync(TimeSpan.FromSeconds(10), Token));
+        else
+        {
+            await home.UntilAsync(() => home.Status("a") == RunnerStatus.Draining);
+            await cancel.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => removal);
+            Assert.True((await home.Fleet.CancelJobAsync("a", null, Token)).Accepted);
+        }
+        await home.UntilAsync(() => home.Listeners.Of("a").Count == 2 && home.Status("a") == RunnerStatus.Listening);
+        Assert.Equal(1, registrar.Registrations);
+        Assert.Null(registrar.Tokens.Last());
+        Assert.True(registrar.IsRegistered(profile));
+    }
+
     private sealed class SlowRegistrar : IRunnerRegistrar
     {
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool Unregistered { get; private set; }
+        internal bool RejectsTokens { get; init; }
+        internal int Registrations { get; private set; }
         internal System.Collections.Concurrent.ConcurrentQueue<SecretValue?> Tokens { get; } = new();
         public bool IsRegistered(RunnerProfile profile) => File.Exists(Path.Combine(profile.InstallDirectory, ".runner"));
         public async Task RegisterAsync(RunnerProfile profile, SecretValue registrationToken, bool replace, CancellationToken cancellationToken = default)
         {
             Entered.TrySetResult();
             await Release.Task.WaitAsync(cancellationToken);
+            Registrations++;
             File.WriteAllText(Path.Combine(profile.InstallDirectory, ".runner"), "registered");
         }
         public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default)
         {
             Unregistered = true;
             Tokens.Enqueue(removalToken);
+            if (RejectsTokens && removalToken is not null) throw new BuildPaneException("GitHub rejected the removal token.");
             File.Delete(Path.Combine(profile.InstallDirectory, ".runner"));
             return Task.CompletedTask;
         }
