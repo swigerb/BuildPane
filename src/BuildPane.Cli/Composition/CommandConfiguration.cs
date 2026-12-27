@@ -40,6 +40,7 @@ public static class CommandConfiguration
         config.AddCommand<LogsCommand>("logs").WithDescription("Show the failed step and redacted logs for a GitHub workflow run.");
         config.AddCommand<RerunCommand>("rerun").WithDescription("Rerun failed jobs in a GitHub workflow run.");
         config.AddCommand<StatsCommand>("stats").WithDescription("Show run statistics and saved minutes.");
+        config.AddCommand<McpCommand>("mcp").WithDescription("Serve AI assistants over standard input and output (Model Context Protocol).");
         config.AddBranch("startup", branch =>
         {
             branch.SetDescription("Manage operating-system startup.");
