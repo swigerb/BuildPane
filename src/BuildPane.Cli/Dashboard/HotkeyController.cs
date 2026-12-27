@@ -29,6 +29,32 @@ public sealed class HotkeyController(IKeyReader keys)
                 return new DashboardCommand(DashboardCommandKind.CancelJob, request.RunnerId, JobId: request.JobId);
             }
         }
+        if (key.Key == ConsoleKey.Tab || key.KeyChar == '\t')
+        {
+            view.MoveTab(key.Modifiers.HasFlag(ConsoleModifiers.Shift) ? -1 : 1);
+            return null;
+        }
+        if (DashboardTabs.ForKey(key.KeyChar) is { } tab) { view.SelectTab(tab); return null; }
+        if (view.Tab == DashboardTab.Runners)
+        {
+            if (view.SelectedRunnerRemoved(snapshot) && char.ToUpperInvariant(key.KeyChar) is ('R' or 'D' or 'C'))
+            {
+                // Never act on a neighbor that the user has not seen selected yet.
+                view.SyncRunners(snapshot);
+                view.SetNotice("The selected runner was removed.");
+                return null;
+            }
+            view.SyncRunners(snapshot);
+            switch (key.Key)
+            {
+                case ConsoleKey.Escape: view.SelectTab(DashboardTab.Overview); return null;
+                case ConsoleKey.UpArrow: view.MoveRunner(snapshot, -1); return null;
+                case ConsoleKey.DownArrow: view.MoveRunner(snapshot, 1); return null;
+                case ConsoleKey.PageUp: view.MoveRunner(snapshot, -8); return null;
+                case ConsoleKey.PageDown: view.MoveRunner(snapshot, 8); return null;
+                case ConsoleKey.Enter: view.OpenRunner(snapshot); return null;
+            }
+        }
         if (view.HistoryOpen)
         {
             view.SyncHistory(snapshot);
