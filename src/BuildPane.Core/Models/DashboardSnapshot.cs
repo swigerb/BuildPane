@@ -53,12 +53,17 @@ public enum DashboardCommandKind
 
     /// <summary>Start a paused runner, or cancel a pause that is still draining.</summary>
     ResumeRunner,
+
+    /// <summary>Cancel the active job of one runner and keep the runner in service.</summary>
+    CancelJob,
 }
 
+/// <param name="JobId">For <see cref="DashboardCommandKind.CancelJob"/>: refuse if the runner is on another job by now.</param>
 public sealed record DashboardCommand(
     DashboardCommandKind Kind,
     string? RunnerId = null,
-    StopMode StopMode = StopMode.Drain);
+    StopMode StopMode = StopMode.Drain,
+    Guid? JobId = null);
 
 /// <param name="Accepted">The command was started, not necessarily finished; progress shows up in snapshots.</param>
 public sealed record DashboardCommandResult(bool Accepted, string? Message = null);

@@ -43,6 +43,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane init` | Set up a runner interactively | No |
 | `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | No |
 | `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | No |
+| `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | No |
 | `buildpane runner list` | List configured runners | Yes |
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
@@ -63,9 +64,11 @@ Use `buildpane watch --notify` for terminal notifications when jobs finish. Set 
 
 A running daemon or dashboard picks up runners that you add or remove within a few seconds, without a restart. Setting `enabled` to `false` on a runner in `config.json` stops it after its job and hides it without unregistering it; `true` brings it back. If `config.json` cannot be read, BuildPane reports it and keeps the current runners.
 
-The dashboard has three tabs: **Overview**, **Runners** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `3` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R` and `D` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners that need attention. Each tab keeps its selection and scroll position.
+The dashboard has three tabs: **Overview**, **Runners** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `3` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R`, `D` and `C` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners that need attention. Each tab keeps its selection and scroll position.
 
-In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, and `?` shows help. With multiple runners, select one with `N` before `R` or `D`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
+In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
+
+Canceling one job stops it the way a runner shutdown does, because GitHub can only cancel whole runs. GitHub may show the job as failed, and its `if: always()` steps may not run. To cancel a whole run cleanly, cancel it on GitHub.
 
 The active job shows known steps, elapsed time and a historical average when available. Run numbers link to GitHub in supported terminals; the fleet shows each runner's current job or idle state. `[runner update]` appears when a newer GitHub Actions runner release is known; the background check is cached for a day and never blocks startup.
 

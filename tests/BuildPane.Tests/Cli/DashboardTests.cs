@@ -756,6 +756,81 @@ public sealed class DashboardTests
         }
     }
 
+    [Fact]
+    public void C_asks_first_and_cancels_only_the_job_it_asked_about()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        JobExecution job = snapshot.Runners[0].CurrentJob!;
+        var view = new DashboardViewState();
+        DashboardCommand? Press(char key) => new HotkeyController(new FakeKeys(key)).Poll(snapshot, view).SingleOrDefault();
+
+        Assert.Null(Press('c'));
+        Assert.Contains("Select a runner", view.VisibleNotice);
+        view.CycleRunner(snapshot);
+        Assert.Null(Press('c'));
+        Assert.Contains("Cancel this job? [Y] Yes  [N] No: build [red]safe[/] on first", view.VisibleNotice);
+        Assert.Null(Press('n'));
+        Assert.Null(view.CancelRequest);
+        Assert.Equal("first", view.FocusedRunnerId);
+        Assert.Null(Press('y'));
+
+        Press('c');
+        Assert.Null(Press('p'));
+        Assert.True(view.Paused);
+        Assert.Null(Press('y'));
+
+        Press('c');
+        DashboardCommand cancel = Press('y')!;
+        Assert.Equal(new DashboardCommand(DashboardCommandKind.CancelJob, "first", JobId: job.Id), cancel);
+        Assert.Null(Press('y'));
+
+        Press('c');
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { CurrentJob = job with { Id = Guid.NewGuid() } }, .. snapshot.Runners.Skip(1)] };
+        Assert.Null(Press('y'));
+        Assert.Contains("already finished", view.VisibleNotice);
+
+        Press('c');
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { CurrentJob = null }, .. snapshot.Runners.Skip(1)] };
+        Assert.Null(Press('n'));
+        Assert.Equal("first", view.FocusedRunnerId);
+
+        view.CycleRunner(snapshot);
+        Assert.Null(Press('c'));
+        Assert.Contains("no active job", view.VisibleNotice);
+        Assert.Null(view.CancelRequest);
+
+        view.ToggleHistory();
+        Assert.Null(Press('c'));
+        Assert.Contains("Close history", view.VisibleNotice);
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Cancel_key_question_and_help_are_visible_and_fit(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("long");
+        var view = new DashboardViewState { Mode = DashboardMode.Attached };
+        view.AskCancel(snapshot.Runners[0], snapshot.Runners[0].CurrentJob!);
+        string frame = Frame(snapshot, view, width, height);
+        Assert.Contains("Cancel this job? [Y] Yes  [N] No: xxx", frame);
+        Assert.Contains("Cancel", frame.Split('\n')[^1]);
+        Assert.All(frame.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+        view.ClearCancel();
+        view.ToggleHelp();
+        frame = Frame(snapshot, view, width, height);
+        Assert.Contains("C  Cancel the focused runner's job", frame);
+        Assert.DoesNotContain("~", string.Join('\n', frame.Split('\n').Skip(2).Take(10)));
+        foreach (var (w, h) in new[] { (1, 1), (5, 3), (20, 4), (40, 8), (75, 12), (86, 12) })
+        {
+            var tiny = new DashboardViewState();
+            tiny.AskCancel(snapshot.Runners[0], snapshot.Runners[0].CurrentJob!);
+            string[] lines = Frame(snapshot, tiny, w, h).Split('\n');
+            Assert.Equal(h, lines.Length);
+            Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= w));
+        }
+    }
+
     [Theory]
     [InlineData(60, 20)]
     [InlineData(80, 24)]
