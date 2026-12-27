@@ -1,14 +1,22 @@
 using BuildPane.Cli.Commands;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Runner.Builds;
 
 namespace BuildPane.Cli.Composition;
 
 /// <summary>Reads what <c>buildpane status</c> shows, with or without a daemon.</summary>
-public sealed class StatusReader(IConfigStore config, IRunnerBridge bridge, IHostMetricsProvider metrics, IAppPaths paths, TimeProvider time)
+public sealed class StatusReader(IConfigStore config, IRunnerBridge bridge, IHostMetricsProvider metrics, IAppPaths paths, TimeProvider time,
+    IBuildsClient builds, IRunHistoryStore history)
 {
-    /// <returns>The status, and how the daemon is attached or null when none is running.</returns>
-    internal async Task<(StatusOutput Status, DashboardMode? Mode)> ReadAsync(CancellationToken cancellationToken)
+    private static readonly TimeSpan QueueTimeout = TimeSpan.FromSeconds(10);
+
+    internal static string Unchecked(string problem) => "Some queued jobs were not checked: " + problem;
+
+    /// <returns>
+    /// The status, how the daemon is attached or null when none is running, and why some queued jobs could not be checked.
+    /// </returns>
+    internal async Task<(StatusOutput Status, DashboardMode? Mode, string? QueueProblem)> ReadAsync(CancellationToken cancellationToken)
     {
         var configuration = await config.LoadAsync(cancellationToken);
         var connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
@@ -35,7 +43,26 @@ public sealed class StatusReader(IConfigStore config, IRunnerBridge bridge, IHos
         }
         snapshot = snapshot with { Runners = [.. snapshot.Runners, .. configuration.Runners.Where(runner => runner.Enabled && runner.Paused && !snapshot.Runners.Any(state => state.RunnerId == runner.Id))
             .Select(runner => new RunnerState { RunnerId = runner.Id, Name = runner.Name, Target = runner.Target, Status = RunnerStatus.Paused, ChangedAt = snapshot.CapturedAt, Labels = runner.Labels, Ephemeral = runner.Ephemeral })] };
+        (IReadOnlyList<JobAlert> queue, string? problem) = await QueueAlertsAsync(configuration, snapshot.Runners, cancellationToken);
+        snapshot = snapshot with { Alerts = [.. snapshot.Alerts, .. queue] };
         long? workBytes = CommandHelpers.MeasuredWorkSize(configuration, snapshot) ?? await CommandHelpers.WorkSizeAsync(configuration, cancellationToken);
-        return (new StatusOutput(source is not null, configuration.Runners, snapshot, workBytes), source?.Mode);
+        return (new StatusOutput(source is not null, configuration.Runners, snapshot, workBytes), source?.Mode, problem);
+    }
+
+    /// <summary>Works without <c>gh</c>: then there are no alerts about queued jobs, and nothing to report.</summary>
+    private async Task<(IReadOnlyList<JobAlert> Alerts, string? Problem)> QueueAlertsAsync(BuildPaneConfig configuration, IReadOnlyList<RunnerState> runners, CancellationToken cancellationToken)
+    {
+        if (configuration.Settings.Alerts.WaitingMinutes <= 0 || configuration.Runners.All(runner => !runner.Enabled) && configuration.Settings.Repositories.Count == 0) return ([], null);
+        // The shared monitor belongs to the dashboard, and several reads can run at once in the MCP server.
+        var monitor = new BuildsMonitor(builds, token => BuildTargets.LoadAsync(config, history, token), time);
+        using var limit = new CancellationTokenSource(QueueTimeout, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
+        try
+        {
+            BuildsSnapshot snapshot = await monitor.FetchQueueAsync(linked.Token);
+            return (monitor.QueueAlerts(runners), snapshot.Errors.Append(snapshot.QueueError).OfType<BuildsError>()
+                .FirstOrDefault(error => error.Kind is not (BuildsErrorKind.NotInstalled or BuildsErrorKind.NotAuthenticated))?.Message);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return ([], "GitHub did not answer in time."); }
     }
 }

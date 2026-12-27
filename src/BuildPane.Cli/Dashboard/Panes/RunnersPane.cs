@@ -15,7 +15,7 @@ internal static class RunnersPane
         int available = Math.Max(1, height - (height >= 3 ? 2 : 1));
         int contentWidth = Math.Max(0, width - (height >= 3 && width >= 3 ? 2 : 0));
         int selected = view.RunnerIndexFor(snapshot);
-        List<PaneLine> details = available >= 8 ? Details(snapshot.Runners[selected], contentWidth) : [];
+        List<PaneLine> details = available >= 8 ? Details(snapshot, snapshot.Runners[selected], contentWidth) : [];
         bool hint = available >= 5;
         int rows = Math.Max(1, available - details.Count - (hint ? 1 : 0));
         int start = Math.Max(0, Math.Min(selected - rows / 2, snapshot.Runners.Count - rows));
@@ -37,10 +37,11 @@ internal static class RunnersPane
 
     private static PaneLine Row(DashboardSnapshot snapshot, RunnerState runner, bool selected, int idWidth, int width)
     {
-        Color color = Display.StatusColor(runner.Status);
+        JobAlert? alert = snapshot.Alerts.FirstOrDefault(item => item.RunnerId == runner.RunnerId);
+        Color color = alert is null ? Display.StatusColor(runner.Status) : Color.Yellow;
         string marker = selected ? ">" : " ";
         string id = Pad(PaneContent.Shorten(runner.RunnerId, idWidth), idWidth);
-        string status = $" {Display.StatusIcon(runner.Status)} " + Pad(StatusText(runner.Status), 13);
+        string status = $" {(alert is null ? Display.StatusIcon(runner.Status) : "!")} " + Pad(alert is null ? StatusText(runner.Status) : Display.Alert(alert.Kind), 14);
         string elapsed = runner.CurrentJob is { } active ? $" {Display.Duration(active.ElapsedAt(snapshot.CapturedAt))} " : "";
         int budget = Math.Max(0, width - PaneContent.Cells(marker + id + status + elapsed) - 1);
         string detail = runner.CurrentJob is { } job ? $"{job.Repository ?? runner.Target}/{job.JobName}" : runner.Target;
@@ -49,7 +50,7 @@ internal static class RunnersPane
             new Fragment(elapsed, Color.Grey, Right: true));
     }
 
-    private static List<PaneLine> Details(RunnerState runner, int width)
+    private static List<PaneLine> Details(DashboardSnapshot snapshot, RunnerState runner, int width)
     {
         string version = runner.RunnerVersion is null ? "" : $"  |  v{runner.RunnerVersion}";
         string kind = runner.Ephemeral ? "  |  ephemeral" : "";
@@ -59,6 +60,8 @@ internal static class RunnersPane
             PaneLine.Text(PaneContent.Shorten($" Labels: {string.Join(", ", RunnerLabels.Effective(runner.Labels))}", width), Color.Grey),
         };
         if (runner.Message is not null) lines.Add(PaneLine.Text(PaneContent.Shorten($" {runner.Message}", width), Color.Yellow));
+        foreach (JobAlert alert in snapshot.Alerts.Where(alert => alert.RunnerId == runner.RunnerId).Take(2))
+            lines.Add(PaneLine.Text(" ! " + Display.AlertText(alert.Reason, alert, Math.Max(0, width - 3)), Color.Yellow));
         return lines;
     }
 

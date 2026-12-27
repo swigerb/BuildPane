@@ -31,6 +31,7 @@ public sealed class HotkeyController(IKeyReader keys)
             if (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) == 'N') return null;
             if (char.ToUpperInvariant(key.KeyChar) == 'Y')
             {
+                if (!view.CancelVisible) return null;
                 view.SetNotice("Cancel requested.");
                 return new DashboardCommand(DashboardCommandKind.CancelJob, request.RunnerId, JobId: request.JobId);
             }
@@ -167,6 +168,7 @@ public sealed class HotkeyController(IKeyReader keys)
                 return null;
             case 'C':
                 RunnerState? busy = view.FocusedRunner(snapshot);
+                if (!view.CancelVisible) return null;
                 if (view.HistoryOpen) view.SetNotice("Close history with H before canceling a job.");
                 else if (snapshot.Runners.Count > 1 && view.LogRunner(snapshot) is null) view.SetNotice("Select a runner with N before canceling its job.");
                 else if (busy is null) view.SetNotice("No runner selected.");

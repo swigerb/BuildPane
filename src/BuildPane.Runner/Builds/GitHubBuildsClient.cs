@@ -16,14 +16,16 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
     private const int JobsPerPage = 100;
     private const int MaxJobPages = 3;
     /// <summary>Every status of an unfinished run. GitHub filters by one at a time.</summary>
-    internal static readonly string[] ActiveStatuses = ["queued", "in_progress", "waiting", "pending", "requested"];
+    internal static readonly string[] ActiveStatuses = ["requested", "pending", "waiting", "queued", "in_progress"];
     private const int MaxCachedAnswers = 200;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
     private readonly ConcurrentDictionary<string, (string ETag, string Body)> cache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, GitHubRateLimit> limits = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> pauses = new(StringComparer.Ordinal);
 
     public GitHubRateLimit? RateLimit(string host) => limits.GetValueOrDefault(host);
+    public DateTimeOffset? RetryAt(string host) => pauses.TryGetValue(host, out DateTimeOffset retry) ? retry : null;
 
     public async Task<IReadOnlyList<WorkflowRun>> GetRunsAsync(GitHubRepository repository, CancellationToken cancellationToken = default)
     {
@@ -106,6 +108,7 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
         {
             DateTimeOffset retry = answer.Headers.TryGetValue("retry-after", out string? after) && Number(after) is { } seconds ? now.AddSeconds(Math.Clamp(seconds, 1, 3600))
                 : RateLimit(repository.Host) is { Remaining: 0 } limit && limit.ResetsAt > now ? limit.ResetsAt : now.AddMinutes(1);
+            pauses[repository.Host] = retry;
             throw Error(BuildsErrorKind.RateLimited, "GitHub's request limit is used up.", retry);
         }
         if (answer.Status is 403 or 404)
@@ -178,8 +181,9 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
 
     internal static BuildState State(string? status, string? conclusion) => status switch
     {
-        "queued" or "requested" or "pending" => BuildState.Queued,
-        "waiting" => BuildState.Waiting,
+        "queued" or "requested" => BuildState.Queued,
+        // A pending run or job is held back by its concurrency group, not by a missing runner.
+        "waiting" or "pending" => BuildState.Waiting,
         "in_progress" => BuildState.Running,
         "completed" => conclusion switch
         {

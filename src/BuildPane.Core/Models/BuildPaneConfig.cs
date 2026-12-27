@@ -53,6 +53,8 @@ public sealed record BuildPaneSettings
     /// <c>host/owner/repo</c> on GitHub Enterprise.
     /// </summary>
     public IReadOnlyList<string> Repositories { get; init; } = [];
+
+    public AlertSettings Alerts { get; init; } = new();
 }
 
 /// <summary>Cost of a minute relative to a 2-core Linux x64 hosted runner. The defaults are round numbers; GitHub's

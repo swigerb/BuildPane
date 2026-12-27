@@ -17,6 +17,10 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
     /// <summary>How often to look for active runs that are older than the newest ones.</summary>
     internal static readonly TimeSpan OlderActiveInterval = TimeSpan.FromMinutes(1);
     private static readonly int OlderActiveRequests = GitHubBuildsClient.ActiveStatuses.Length;
+
+    /// <summary>How often to look for jobs that wait for a runner, and in how many runs at most.</summary>
+    internal static readonly TimeSpan QueueInterval = TimeSpan.FromMinutes(1);
+    internal const int MaxQueueRuns = 10;
     private const int ConcurrentRequests = 4;
 
     /// <summary>Leaves most of the hourly limit to everything else that uses the account.</summary>
@@ -26,7 +30,8 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
     private readonly object gate = new();
     private readonly Dictionary<GitHubRepository, IReadOnlyList<WorkflowRun>> known = [];
     private readonly ConcurrentDictionary<GitHubRepository, (DateTimeOffset At, IReadOnlyList<WorkflowRun> Runs)> olderActive = [];
-    private readonly ConcurrentDictionary<string, DateTimeOffset> retryAt = [];
+    private readonly Dictionary<string, int> queueRequests = [];
+    private DateTimeOffset queueDue = DateTimeOffset.MinValue;
     private BuildsSnapshot current = BuildsSnapshot.Empty;
     private BuildTargets targets = new([], []);
     private (GitHubRepository Repository, long Id)? opened;
@@ -68,7 +73,7 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
                 if (wake.Task.IsCompleted) wake = NewSignal();
                 signal = wake.Task;
                 open = opened;
-                if (refresh) { runsDue = DateTimeOffset.MinValue; olderActive.Clear(); if (open is not null) jobsDue = DateTimeOffset.MinValue; }
+                if (refresh) { runsDue = DateTimeOffset.MinValue; olderActive.Clear(); queueDue = DateTimeOffset.MinValue; if (open is not null) jobsDue = DateTimeOffset.MinValue; }
                 if (openedChanged) jobsDue = open is null ? DateTimeOffset.MaxValue : DateTimeOffset.MinValue;
                 refresh = openedChanged = false;
             }
@@ -77,6 +82,11 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
             {
                 WorkflowRun? before = Find(open);
                 await PollRunsAsync(open, cancellationToken);
+                if (time.GetUtcNow() >= queueDue)
+                {
+                    await PollQueueAsync(cancellationToken);
+                    queueDue = time.GetUtcNow() + QueueInterval;
+                }
                 runsDue = time.GetUtcNow() + Interval();
                 // A finished run is not followed any more, so fetch its jobs again when it changed.
                 if (open is not null && Find(open) is { } after && before is not null && (after.State != before.State || after.Attempt != before.Attempt)) jobsDue = DateTimeOffset.MinValue;
@@ -103,6 +113,47 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
         return Current;
     }
 
+    /// <summary>One round that also looks for jobs waiting for a runner; see <see cref="QueueAlerts"/>.</summary>
+    public async Task<BuildsSnapshot> FetchQueueAsync(CancellationToken cancellationToken = default)
+    {
+        await PollRunsAsync(null, cancellationToken);
+        await PollQueueAsync(cancellationToken);
+        return Current;
+    }
+
+    /// <summary>Alerts about jobs that wait for a runner, given what the runners here are doing now.</summary>
+    public IReadOnlyList<JobAlert> QueueAlerts(IReadOnlyList<RunnerState> runners)
+    {
+        BuildsSnapshot snapshot = Current;
+        if (snapshot.QueuedJobs.Count == 0) return [];
+        HashSet<(GitHubRepository, long)> active = snapshot.Runs.Where(run => run.IsActive).Select(run => (run.Repository, run.Id)).ToHashSet();
+        return QueueWatch.Check(snapshot.QueuedJobs.Where(job => active.Contains((job.Repository, job.RunId))), Volatile.Read(ref targets), runners, time.GetUtcNow());
+    }
+
+    private async Task PollQueueAsync(CancellationToken cancellationToken)
+    {
+        int patience = targets.Alerts.WaitingMinutes;
+        DateTimeOffset before = time.GetUtcNow() - TimeSpan.FromMinutes(patience);
+        // Later jobs of a running run can wait for a runner too. A run that is younger cannot have a job that waits too long.
+        WorkflowRun[] runs = patience <= 0 ? [] : Current.Runs.Where(run => run.State is BuildState.Queued or BuildState.Running && run.CreatedAt <= before)
+            .OrderBy(run => run.State == BuildState.Queued ? 0 : 1).ThenBy(run => run.CreatedAt).Take(MaxQueueRuns).ToArray();
+        queueRequests.Clear();
+        foreach (IGrouping<string, WorkflowRun> host in runs.GroupBy(run => run.Repository.Host)) queueRequests[host.Key] = host.Count();
+        var found = new IReadOnlyList<WorkflowJob>[runs.Length];
+        var errors = new BuildsError?[runs.Length];
+        await Parallel.ForEachAsync(Enumerable.Range(0, runs.Length), new ParallelOptions { MaxDegreeOfParallelism = ConcurrentRequests, CancellationToken = cancellationToken },
+            async (index, token) =>
+            {
+                found[index] = [];
+                // No answer means no alert.
+                if (Reserve(runs[index].Repository) is { } reserved) { errors[index] = reserved; return; }
+                try { found[index] = (await client.GetJobsAsync(runs[index].Repository, runs[index].Id, token)).Where(job => job.State == BuildState.Queued).ToArray(); }
+                catch (BuildsException error) { errors[index] = error.Error; }
+                catch (Exception error) when (error is not OutOfMemoryException && !token.IsCancellationRequested) { errors[index] = new(BuildsErrorKind.Other, error.Message, runs[index].Repository); }
+            });
+        Update(snapshot => snapshot with { QueuedJobs = found.SelectMany(jobs => jobs).ToArray(), QueueError = errors.OfType<BuildsError>().FirstOrDefault() });
+    }
+
     /// <summary>One bad round is shown and must not end the monitor.</summary>
     private async Task PollRunsAsync((GitHubRepository Repository, long Id)? open, CancellationToken cancellationToken)
     {
@@ -115,7 +166,7 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
 
     private async Task PollRepositoriesAsync((GitHubRepository Repository, long Id)? open, CancellationToken cancellationToken)
     {
-        targets = await loadTargets(cancellationToken);
+        Volatile.Write(ref targets, await loadTargets(cancellationToken));
         IReadOnlyList<GitHubRepository> repositories = targets.Repositories;
         var errors = new BuildsError?[repositories.Count];
         var results = new IReadOnlyList<WorkflowRun>?[repositories.Count];
@@ -125,7 +176,7 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
                 GitHubRepository repository = repositories[index];
                 if (Reserve(repository) is { } reserved) { errors[index] = reserved; return; }
                 try { results[index] = await GetRunsAsync(repository, open, token); }
-                catch (BuildsException error) { errors[index] = Remember(error.Error); }
+                catch (BuildsException error) { errors[index] = error.Error; }
             });
 
         bool answered = false;
@@ -178,7 +229,7 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
         if (problem is null)
         {
             try { jobs = (await client.GetJobsAsync(repository, runId, cancellationToken)).Select(targets.Classify).ToArray(); }
-            catch (BuildsException error) { problem = Remember(error.Error); }
+            catch (BuildsException error) { problem = error.Error; }
             catch (Exception error) when (error is not OutOfMemoryException && !cancellationToken.IsCancellationRequested) { problem = new(BuildsErrorKind.Other, error.Message, repository); }
         }
         Update(snapshot => jobs is not null ? snapshot with { JobsRunId = runId, Jobs = jobs, JobsError = null }
@@ -188,15 +239,9 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
         return Find((repository, runId)) is { IsActive: true } || jobs!.Any(job => job.State is BuildState.Queued or BuildState.Waiting or BuildState.Running);
     }
 
-    private BuildsError Remember(BuildsError error)
-    {
-        if (error is { Kind: BuildsErrorKind.RateLimited, Repository: { } repository, RetryAt: { } retry }) retryAt[repository.Host] = retry;
-        return error;
-    }
-
     private BuildsError? Reserve(GitHubRepository repository)
     {
-        if (retryAt.TryGetValue(repository.Host, out DateTimeOffset retry) && retry > time.GetUtcNow())
+        if (client.RetryAt(repository.Host) is { } retry && retry > time.GetUtcNow())
             return new(BuildsErrorKind.RateLimited, "GitHub asked for a pause between requests.", repository, retry);
         if (client.RateLimit(repository.Host) is not { } limit || limit.ResetsAt <= time.GetUtcNow() || limit.Remaining > limit.Limit * ReserveShare) return null;
         return new(BuildsErrorKind.RateLimited, "Paused so that GitHub's request limit is not used up.", repository, limit.ResetsAt);
@@ -210,8 +255,9 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
         {
             double perHour = (client.RateLimit(host.Key)?.Limit ?? 5000) * BudgetShare;
             int count = host.Count();
-            int older = OlderActiveRequests * host.Count(olderActive.ContainsKey);
-            // Up to a minute apart, the search for older runs has its own pace; beyond that it happens every round.
+            // Both searches happen once a minute.
+            int older = OlderActiveRequests * host.Count(olderActive.ContainsKey) + queueRequests.GetValueOrDefault(host.Key);
+            // Up to a minute apart, they have their own pace; beyond that they happen every round.
             double left = perHour - older * (TimeSpan.FromHours(1) / OlderActiveInterval);
             TimeSpan affordable = left > 0 && TimeSpan.FromHours(count / left) is var fast && fast <= OlderActiveInterval ? fast : TimeSpan.FromHours((count + older) / Math.Max(1, perHour));
             if (affordable > interval) interval = affordable;

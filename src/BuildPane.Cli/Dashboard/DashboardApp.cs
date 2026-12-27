@@ -32,7 +32,10 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         bool quitSent = false;
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
-        IRenderable Render() => DashboardView.Render(source.Current, view, console.Profile.Width, console.Profile.Height, time.GetUtcNow());
+        IRenderable Render() => DashboardView.Render(WithQueueAlerts(source.Current), view, console.Profile.Width, console.Profile.Height, time.GetUtcNow());
+        // The daemon has no GitHub access, so whoever shows the alerts about queued jobs works them out.
+        DashboardSnapshot WithQueueAlerts(DashboardSnapshot snapshot) =>
+            builds?.Monitor.QueueAlerts(snapshot.Runners) is { Count: > 0 } queue ? snapshot with { Alerts = [.. snapshot.Alerts, .. queue] } : snapshot;
         void Notify()
         {
             foreach (string notification in notifier.Poll(source.Current, time.GetUtcNow()))

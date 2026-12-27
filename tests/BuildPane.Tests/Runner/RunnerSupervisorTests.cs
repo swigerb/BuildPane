@@ -464,7 +464,10 @@ public sealed class RunnerSupervisorTests
             await UntilAsync(() => supervisor.State.CurrentJob?.RunUrl is not null);
             Assert.Equal("https://github.com/o/r/actions/runs/123", supervisor.State.CurrentJob!.RunUrl);
             tail.Publish(new StepStartedSignal(null, 1, "test"));
+            DateTimeOffset? started = supervisor.State.LastOutputAt;
+            Assert.NotNull(started);
             tail.Publish(new StepOutputSignal(null, LogSeverity.Info, "visible secret-value"));
+            await UntilAsync(() => supervisor.State.LastOutputAt > started);
             tail.Publish(new StepOutputSignal(null, LogSeverity.Error, "##[error] failure"));
             child.Publish("Job build completed with result: Failed");
             await UntilAsync(() => supervisor.State.LastJob?.Result == JobResult.Failed);

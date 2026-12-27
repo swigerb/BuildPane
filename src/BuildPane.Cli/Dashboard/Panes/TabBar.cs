@@ -25,7 +25,8 @@ internal static class TabBar
     /// <summary>How many things in a tab need the user, shown as a badge on it.</summary>
     internal static int Attention(DashboardSnapshot snapshot, DashboardTab tab) => tab switch
     {
-        DashboardTab.Runners => snapshot.Runners.Count(NeedsAttention),
+        DashboardTab.Runners => snapshot.Runners.Count(runner => NeedsAttention(runner) || snapshot.Alerts.Any(alert => alert.RunnerId == runner.RunnerId)),
+        DashboardTab.Builds => snapshot.Alerts.Count(BuildsPane.IsQueued),
         _ => 0,
     };
 

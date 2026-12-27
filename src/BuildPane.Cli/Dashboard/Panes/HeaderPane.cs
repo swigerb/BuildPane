@@ -7,7 +7,7 @@ namespace BuildPane.Cli.Dashboard.Panes;
 internal static class HeaderPane
 {
     public static int Height(DashboardSnapshot snapshot, int width, string? notice = null) =>
-        notice is not null || width < 100 && HasUpdate(snapshot) ? 3 : 2;
+        notice is not null || snapshot.Alerts.Count > 0 || width < 100 && HasUpdate(snapshot) ? 3 : 2;
 
     private static bool HasUpdate(DashboardSnapshot snapshot) =>
         snapshot.Runners.Any(runner => RunnerVersion.IsOutdated(runner.RunnerVersion, snapshot.LatestRunnerVersion) == true);
@@ -43,6 +43,7 @@ internal static class HeaderPane
         }
         branding.Add(new Fragment("  ", Color.Grey));
         branding.Add(new Fragment(state, color, true));
+        if (snapshot.Alerts.Count > 0) branding.Add(new Fragment($"  ! {snapshot.Alerts.Count} {(snapshot.Alerts.Count == 1 ? "alert" : "alerts")}", Color.Yellow, true));
         branding.Add(new Fragment($"  {modeText}", Color.Grey));
         int brandingWidth = branding.Sum(fragment => new Segment(fragment.Text).CellCount());
         if (width >= 60)
@@ -81,12 +82,23 @@ internal static class HeaderPane
         if (height == 3)
         {
             var extra = new List<Fragment>();
+            notice ??= Alert(snapshot, width - 2);
             if (notice is not null) extra.Add(new Fragment($" {notice}", Color.Yellow));
             if (width < 100 && update && (notice is null || new Segment(PaneContent.Clean(notice)).CellCount() + 1 + "[runner update]".Length + 1 <= width))
                 extra.Add(new Fragment("[runner update]", Color.Grey, Right: true));
             lines.Add(new(extra.ToArray()));
         }
         return new PaneContent("", lines, height, false);
+    }
+
+    /// <summary>One alert at a time, five seconds each.</summary>
+    private static string? Alert(DashboardSnapshot snapshot, int width)
+    {
+        int count = snapshot.Alerts.Count;
+        if (count == 0) return null;
+        int index = (int)(snapshot.CapturedAt.ToUnixTimeSeconds() / 5 % count);
+        string position = count == 1 ? "! " : $"! {index + 1}/{count} ";
+        return position + Display.Alert(snapshot.Alerts[index], Math.Max(0, width - position.Length));
     }
 
     private static string Counts(int listening, int building, int draining, int recycling, int offline, int paused, int transitional, string? transition, bool compact, bool empty)
