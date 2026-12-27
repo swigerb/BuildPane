@@ -18,6 +18,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private bool registering;
     private bool lockHeld;
     private bool beingRemoved;
+    private bool usedRegistration;
     private bool restart;
     private bool jobFinished;
     // The job being canceled; kept until the interrupted listener has exited.
@@ -41,6 +42,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     /// Whether the runner is stopping for <c>runner remove</c>, which unregisters it on GitHub and needs its registration for that.
     /// </summary>
     internal bool BeingRemoved { set { lock (gate) beingRemoved = value; } }
+
+    /// <summary>
+    /// Whether an ephemeral runner may still have the registration that its last job used up. It is removed before the next start.
+    /// </summary>
+    internal bool UsedRegistration { get { lock (gate) return usedRegistration; } init => usedRegistration = value; }
 
     /// <summary>Starts again if the last start failed only because something else held the runner's lock.</summary>
     internal void RetryAfterLock()
@@ -231,6 +237,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             {
                 lock (gate) if (stopping || paused) break;
                 await WaitForCleaningAsync(cancellationToken);
+                if (usedRegistration) await RemoveUsedRegistrationAsync();
                 if (profile.Ephemeral && (jobFinished || !services.Registrar.IsRegistered(profile)))
                 {
                     Set(RunnerStatus.Recycling);
@@ -292,7 +299,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     canceled = cancelingJob is not null;
                     cancelingJob = null;
                     // Keeps a pause or resume from canceling the loop while the registration is being removed.
-                    registering = profile.Ephemeral && jobFinished && !beingRemoved;
+                    usedRegistration = profile.Ephemeral && jobFinished;
+                    registering = usedRegistration && !beingRemoved;
                 }
                 if (registering) await RemoveUsedRegistrationAsync();
                 lock (gate)
@@ -359,6 +367,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         try { if (services.Registrar.IsRegistered(profile)) await services.Registrar.UnregisterAsync(profile, null, CancellationToken.None); }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, "Could not remove the used registration: " + services.Redactor.Redact(exception.Message)); }
+        lock (gate) usedRegistration = false;
     }
 
     private async Task ConsumeAsync(IManagedProcess child, CancellationToken cancellationToken)
