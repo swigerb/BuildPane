@@ -55,7 +55,8 @@ internal static class HookScripts
 
     private static string Node(RunnerProfile profile) => Path.Combine(profile.InstallDirectory, "externals", "node24", "bin", OperatingSystem.IsWindows() ? "node.exe" : "node");
 
-    private static string ChainPs(RunnerProfile profile, string? path, bool ignore) => "$code = 0" + (path is null ? "" : """
+    // An empty value in .env means no hook to the runner.
+    private static string ChainPs(RunnerProfile profile, string? path, bool ignore) => "$code = 0" + (string.IsNullOrEmpty(path) ? "" : """
 
         $old = __PATH__
         $missing = !(Test-Path -LiteralPath $old -PathType Leaf)
@@ -80,7 +81,7 @@ internal static class HookScripts
         if ($code -ne 0 -and !$missing) { Write-Warning '__WARNING__'; __IGNORE__ }
         """.Replace("__PATH__", Ps(path)).Replace("__COMMAND__", Ps(". " + Ps(path))).Replace("__NODE__", Ps(Node(profile))).Replace("__WARNING__", ignore ? "BuildPane chained hook failed (job continues)" : "BuildPane chained hook failed").Replace("__IGNORE__", ignore ? "$code = 0" : ""));
 
-    private static string ChainSh(RunnerProfile profile, string? path, bool ignore) => "code=0" + (path is null ? "" : """
+    private static string ChainSh(RunnerProfile profile, string? path, bool ignore) => "code=0" + (string.IsNullOrEmpty(path) ? "" : """
 
         old=__PATH__
         missing=0
