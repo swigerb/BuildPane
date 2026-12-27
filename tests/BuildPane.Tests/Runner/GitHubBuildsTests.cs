@@ -366,7 +366,7 @@ public sealed class GitHubBuildsTests
         new(client, _ => Task.FromResult(new BuildTargets(repositories, [])), time);
     private static GitHubBuildsClient Client(Gh gh) => new(gh, new SecretRedactor(), new FakeTimeProvider(Now));
     private static GitHubRepository Repository(string text) => GitHubRepository.TryParse(text, out GitHubRepository? repository) ? repository : throw new ArgumentException(text);
-    private static RunnerProfile Runner(string id, string target) => new() { Id = id, Name = id, Scope = RunnerScope.Repository, Target = target, InstallDirectory = "/r/" + id };
+    private static RunnerProfile Runner(string id, string target) => new() { Id = id, Name = id, Scope = RunnerScope.Repository, Target = target, InstallDirectory = Path.GetFullPath("/r/" + id) };
     private static WorkflowRun Build(long id, BuildState state, int minutes, GitHubRepository? repository = null) =>
         new() { Id = id, Repository = repository ?? Api, State = state, CreatedAt = Now.AddMinutes(-minutes) };
     private static WorkflowJob Hosted(BuildState state) => new() { Id = 1, RunId = 1, Repository = Api, Name = "build", State = state, RunnerKind = BuildRunnerKind.GitHubHosted };
