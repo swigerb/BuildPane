@@ -162,6 +162,14 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     }
     public void ToggleHelp() => HelpOpen = !HelpOpen;
 
+    /// <summary>Shows all runners again when the focused one is gone.</summary>
+    public void SyncRunners(DashboardSnapshot snapshot)
+    {
+        if (FocusedRunnerId is null || snapshot.Runners.Any(runner => runner.RunnerId == FocusedRunnerId)) return;
+        FocusedRunnerId = null;
+        Logs.SetRunner(null);
+    }
+
     public void CycleRunner(DashboardSnapshot snapshot)
     {
         if (snapshot.Runners.Count <= 1)

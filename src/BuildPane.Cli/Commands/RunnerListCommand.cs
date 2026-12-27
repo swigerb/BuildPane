@@ -12,7 +12,7 @@ public sealed class RunnerListCommand(CommandOutput outputService, IConfigStore 
         if (settings.Json) Output.Json<IReadOnlyList<RunnerProfile>>(configuration.Runners);
         else if (configuration.Runners.Count == 0) Output.Line("No runners configured. Run 'buildpane init' to add one.");
         else Output.Table(["ID", "Name", "Scope", "Target", "Mode"], configuration.Runners.Select(runner => new string?[] {
-            runner.Id, runner.Name, runner.Scope.ToString(), runner.Target, runner.Ephemeral ? "Ephemeral" : "Persistent" }));
+            runner.Id, runner.Name, runner.Scope.ToString(), runner.Target, runner.Removing is not null ? "Removing" : runner.Ephemeral ? "Ephemeral" : "Persistent" }));
         return 0;
     }
 }
