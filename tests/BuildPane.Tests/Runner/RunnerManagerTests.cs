@@ -39,7 +39,7 @@ public sealed class RunnerManagerTests
             Assert.True(hooks.Refreshed);
             Assert.Equal("registered", File.ReadAllText(Path.Combine(profile.InstallDirectory, ".runner")));
             Assert.True(File.Exists(Path.Combine(profile.InstallDirectory, "new")));
-            await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
+            await manager.RemoveAsync("r", null, true, cancellationToken: TestContext.Current.CancellationToken);
             Assert.False(Directory.Exists(profile.InstallDirectory));
             Assert.Empty((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
         }
@@ -65,7 +65,7 @@ public sealed class RunnerManagerTests
             var registrar = new Registrar { FailRemoval = unregisterFails };
             var github = new GitHub { RefuseRemoval = !unregisterFails };
             var manager = new RunnerManager(config, new Downloader(), registrar, github, hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
-            await Assert.ThrowsAnyAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, TestContext.Current.CancellationToken));
+            await Assert.ThrowsAnyAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, cancellationToken: TestContext.Current.CancellationToken));
             Assert.Equal(HookInstallState.Installed, (await hooks.GetStatusAsync(profile, TestContext.Current.CancellationToken)).State);
             Assert.Equal(unregisterFails, registrar.RemovalAttempted);
             Assert.Single((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
@@ -91,7 +91,7 @@ public sealed class RunnerManagerTests
             registrar.OnRemoval = () => Assert.Equal(HookInstallState.Installed, hooks.State);
             hooks.OnUninstall = () => Assert.True(registrar.Removed);
             var manager = new RunnerManager(config, new Downloader(), registrar, new GitHub(), hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
-            await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
+            await manager.RemoveAsync("r", null, true, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(HookInstallState.NotInstalled, hooks.State);
             Assert.Empty((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
         }
@@ -285,7 +285,7 @@ public sealed class RunnerManagerTests
             Directory.CreateDirectory(Path.GetDirectoryName(pack)!);
             File.WriteAllText(pack, "pack");
             ReadOnly(pack);
-            await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
+            await manager.RemoveAsync("r", null, true, cancellationToken: TestContext.Current.CancellationToken);
             Assert.False(Directory.Exists(profile.InstallDirectory));
             Assert.True(registrar.Removed);
             Assert.False(github.RemovalRequested);
@@ -309,7 +309,7 @@ public sealed class RunnerManagerTests
             string link = Path.Combine(profile.InstallDirectory, "work", "linked");
             Directory.CreateDirectory(Path.GetDirectoryName(link)!);
             DirectoryLink(link, external);
-            await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
+            await manager.RemoveAsync("r", null, true, cancellationToken: TestContext.Current.CancellationToken);
             Assert.False(Directory.Exists(profile.InstallDirectory));
             Assert.Equal("external", File.ReadAllText(pack));
             Assert.NotEqual(FileAttributes.Normal, File.GetAttributes(pack) & FileAttributes.ReadOnly);
@@ -337,7 +337,7 @@ public sealed class RunnerManagerTests
                 try { _ = Directory.EnumerateFiles(denied).ToArray(); Assert.Skip("Directory permission failures require a non-root Unix user."); }
                 catch (UnauthorizedAccessException) { }
             }
-            var failure = await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, TestContext.Current.CancellationToken));
+            var failure = await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, cancellationToken: TestContext.Current.CancellationToken));
             Assert.Contains(profile.InstallDirectory, failure.Message);
             Assert.Contains("retry", failure.Message, StringComparison.OrdinalIgnoreCase);
             Assert.True(File.Exists(Path.Combine(paths.StateDirectory, "r.owned")));
@@ -347,7 +347,7 @@ public sealed class RunnerManagerTests
             locked?.Dispose();
             locked = null;
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(denied, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            await manager.RemoveAsync("r", null, false, TestContext.Current.CancellationToken);
+            await manager.RemoveAsync("r", null, false, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(1, registrar.UnregisterCalls);
             Assert.Equal(1, github.RemovalRequests);
             Assert.False(Directory.Exists(profile.InstallDirectory));
@@ -376,7 +376,7 @@ public sealed class RunnerManagerTests
             var manager = new RunnerManager(config, new Downloader(), registrar, github, hooks, new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
             if (registrationFileExists) registrar.MissingExecutable = true;
             else Directory.Delete(profile.InstallDirectory, true);
-            await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
+            await manager.RemoveAsync("r", null, true, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(registrationFileExists ? 1 : 0, registrar.UnregisterCalls);
             Assert.False(github.RemovalRequested);
             Assert.Empty((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
@@ -395,14 +395,14 @@ public sealed class RunnerManagerTests
             var (_, config, profile, paths, _, github) = await RemovalAsync(root);
             var registrar = new Registrar { FileRegistration = true, NativeFailure = 5 };
             var manager = new RunnerManager(config, new Downloader(), registrar, github, new Hooks(), new SupervisorLock(paths, Path.Combine(root, "locks")), paths);
-            var failure = await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, TestContext.Current.CancellationToken));
+            var failure = await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, false, cancellationToken: TestContext.Current.CancellationToken));
             Assert.Contains("configuration executable", failure.Message);
             Assert.Contains("--local-only", failure.Message);
             Assert.IsType<System.ComponentModel.Win32Exception>(failure.InnerException);
             Assert.Single((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
-            await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken));
+            await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, true, cancellationToken: TestContext.Current.CancellationToken));
             registrar.NativeFailure = 2;
-            await manager.RemoveAsync("r", null, true, TestContext.Current.CancellationToken);
+            await manager.RemoveAsync("r", null, true, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Empty((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners);
         }
         finally { Cleanup(root); }
@@ -518,7 +518,7 @@ public sealed class RunnerManagerTests
         public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
 
-    private sealed class Downloader : IRunnerDownloader
+    internal sealed class Downloader : IRunnerDownloader
     {
         public bool FailWork { get; init; }
         public bool ReadOnly { get; init; }
@@ -543,7 +543,7 @@ public sealed class RunnerManagerTests
         }
     }
 
-    private sealed class Registrar : IRunnerRegistrar
+    internal sealed class Registrar : IRunnerRegistrar
     {
         public bool Removed { get; private set; }
         public bool RemovalAttempted { get; private set; }
@@ -570,7 +570,7 @@ public sealed class RunnerManagerTests
         }
     }
 
-    private sealed class GitHub : IGitHubClient
+    internal sealed class GitHub : IGitHubClient
     {
         public int RemovalRequests { get; private set; }
         public bool RemovalRequested { get; private set; }
@@ -592,7 +592,7 @@ public sealed class RunnerManagerTests
         public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(RepositoryVisibility.Private);
     }
 
-    private sealed class Hooks : IHookManager
+    internal sealed class Hooks : IHookManager
     {
         public bool Cancel { get; init; }
         public bool Fail { get; init; }
