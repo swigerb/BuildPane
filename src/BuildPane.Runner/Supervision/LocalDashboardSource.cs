@@ -84,6 +84,11 @@ public sealed class LocalDashboardSource : IDashboardSource
             bool paused = command.Kind == DashboardCommandKind.PauseRunner;
             return await fleet.SetPausedAsync(command.RunnerId, paused, cancellationToken) ? new(true) : new(false, "Unknown runner.");
         }
+        if (command.Kind == DashboardCommandKind.CancelJob)
+        {
+            if (command.RunnerId is null) return new(false, "A runner id is required.");
+            return await fleet.CancelJobAsync(command.RunnerId, command.JobId, cancellationToken);
+        }
         if (command.Kind != DashboardCommandKind.Shutdown) return new(false, "Unknown command.");
         TaskCompletionSource<DashboardCommandResult> request;
         bool start = false;
