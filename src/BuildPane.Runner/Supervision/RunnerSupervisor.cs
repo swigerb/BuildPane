@@ -208,12 +208,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     {
                         SecretValue token = await services.GitHub.CreateRunnerTokenAsync(RunnerTokenKind.Registration, profile.Scope, profile.Target, profile.GitHubUrl, cancellationToken);
                         lock (gate) { if (stopping || paused) break; registering = true; }
-                        try
-                        {
-                            // A listener interrupted during its one job keeps its local configuration, which blocks registering.
-                            if (jobFinished && services.Registrar.IsRegistered(profile)) await services.Registrar.UnregisterAsync(profile, null, cancellationToken);
-                            await services.Registrar.RegisterAsync(profile, token, true, cancellationToken);
-                        }
+                        try { await services.Registrar.RegisterAsync(profile, token, true, cancellationToken); }
                         finally { lock (gate) registering = false; }
                     }
                     catch (RegistrationTokenRequiredException exception) { Set(RunnerStatus.NeedsRegistration, services.Redactor.Redact(exception.Message)); break; }
@@ -260,11 +255,16 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     lock (gate) process = null;
                     await child.DisposeAsync();
                 }
+                bool canceled;
                 lock (gate)
                 {
                     if (state.CurrentJob is { CompletedAt: null } open) Complete(open, cancelingJob is not null && workerResult is not (JobResult.Succeeded or JobResult.SucceededWithIssues) ? JobResult.Canceled : workerResult ?? JobResult.Unknown, services.Time.GetUtcNow());
-                    bool canceled = cancelingJob is not null;
+                    canceled = cancelingJob is not null;
                     cancelingJob = null;
+                }
+                if (profile.Ephemeral && jobFinished) await RemoveUsedRegistrationAsync();
+                lock (gate)
+                {
                     if (stopping) break;
                     if (paused) break;
                     // The interrupt ended the listener as well, so start it again unless its exit needs other handling.
@@ -314,6 +314,17 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// A listener interrupted during its only job keeps its local configuration. That blocks registering again, and a later
+    /// start would use a registration that GitHub has already dropped, so remove it even when stopping or pausing.
+    /// </summary>
+    private async Task RemoveUsedRegistrationAsync()
+    {
+        try { if (services.Registrar.IsRegistered(profile)) await services.Registrar.UnregisterAsync(profile, null, CancellationToken.None); }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Error, "Could not remove the used registration: " + services.Redactor.Redact(exception.Message)); }
     }
 
     private async Task ConsumeAsync(IManagedProcess child, CancellationToken cancellationToken)
