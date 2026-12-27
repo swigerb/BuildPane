@@ -1,0 +1,400 @@
+using System.Collections.Concurrent;
+using BuildPane.Core.Abstractions;
+using BuildPane.Core.Configuration;
+using BuildPane.Core.Models;
+using BuildPane.Runner.Provisioning;
+using BuildPane.Runner.Supervision;
+using Child = BuildPane.Tests.Runner.RunnerSupervisorTests.Child;
+
+namespace BuildPane.Tests.Runner;
+
+/// <summary>Configuration changes while a fleet is supervising.</summary>
+public sealed class RunnerFleetChangeTests
+{
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task First_runner_added_to_an_empty_fleet_starts()
+    {
+        await using var home = await Home.StartAsync();
+        Assert.Empty(home.Fleet.States);
+        await home.SaveAsync(home.Profile("a"));
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening);
+    }
+
+    [Fact]
+    public async Task Changing_enabled_adds_and_removes_a_runner_without_touching_the_others()
+    {
+        await using var home = await Home.StartAsync("a", "c");
+        Child a = home.Listeners.Only("a");
+        a.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+
+        await home.SaveAsync(home.Profile("a"), home.Profile("b"), home.Profile("c"));
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening);
+        Assert.Equal(["a", "b", "c"], home.Fleet.States.Select(state => state.RunnerId));
+
+        await home.SaveAsync(home.Profile("a"), home.Profile("b") with { Enabled = false }, home.Profile("c"));
+        await home.UntilAsync(() => home.Status("b") is null);
+        Assert.Equal(1, home.Listeners.Only("b").Interrupts);
+
+        await home.SaveAsync(home.Profile("a"), home.Profile("b"), home.Profile("c"));
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening);
+        Assert.Equal(2, home.Listeners.Of("b").Count);
+        Assert.Equal(RunnerStatus.Busy, home.Status("a"));
+        Assert.Equal(0, a.Interrupts);
+        Assert.Equal(0, home.Listeners.Only("c").Interrupts);
+    }
+
+    [Fact]
+    public async Task Disabling_a_busy_runner_waits_for_its_job_and_enabling_it_meanwhile_brings_it_back()
+    {
+        await using var home = await Home.StartAsync("a");
+        Child first = home.Listeners.Only("a");
+        first.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        await home.SaveAsync(home.Profile("a") with { Enabled = false });
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Draining);
+        await home.SaveAsync(home.Profile("a"));
+        await Task.Delay(1500, Token);
+        Assert.Equal(0, first.Interrupts);
+        Assert.Equal(RunnerStatus.Draining, home.Status("a"));
+        // Resuming must not start a runner that is on its way out.
+        Assert.True(await home.Fleet.SetPausedAsync("a", false, Token));
+        Assert.Equal(RunnerStatus.Draining, home.Status("a"));
+        first.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening && home.Listeners.Of("a").Count == 2);
+    }
+
+    [Fact]
+    public async Task Paused_runners_can_be_added_and_removed()
+    {
+        await using var home = await Home.StartAsync("a");
+        await home.SaveAsync(home.Profile("a"), home.Profile("b") with { Paused = true });
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Paused);
+        await home.Manager().RemoveAsync("b", null, false, cancellationToken: Token);
+        await home.UntilAsync(() => home.Status("b") is null);
+        Assert.Empty(home.Listeners.Of("b"));
+    }
+
+    [Fact]
+    public async Task An_id_reused_for_another_runner_gets_a_new_supervisor()
+    {
+        await using var home = await Home.StartAsync("a");
+        await home.SaveAsync(home.Profile("a") with { Target = "o/other" });
+        await home.UntilAsync(() => home.Fleet.States is [{ Target: "o/other", Status: RunnerStatus.Listening }]);
+        Assert.Equal(1, home.Listeners.Of("a")[0].Interrupts);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_unusable_configuration_is_reported_once_and_changes_nothing(bool missing)
+    {
+        await using var home = await Home.StartAsync("a");
+        string valid = File.ReadAllText(home.Paths.ConfigFile);
+        if (missing) File.Delete(home.Paths.ConfigFile);
+        else Replace(home.Paths.ConfigFile, "{ \"runners\": [");
+        await home.UntilAsync(() => home.Log.Contains("Could not apply configuration changes"));
+        await Task.Delay(1500, Token);
+        Assert.Single(home.Log.Texts, text => text.Contains("Could not apply configuration changes", StringComparison.Ordinal));
+        Assert.Equal(RunnerStatus.Listening, home.Status("a"));
+        Assert.Equal(0, home.Listeners.Only("a").Interrupts);
+        Replace(home.Paths.ConfigFile, valid);
+        await home.UntilAsync(() => home.Log.Contains("can be read again"));
+        await home.SaveAsync(home.Profile("a"), home.Profile("b"));
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening);
+    }
+
+    /// <summary>In one step, so that the fleet can't read half a file.</summary>
+    private static void Replace(string path, string text)
+    {
+        File.WriteAllText(path + ".new", text);
+        for (int attempt = 0; ; attempt++)
+        {
+            try { File.Move(path + ".new", path, true); return; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException && attempt < 50) { Thread.Sleep(20); }
+        }
+    }
+
+    [Fact]
+    public async Task A_runner_whose_lock_was_held_starts_once_the_lock_is_free()
+    {
+        await using var home = await Home.StartAsync("a");
+        RunnerProfile profile = home.Profile("b");
+        using (IDisposable? lease = home.Locks.TryAcquireRunner(profile))
+        {
+            Assert.NotNull(lease);
+            await home.SaveAsync(home.Profile("a"), profile);
+            await home.UntilAsync(() => home.Status("b") == RunnerStatus.Faulted);
+            DateTimeOffset since = home.Fleet.States[1].ChangedAt;
+            await Task.Delay(1500, Token);
+            Assert.Equal(since, home.Fleet.States[1].ChangedAt);
+        }
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening);
+    }
+
+    [Fact]
+    public async Task Renaming_the_id_of_a_busy_runner_starts_the_new_one_after_the_job()
+    {
+        await using var home = await Home.StartAsync("a");
+        Child first = home.Listeners.Only("a");
+        first.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        await home.SaveAsync(home.Profile("a") with { Id = "b" });
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Draining);
+        await Task.Delay(1500, Token);
+        Assert.Null(home.Status("b"));
+        first.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.Status("a") is null && home.Status("b") == RunnerStatus.Listening);
+    }
+
+    [Theory]
+    [InlineData(StopMode.Drain)]
+    [InlineData(StopMode.CancelJobs)]
+    public async Task Removing_an_ephemeral_runner_while_it_registers_unregisters_it(StopMode mode)
+    {
+        var registrar = new SlowRegistrar();
+        await using var home = new Home(registrar);
+        RunnerProfile profile = home.Profile("a") with { Ephemeral = true };
+        File.Delete(Path.Combine(profile.InstallDirectory, ".runner"));
+        await home.SaveAsync(profile);
+        await home.RunAsync();
+        await registrar.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        Task removal = home.Manager(registrar).RemoveAsync("a", null, false, mode, cancellationToken: Token);
+        await Task.Delay(2500, Token);
+        Assert.False(removal.IsCompleted);
+        registrar.Release.SetResult();
+        await removal.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        Assert.True(registrar.Unregistered);
+        Assert.Empty(home.Listeners.Of("a"));
+        Assert.Null(home.Status("a"));
+    }
+
+    private sealed class SlowRegistrar : IRunnerRegistrar
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool Unregistered { get; private set; }
+        public bool IsRegistered(RunnerProfile profile) => File.Exists(Path.Combine(profile.InstallDirectory, ".runner"));
+        public async Task RegisterAsync(RunnerProfile profile, SecretValue registrationToken, bool replace, CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            File.WriteAllText(Path.Combine(profile.InstallDirectory, ".runner"), "registered");
+        }
+        public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default)
+        {
+            Unregistered = true;
+            File.Delete(Path.Combine(profile.InstallDirectory, ".runner"));
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Removing_a_busy_runner_waits_for_the_job_then_unregisters_it()
+    {
+        await using var home = await Home.StartAsync("a", "b");
+        Child listener = home.Listeners.Only("a");
+        listener.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        var registrar = new RunnerManagerTests.Registrar { FileRegistration = true };
+        int waits = 0;
+        Task removal = home.Manager(registrar).RemoveAsync("a", null, false, StopMode.Drain, () => waits++, Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Draining);
+        await Task.Delay(500, Token);
+        Assert.False(removal.IsCompleted);
+        Assert.False(registrar.RemovalAttempted);
+        Assert.Equal(0, listener.Interrupts);
+        listener.Publish("Job build completed with result: Succeeded");
+        await removal.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        Assert.True(registrar.Removed);
+        Assert.Equal(1, waits);
+        Assert.Null(home.Status("a"));
+        Assert.Equal("b", Assert.Single((await home.Config.LoadAsync(Token)).Runners).Id);
+        Assert.Equal(RunnerStatus.Listening, home.Status("b"));
+        Assert.Equal(0, home.Listeners.Only("b").Interrupts);
+    }
+
+    [Fact]
+    public async Task Forcing_a_removal_overrides_one_that_waits_for_the_job()
+    {
+        await using var home = await Home.StartAsync("a");
+        Child listener = home.Listeners.Only("a");
+        listener.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        Task waiting = home.Manager().RemoveAsync("a", null, false, cancellationToken: Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Draining);
+        Task forced = home.Manager().RemoveAsync("a", null, false, StopMode.CancelJobs, cancellationToken: Token);
+        await Task.WhenAll(waiting, forced).WaitAsync(TimeSpan.FromSeconds(10), Token);
+        Assert.Equal(1, listener.Interrupts);
+        Assert.Null(home.Status("a"));
+        Assert.Empty((await home.Config.LoadAsync(Token)).Runners);
+    }
+
+    [Fact]
+    public async Task A_removal_that_fails_to_unregister_starts_the_runner_again()
+    {
+        await using var home = await Home.StartAsync("a");
+        var registrar = new RunnerManagerTests.Registrar { FileRegistration = true, FailRemoval = true };
+        var failure = await Assert.ThrowsAsync<BuildPaneException>(() => home.Manager(registrar).RemoveAsync("a", null, false, cancellationToken: Token));
+        Assert.Equal("unregister failed", failure.Message);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening && home.Listeners.Of("a").Count == 2);
+        Assert.Null(Assert.Single((await home.Config.LoadAsync(Token)).Runners).Removing);
+    }
+
+    [Fact]
+    public async Task Without_a_removal_token_a_forced_removal_leaves_the_job_alone()
+    {
+        await using var home = await Home.StartAsync("a");
+        home.Listeners.Only("a").Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        await Assert.ThrowsAsync<RegistrationTokenRequiredException>(() => home.Manager(github: new() { RefuseRemoval = true })
+            .RemoveAsync("a", null, false, StopMode.CancelJobs, cancellationToken: Token));
+        await Task.Delay(1500, Token);
+        Assert.Equal(RunnerStatus.Busy, home.Status("a"));
+        Assert.Equal(0, home.Listeners.Only("a").Interrupts);
+    }
+
+    [Fact]
+    public async Task Canceling_a_waiting_removal_keeps_the_runner()
+    {
+        await using var home = await Home.StartAsync("a");
+        Child listener = home.Listeners.Only("a");
+        listener.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        using var cancellation = new CancellationTokenSource();
+        Task removal = home.Manager().RemoveAsync("a", null, false, cancellationToken: cancellation.Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Draining);
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => removal);
+        Assert.Null(Assert.Single((await home.Config.LoadAsync(Token)).Runners).Removing);
+        listener.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening && home.Listeners.Of("a").Count == 2);
+    }
+
+    [Fact]
+    public async Task An_interrupted_removal_is_reported_at_start_and_can_be_finished()
+    {
+        await using var home = new Home();
+        await home.SaveAsync(home.Profile("a") with { Removing = StopMode.Drain });
+        await home.RunAsync();
+        Assert.Empty(home.Fleet.States);
+        Assert.True(home.Log.Contains("buildpane runner remove a"));
+        await home.Manager().RemoveAsync("a", null, false, cancellationToken: Token);
+        Assert.Empty((await home.Config.LoadAsync(Token)).Runners);
+    }
+
+    [Fact]
+    public async Task Stopping_the_fleet_ends_a_removal_that_is_waiting()
+    {
+        await using var home = await Home.StartAsync("a");
+        home.Listeners.Only("a").Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        Task removal = home.Manager().RemoveAsync("a", null, false, cancellationToken: Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Draining);
+        await home.Fleet.StopAsync(StopMode.CancelJobs, Token);
+        await removal.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        Assert.Empty((await home.Config.LoadAsync(Token)).Runners);
+    }
+
+    [Fact]
+    public async Task Two_changes_at_the_same_time_are_both_applied()
+    {
+        await using var home = await Home.StartAsync("a");
+        await Task.WhenAll(
+            home.Manager().RemoveAsync("a", null, false, cancellationToken: Token),
+            home.Config.UpdateAsync(value => value with { Runners = [.. value.Runners, home.Profile("b")] }, Token),
+            home.Config.UpdateAsync(value => value with { Runners = [.. value.Runners, home.Profile("c")] }, Token));
+        await home.UntilAsync(() => home.Status("a") is null && home.Status("b") == RunnerStatus.Listening && home.Status("c") == RunnerStatus.Listening);
+    }
+
+    private sealed class Home : IAsyncDisposable
+    {
+        private readonly string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        internal SupervisorLock Locks { get; }
+        private IDisposable? lease;
+        internal AppPaths Paths { get; }
+        internal JsonConfigStore Config { get; }
+        internal RunnerFleet Fleet { get; }
+        internal Listeners Listeners { get; } = new();
+        internal CapturingLog Log { get; } = new();
+
+        internal Home(IRunnerRegistrar? registrar = null)
+        {
+            Paths = new(root);
+            Config = new(Paths);
+            Locks = new(Paths, Path.Combine(root, "locks"));
+            SupervisorServices services = RunnerSupervisorTests.Services(Paths) with { Processes = Listeners, Lock = Locks, Log = Log, GitHub = new RunnerManagerTests.GitHub() };
+            Fleet = new(Config, registrar is null ? services : services with { Registrar = registrar });
+        }
+
+        internal static async Task<Home> StartAsync(params string[] ids)
+        {
+            var home = new Home();
+            if (ids.Length > 0) await home.SaveAsync([.. ids.Select(home.Profile)]);
+            await home.RunAsync();
+            await home.UntilAsync(() => ids.All(id => home.Status(id) == RunnerStatus.Listening));
+            return home;
+        }
+
+        internal async Task RunAsync()
+        {
+            lease = Locks.TryAcquire();
+            Assert.NotNull(lease);
+            await Fleet.StartAsync(Token);
+        }
+
+        internal RunnerProfile Profile(string id)
+        {
+            var profile = new RunnerProfile { Id = id, Name = id, Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, id), Labels = ["one"] };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            File.WriteAllText(Path.Combine(profile.InstallDirectory, ".runner"), "registered");
+            return profile;
+        }
+
+        internal RunnerManager Manager(IRunnerRegistrar? registrar = null, RunnerManagerTests.GitHub? github = null) =>
+            new(Config, new RunnerManagerTests.Downloader(), registrar ?? new RunnerManagerTests.Registrar { FileRegistration = true }, github ?? new(), new RunnerManagerTests.Hooks(), Locks, Paths);
+
+        internal Task<BuildPaneConfig> SaveAsync(params RunnerProfile[] profiles) => Config.UpdateAsync(value => value with { Runners = profiles }, Token);
+        internal RunnerStatus? Status(string id) => Fleet.States.FirstOrDefault(state => state.RunnerId == id)?.Status;
+
+        internal async Task UntilAsync(Func<bool> condition)
+        {
+            for (int i = 0; i < 1000 && !condition(); i++) await Task.Delay(10, Token);
+            Assert.True(condition(), string.Join(", ", Fleet.States.Select(state => $"{state.RunnerId}: {state.Status} {state.Message}").Concat(Log.Texts)));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Fleet.StopAsync(StopMode.CancelJobs, CancellationToken.None);
+            await Fleet.DisposeAsync();
+            lease?.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    private sealed class Listeners : IProcessRunner
+    {
+        private readonly ConcurrentQueue<(string Id, Child Child)> started = new();
+        internal IReadOnlyList<Child> Of(string id) => [.. started.Where(value => value.Id == id).Select(value => value.Child)];
+        internal Child Only(string id) => Assert.Single(Of(id));
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
+        public IManagedProcess Start(ProcessSpec spec)
+        {
+            var child = new Child(0, ["Listening for Jobs"], hold: true);
+            started.Enqueue((Path.GetFileName(spec.WorkingDirectory)!, child));
+            return child;
+        }
+    }
+
+    private sealed class CapturingLog : ILogHub
+    {
+        private readonly ConcurrentQueue<string> texts = new();
+        internal IReadOnlyCollection<string> Texts => texts;
+        internal bool Contains(string value) => texts.Any(text => text.Contains(value, StringComparison.Ordinal));
+        public void Publish(string? runnerId, LogSource source, LogSeverity severity, string text, DateTimeOffset? timestamp = null) => texts.Enqueue(text);
+        public IAsyncEnumerable<LogEntry> SubscribeAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+}
