@@ -511,7 +511,7 @@ public sealed class RunnerManagerTests
         Directory.Delete(path);
     }
 
-    private sealed class Policies : IProcessRunner
+    internal sealed class Policies : IProcessRunner
     {
         public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => Task.FromResult(new ProcessResult(0, "RemoteSigned", ""));
         public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();

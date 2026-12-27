@@ -24,11 +24,13 @@ public static class CommandConfiguration
         {
             branch.SetDescription("Manage configured runners.");
             branch.AddCommand<RunnerAddCommand>("add").WithDescription("Download and register a new GitHub Actions runner.");
+            branch.AddCommand<RunnerImportCommand>("import").WithDescription("Take over a runner that is already installed and registered.");
             branch.AddCommand<RunnerListCommand>("list").WithDescription("List configured runners and their registration targets.");
             branch.AddCommand<RunnerRemoveCommand>("remove").WithDescription("Unregister and remove a configured runner.");
             branch.AddCommand<RunnerUpdateCommand>("update").WithDescription("Update a configured runner to the latest release.");
             branch.AddCommand<RunnerPauseCommand>("pause").WithDescription("Drain a runner and keep it paused until resumed.");
             branch.AddCommand<RunnerResumeCommand>("resume").WithDescription("Resume a paused runner or cancel a pending pause.");
+            branch.AddCommand<RunnerCancelCommand>("cancel").WithDescription("Cancel the job a runner is working on and keep the runner in service.");
         });
         config.AddCommand<DaemonCommand>("daemon").WithDescription("Run the supervisor headlessly.");
         config.AddCommand<StatusCommand>("status").WithDescription("Show daemon, runner and disk status.");

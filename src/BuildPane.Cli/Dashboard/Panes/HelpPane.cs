@@ -22,6 +22,7 @@ internal static class HelpPane
         PaneLine.Text(" Runners: ↑/↓ PgUp/PgDn select, Enter show on Overview, Esc back"),
         PaneLine.Text(" Builds: ↑/↓ select, Enter open, O browser, X rerun, C cancel, Esc back"),
         PaneLine.Text(" R  Restart idle (select with N); D  Drain/Pause or Resume focused runner"),
+        PaneLine.Text(" C  Cancel the focused runner's job (asks first)"),
         PaneLine.Text(" ?  Toggle this help"),
     ];
 }

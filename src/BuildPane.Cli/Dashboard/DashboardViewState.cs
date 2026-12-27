@@ -54,7 +54,25 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
 
     public void SetNotice(string? notice) { Notice = notice; noticeStarted = notice is null ? null : DateTimeOffset.UtcNow; noticeUntil = null; }
     public void SetPersistentNotice(string? notice) => PersistentNotice = notice;
-    public string? VisibleNotice => Notice ?? PersistentNotice;
+    /// <summary>The job a pending cancel question is about.</summary>
+    public (string RunnerId, Guid JobId)? CancelRequest { get; private set; }
+    private string? cancelQuestion;
+    public void AskCancel(RunnerState runner, JobExecution job)
+    {
+        CancelRequest = (runner.RunnerId, job.Id);
+        cancelQuestion = $"Cancel this job? [Y] Yes  [N] No: {job.JobName} on {runner.Name}";
+    }
+    public void ClearCancel() { CancelRequest = null; cancelQuestion = null; }
+    /// <summary>Withdraws the question when its job ends, so that a late answer cannot hit the next job.</summary>
+    /// <returns>True when it was withdrawn just now.</returns>
+    public bool SyncCancel(DashboardSnapshot snapshot)
+    {
+        if (CancelRequest is not { } request || snapshot.Runners.Any(runner => runner.RunnerId == request.RunnerId && runner.CurrentJob is { CompletedAt: null } job && job.Id == request.JobId)) return false;
+        ClearCancel();
+        SetNotice("That job has already finished.");
+        return true;
+    }
+    public string? VisibleNotice => cancelQuestion ?? Notice ?? PersistentNotice;
     public void StampNotice(DateTimeOffset now) { if (noticeStarted is not null && noticeUntil is null) noticeUntil = now.AddSeconds(5); }
 
     public void TogglePause()
@@ -114,6 +132,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         if (overviewFocus is not null && snapshot.Runners.All(runner => runner.RunnerId != overviewFocus))
         {
             overviewFocus = null;
+            logOffsets.Remove(DashboardTab.Overview);
             if (Tab != DashboardTab.Runners) Logs.SetRunner(null);
         }
         if (Tab != DashboardTab.Runners || snapshot.Runners.Count == 0) return;
@@ -123,7 +142,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     }
 
     public bool SelectedRunnerRemoved(DashboardSnapshot snapshot) =>
-        runnerSelection is not null && snapshot.Runners.All(runner => runner.RunnerId != runnerSelection);
+        FocusedRunnerId is not null && snapshot.Runners.All(runner => runner.RunnerId != FocusedRunnerId);
 
     public void MoveRunner(DashboardSnapshot snapshot, int delta)
     {

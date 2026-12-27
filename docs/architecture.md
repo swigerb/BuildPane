@@ -38,8 +38,9 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 | `ISecretRedactor`, `ILogHub` | Redaction, and the single entry point for log text |
 | `IMinutesEstimator` | Minutes saved |
 | `IProcessRunner`, `IManagedProcess` | Every child process |
-| `IGitHubClient` | `gh` status, runner tokens, repository visibility |
+| `IGitHubClient` | `gh` status, runner tokens, runner labels, repository visibility |
 | `IRunnerDownloader`, `IRunnerRegistrar`, `IRunnerManager` | Provisioning steps and the add/remove/update operations built on them |
+| `IRunnerImporter` | Reading and taking over a runner that was installed without BuildPane |
 | `IHookManager`, `IHookEventReader` | Hook scripts and their event queue |
 | `IDiagnosticsParser`, `IDiagnosticsTailer` | Runner output and `_diag` files |
 | `IRunnerSupervisor`, `IRunnerFleet`, `ISupervisorLock` | One runner, all runners, and exclusivity |
@@ -84,6 +85,17 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 On Unix, registration runs `config.sh`, which also prepares the runner's `.env` and `.path` files. On Windows it runs `bin\Runner.Listener.exe configure` directly, as `config.cmd` does, because passing user input through a batch file is not safe. Names, labels and targets are validated in both cases.
 
 Removal unregisters before uninstalling hooks. If getting a removal token or unregistering fails, the configured runner keeps its hooks.
+
+### Importing a runner
+
+`runner import` reads `.runner` in the given folder and never opens `.credentials` or `.credentials_rsaparams`. That file does not contain the labels, so they come from GitHub or the user. The import is refused when:
+
+- the folder's path contains whitespace,
+- the folder has a `.service` file, which the runner's own service setup leaves there on every system, even while the service is stopped. The service would start a second listener, so it has to be uninstalled;
+- a listener is running from the folder, or another BuildPane home supervises it;
+- the runner is registered to an enterprise, which BuildPane does not support.
+
+Hooks are installed before the profile is saved, and a failure restores the original ones. `state/<runner-id>.owned` contains the path of a folder that BuildPane created. Only that folder is deleted on removal, so an imported folder stays. An update of an imported runner replaces the runner's files and keeps the others.
 
 ## Supervising a runner
 
@@ -130,6 +142,7 @@ These messages have no timestamp. They and `Runner connect error` go to stderr; 
 | `BackingOff`, `NeedsRegistration`, `Faulted` | `Starting` / `Stopped` | restart / stop |
 | any state without a job | `Paused` | pause; an active job is drained first |
 | `Paused` | `Starting` | resume |
+| `Busy`, `Draining` | `Stopping`, then `Starting` | cancel one job; `Paused` or `Stopped` instead if a pause or stop is pending |
 
 `Listening for Jobs` is printed once per session. It is not repeated after a job or after a connection problem during the session, so nothing may wait for it to leave `Busy` or `Reconnecting`. The runner can start a new session in the same process when GitHub changes its configuration, so a repeated line must be harmless.
 
@@ -152,8 +165,13 @@ Redirected output does not affect either mechanism. `Process.Signal` cannot be u
 | Request | Effect |
 | --- | --- |
 | `Q` or first Ctrl+C with local runners, `buildpane stop` | drain |
+| `C` in the dashboard, `buildpane runner cancel` | cancel that runner's job; the runner stays in service |
 | second Ctrl+C, `buildpane stop --force`, `SIGTERM`, session end | cancel jobs |
 | `Q` or Ctrl+C while attached | detach; nothing stops |
+
+GitHub's API can cancel a whole run but not one job, so canceling one job interrupts its listener and starts it again. The request names the job it was made for, and is refused if the runner has moved on to another one. The job is recorded as `Canceled` even if the listener had to be killed, which happens after 60 seconds here. To the workflow this looks like a runner shutdown: GitHub can show the job as failed instead of canceled, and steps with `if: always()` may not run. To cancel with GitHub's own semantics, cancel the run there.
+
+An interrupted ephemeral listener keeps its local configuration, so BuildPane removes that once the listener has exited, also when a pause or stop follows, and registers again on the next start. For `runner remove` it leaves the configuration in place, because unregistering on GitHub needs it; if the removal is called off, the configuration goes before the next start.
 
 ### Following the configuration
 
@@ -230,7 +248,7 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 - **Scripts** are `.ps1` on Windows and `.sh` elsewhere. The runner also accepts `.js`, but not `.cmd`. On Windows it uses `pwsh`, or Windows PowerShell when that is missing, without overriding the execution policy. If the policy would block the script, hooks are not installed, because a hook that cannot run fails the job.
 - **Events** are written to a temporary file and renamed into the queue, so a reader never sees half an event.
 - **Telemetry never fails a job.** The generated code traps every telemetry error and continues to the chained hook; without a chained hook it exits 0.
-- **Existing hooks** are saved in `state/` and called by the generated script. Their nonzero exit code is preserved, including when a configured hook is missing; failures are reported in the job log. The opt-in top-level `hooks.ignoreChainedHookExitCode` configuration setting defaults to `false`; `true` ignores chained failures, not missing telemetry. Setup and `doctor` report the effective policy.
+- **Existing hooks**, from the runner's `.env` or otherwise from the environment that BuildPane runs in, are saved in `state/` and called by the generated script. Their nonzero exit code is preserved, including when a configured hook is missing; failures are reported in the job log. The opt-in top-level `hooks.ignoreChainedHookExitCode` configuration setting defaults to `false`; `true` ignores chained failures, not missing telemetry. Setup and `doctor` report the effective policy.
 - Chained `.sh`, `.ps1` and `.js` hooks use the same shell or bundled Node runtime as the runner. If refreshing a runner's generated hooks fails, BuildPane reports it and still starts that runner and the remaining runners with their existing scripts.
 - **Refreshing** happens before supervision starts and after `runner update`. It recognizes the exact previous BuildPane templates and only replaces owned scripts; it leaves externally changed scripts and `.env` entries alone and preserves the originals for uninstall.
 - **Uninstalling** restores the saved lines, or removes them if there were none. Lines that someone changed in the meantime are left alone.
@@ -262,13 +280,13 @@ On Windows, a missing named pipe is briefly checked again; a pipe that exists bu
 | `welcome`, `rejected` | server → client | accepted, or refused with a reason |
 | `snapshot` | server → client | full state, first right after `welcome`, then on change and at least every 2 seconds |
 | `logs` | server → client | batch of entries plus the number dropped |
-| `command` | client → server | restart, pause or resume a runner, or shut down |
+| `command` | client → server | restart, pause or resume a runner, cancel its job, or shut down |
 | `commandResult` | server → client | outcome, matched to its command by `id` |
 | `goodbye` | server → client | planned shutdown |
 
 **Versioning.** The protocol version must match exactly. Within a version, properties may be added and unknown ones are ignored. After an update that changes the version, clients are told to restart the daemon.
 
-An unknown enum value cannot be ignored: it makes the whole frame unreadable. `hello` and `welcome` therefore also carry a `revision`, which is raised whenever an enum on the wire gains a value; peers that send none count as 0. A new version must not use such a value with an older peer. Since revision 1 there is `Paused`, which older clients receive as `Stopped`, and pause and resume, which a client refuses to send to an older daemon. The protocol version stays the same, so `buildpane stop` can still stop an older daemon after an update.
+An unknown enum value cannot be ignored: it makes the whole frame unreadable. `hello` and `welcome` therefore also carry a `revision`, which is raised whenever an enum on the wire gains a value; peers that send none count as 0. A new version must not use such a value with an older peer. Since revision 1 there is `Paused`, which older clients receive as `Stopped`, and pause and resume, which a client refuses to send to an older daemon. Revision 2 adds canceling one job, with the same refusal. The protocol version stays the same, so `buildpane stop` can still stop an older daemon after an update.
 
 **Backpressure.** Each client has its own writer. Only the newest unsent snapshot is kept, and at most 1,000 log entries, dropping the oldest and counting them. A write that takes longer than 5 seconds disconnects the client. Supervision never waits for a client.
 
@@ -317,7 +335,7 @@ Steps are live-only and are not stored in history. CLI JSON omits `steps` from `
 
 Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
 
-The dashboard is organized into tabs, listed in `DashboardTabs`: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them and number keys jump to one. Each tab keeps its own selection and log scroll position, and leaving a tab cancels a pending confirmation. The bar shortens its names on narrow terminals, never wraps, and disappears when there are too few rows. A tab can show the number of things that need attention; on Runners these are runners that are retrying, unregistered or faulted. The Runners tab has its own selection, which its output pane, `R` and `D` follow; `Enter` focuses that runner on Overview.
+The dashboard is organized into tabs, listed in `DashboardTabs`: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them and number keys jump to one. Each tab keeps its own selection and log scroll position, and leaving a tab cancels a pending confirmation. The bar shortens its names on narrow terminals, never wraps, and disappears when there are too few rows. A tab can show the number of things that need attention; on Runners these are runners that are retrying, unregistered or faulted. The Runners tab has its own selection, which its output pane, `R`, `D` and `C` follow; `Enter` focuses that runner on Overview.
 
 The Builds tab shows what GitHub reports, not what BuildPane supervises. `BuildsMonitor` polls in the dashboard's own process, attached or local, so the daemon needs no GitHub access for it and the daemon protocol does not carry it. `GitHubBuildsClient` makes every request with `gh api --include`:
 
@@ -331,7 +349,7 @@ The Builds tab shows what GitHub reports, not what BuildPane supervises. `Builds
 
 A job counts as local when its runner name matches a configured runner that serves the repository. GitHub offers no live output for other jobs, so their logs open in the browser. Addresses are built from the validated repository and numeric IDs, never taken from an answer. `buildpane builds` prints the same list; it exits with 1 when any repository could not be read, and prints the reasons to standard error.
 
-`H` opens the History tab, with recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner and `D` drains/pauses or resumes the focused runner. With several runners, `R` and `D` require an explicit selection.
+`H` opens the History tab, with recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner and `C` cancels its job after asking. With several runners, `R`, `D` and `C` require an explicit selection.
 
 Terminal notifications are opt-in: `buildpane watch --notify` enables all job completions for that dashboard; `notifications.onFailure` or `notifications.onComplete` in `config.json` enables them by default. Notifications are never emitted in plain text, JSON or redirected output.
 

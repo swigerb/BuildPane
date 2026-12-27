@@ -122,6 +122,23 @@ public sealed class DashboardTabsTests
         Press(view, none, 'n');
     }
 
+    [Theory]
+    [InlineData('r')]
+    [InlineData('d')]
+    public void Overview_hotkeys_do_not_fall_back_to_the_last_runner_when_the_focused_one_was_just_removed(char key)
+    {
+        DashboardSnapshot snapshot = Snapshot(2);
+        var view = new DashboardViewState();
+        Press(view, snapshot, 'n');
+        DashboardSnapshot left = snapshot with { Runners = [snapshot.Runners[1]] };
+        Assert.Null(Press(view, left, key));
+        Assert.Contains("was removed", view.Notice);
+        Assert.Equal("runner-01", Press(view, left, key)?.RunnerId);
+        Press(view, snapshot, 'n');
+        Assert.Null(Press(view, left, 'c'));
+        Assert.Null(view.CancelRequest);
+    }
+
     [Fact]
     public void Removing_the_runner_focused_on_overview_keeps_the_runners_selection()
     {
@@ -155,6 +172,36 @@ public sealed class DashboardTabsTests
         Assert.Contains("was removed", view.Notice);
         Assert.Equal("runner-02", view.FocusedRunnerId);
         Assert.Equal("runner-02", Press(view, removed, key)?.RunnerId);
+    }
+
+    [Fact]
+    public void C_on_the_runners_tab_cancels_only_the_job_of_its_selection()
+    {
+        DashboardSnapshot snapshot = Snapshot(3);
+        JobExecution Job(int index) => new() { Id = new Guid(100 + index, 0, 0, new byte[8]), RunnerId = $"runner-{index:00}", JobName = "build", StartedAt = Now };
+        snapshot = snapshot with { Runners = [.. snapshot.Runners.Select((runner, index) => runner with { Status = RunnerStatus.Busy, CurrentJob = Job(index) })] };
+        var view = new DashboardViewState();
+        Press(view, snapshot, '2');
+        Press(view, snapshot, ConsoleKey.DownArrow);
+        Assert.Null(Press(view, snapshot, 'c'));
+        Assert.Equal(("runner-01", Job(1).Id), view.CancelRequest);
+        Assert.Contains("Cancel this job?", Frame(snapshot, view, 80, 24));
+        Assert.Equal(new DashboardCommand(DashboardCommandKind.CancelJob, "runner-01", JobId: Job(1).Id), Press(view, snapshot, 'y'));
+
+        // Moving to another runner or tab withdraws the question.
+        Press(view, snapshot, 'c');
+        Press(view, snapshot, ConsoleKey.DownArrow);
+        Assert.Null(view.CancelRequest);
+        Press(view, snapshot, 'c');
+        Press(view, snapshot, '1');
+        Assert.Null(view.CancelRequest);
+        Press(view, snapshot, '2');
+
+        // The neighbor of a removed runner is never asked about right away.
+        DashboardSnapshot removed = snapshot with { Runners = [.. snapshot.Runners.Take(2)] };
+        Assert.Null(Press(view, removed, 'c'));
+        Assert.Null(view.CancelRequest);
+        Assert.Contains("was removed", view.Notice);
     }
 
     [Fact]

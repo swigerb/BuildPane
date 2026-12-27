@@ -19,6 +19,8 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
     }
 
     private List<Member> members = [];
+    // Folders whose registration was used up but kept for a removal. If that is called off, the runner must register again.
+    private List<string> usedRegistrations = [];
     private readonly object gate = new();
     // Covers reading or saving the configuration together with applying it, so an older read can't undo a newer command.
     private readonly SemaphoreSlim applyGate = new(1, 1);
@@ -64,6 +66,13 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         if (runner is null) return false;
         await runner.RestartAsync(cancellationToken);
         return true;
+    }
+
+    public async Task<DashboardCommandResult> CancelJobAsync(string runnerId, Guid? jobId = null, CancellationToken cancellationToken = default)
+    {
+        // Also while the runner is leaving: its job still runs, and canceling it lets the runner go sooner.
+        RunnerSupervisor? runner = Find(runnerId)?.Supervisor;
+        return runner is null ? new(false, "Unknown runner.") : await runner.CancelJobAsync(jobId, cancellationToken);
     }
 
     public async Task<bool> SetPausedAsync(string runnerId, bool paused, CancellationToken cancellationToken = default)
@@ -132,13 +141,19 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         foreach (Member member in present)
         {
             RunnerProfile? profile = current.Runners.FirstOrDefault(value => value.Id == member.Profile.Id);
-            if (profile is null || !Wanted(profile) || !SameRunner(profile, member.Profile)) Leave(member, profile?.Removing ?? StopMode.Drain);
+            if (profile is null || !Wanted(profile) || !SameRunner(profile, member.Profile))
+            {
+                member.Supervisor.BeingRemoved = profile?.Removing is not null;
+                Leave(member, profile?.Removing ?? StopMode.Drain);
+            }
             else if (member.Leaving is null)
             {
                 if (profile.Paused != member.Supervisor.Profile.Paused) await member.Supervisor.SetPausedAsync(profile.Paused, token);
                 lock (gate) if (!stopped) member.Supervisor.RetryAfterLock();
             }
         }
+        // A completed removal has unregistered the runner, and a new one in the same folder has its own registration.
+        lock (gate) usedRegistrations = [.. usedRegistrations.Where(folder => current.Runners.Any(profile => RunnerPaths.Same(profile.InstallDirectory, folder)))];
         foreach (RunnerProfile profile in current.Runners)
         {
             // A runner that is wanted again while it is leaving is added once it has left.
@@ -151,10 +166,11 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
                 catch (Exception error) when (error is not OutOfMemoryException)
                 { services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Warning, "Could not refresh job hooks; starting with existing scripts: " + services.Redactor.Redact(error.Message)); }
             }
-            var added = new Member(new RunnerSupervisor(profile, current.Settings.MinuteMultipliers, services), profile);
             lock (gate)
             {
                 if (stopped) return;
+                bool used = usedRegistrations.RemoveAll(folder => RunnerPaths.Same(profile.InstallDirectory, folder)) > 0;
+                var added = new Member(new RunnerSupervisor(profile, current.Settings.MinuteMultipliers, services) { UsedRegistration = used }, profile);
                 members = [.. members.Append(added).OrderBy(member => Position(current, member.Profile.Id))];
                 // Starting does not wait, and a stop must not slip in between.
                 _ = added.Supervisor.StartAsync(CancellationToken.None);
@@ -211,7 +227,11 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         {
             services.Log.Publish(member.Profile.Id, LogSource.BuildPane, LogSeverity.Error, "Could not stop the runner cleanly: " + services.Redactor.Redact(error.Message));
         }
-        lock (gate) members = [.. members.Where(value => value != member)];
+        lock (gate)
+        {
+            if (member.Supervisor.UsedRegistration) usedRegistrations.Add(member.Profile.InstallDirectory);
+            members = [.. members.Where(value => value != member)];
+        }
     }
 
     public async ValueTask DisposeAsync()

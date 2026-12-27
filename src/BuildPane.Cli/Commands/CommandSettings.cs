@@ -138,6 +138,13 @@ public class RunnerIdSettings : CommandSettings
     public required string Runner { get; init; }
 }
 
+public sealed class RunnerCancelSettings : RunnerIdSettings
+{
+    [CommandOption("-y|--yes")]
+    [Description("Cancel without asking; required when there is no interactive terminal.")]
+    public bool Yes { get; init; }
+}
+
 public sealed class RunnerRemoveSettings : RunnerIdSettings
 {
     [CommandOption("--local-only")]

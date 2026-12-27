@@ -13,7 +13,8 @@ internal static class RunnerEnvFile
         return File.Exists(path) ? File.ReadAllLines(path) : [];
     }
 
-    internal static string? Get(string[] lines, string key) => lines.FirstOrDefault(line => line.StartsWith(key + "=", StringComparison.Ordinal))?.Split('=', 2)[1];
+    // The runner applies the lines in order, so the last one counts.
+    internal static string? Get(string[] lines, string key) => lines.LastOrDefault(line => line.StartsWith(key + "=", StringComparison.Ordinal))?.Split('=', 2)[1];
 
     internal static async Task WriteAsync(string directory, string[] lines, CancellationToken cancellationToken = default)
     {
