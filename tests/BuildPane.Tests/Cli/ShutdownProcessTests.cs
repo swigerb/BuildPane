@@ -72,6 +72,33 @@ public sealed class ShutdownProcessTests
         }
     }
 
+    [Fact]
+    public async Task Real_daemon_cancels_one_job_and_the_runner_takes_the_next()
+    {
+        using var home = new Home();
+        using var daemon = home.Cli("daemon");
+        Task<string> output = daemon.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Task<string> error = daemon.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            int first = await home.WaitForBusyAsync();
+            File.Delete(Path.Combine(home.Root, "listener-state", "started"));
+            using (var cancel = home.Cli("runner", "cancel", "fake", "--yes"))
+            {
+                Task<string> message = cancel.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+                await cancel.WaitForExitAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(0, cancel.ExitCode);
+                Assert.Contains("Canceling job 'build' on fake.", await message);
+            }
+            Assert.True(await Home.WaitForExitAsync(first));
+            Assert.NotEqual(first, await home.WaitForBusyAsync());
+            Assert.False(daemon.HasExited);
+            using var history = await home.HistoryAsync();
+            Assert.Equal("Canceled", Assert.Single(history.RootElement.EnumerateArray()).GetProperty("result").GetString());
+        }
+        finally { await home.CleanupAsync(daemon); }
+    }
+
     private static async Task WaitState(Home home, string expected)
     {
         for (int i = 0; i < 100; i++)

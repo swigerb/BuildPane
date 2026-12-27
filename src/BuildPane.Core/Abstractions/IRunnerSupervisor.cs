@@ -23,6 +23,12 @@ public interface IRunnerSupervisor : IAsyncDisposable
     Task RestartAsync(CancellationToken cancellationToken = default);
 
     Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Cancels the active job by interrupting the listener, which then starts again unless a stop or pause is pending.
+    /// Returns once the listener was interrupted. Not accepted without an active job, or when it is not <paramref name="jobId"/>.
+    /// </summary>
+    Task<DashboardCommandResult> CancelJobAsync(Guid? jobId = null, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -43,4 +49,7 @@ public interface IRunnerFleet : IAsyncDisposable
     Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default);
 
     Task<bool> SetPausedAsync(string runnerId, bool paused, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    Task<DashboardCommandResult> CancelJobAsync(string runnerId, Guid? jobId = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new DashboardCommandResult(false, "Unknown runner."));
 }

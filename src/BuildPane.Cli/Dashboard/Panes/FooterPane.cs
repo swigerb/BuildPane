@@ -10,9 +10,9 @@ internal static class FooterPane
     {
         string quit = mode == DashboardMode.Attached ? "Detach" : "Quit";
         string keys = width < 120
-            ? (width < 75 ? $"[Q]{quit} [P]Pause [F]Filter [H]Hist [N]Next [R] [D] [?] ↑↓"
-                : $"[Q]{quit} [P]Pause [F]Filter [H]Hist [N]Next [R]Rest [D]Drain [?] ↑↓ Pg End")
-            : $"[Q] {quit}  [P] Pause/Resume  [F] Filter  [H] History  [N] Next  [R] Restart  [D] Drain/Resume  [?] Help  ↑↓ Pg End";
+            ? (width < 75 ? $"[Q]{quit} [P]Pause [F]Filter [H]Hist [N]Next [R] [D] [C] [?]"
+                : $"[Q]{quit} [P]Pause [F]Filter [H]Hist [N]Next [R]Rest [D]Drain [C]Cancel [?]" + (width < 86 ? "" : " ↑↓ Pg End"))
+            : $"[Q] {quit}  [P] Pause  [F] Filter  [H] History  [N] Next  [R] Restart  [D] Drain  [C] Cancel  [?] Help  ↑↓ Pg End";
         return new PaneContent("", [PaneLine.Text(keys, Color.Cyan1)], 1, false);
     }
 }
