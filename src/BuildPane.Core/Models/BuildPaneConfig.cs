@@ -39,6 +39,12 @@ public sealed record BuildPaneSettings
     public int HistoryRetentionDays { get; init; } = 365;
 
     public MinuteMultipliers MinuteMultipliers { get; init; } = new();
+
+    /// <summary>
+    /// More repositories to list builds for, besides those of configured runners: <c>owner/repo</c>, or
+    /// <c>host/owner/repo</c> on GitHub Enterprise.
+    /// </summary>
+    public IReadOnlyList<string> Repositories { get; init; } = [];
 }
 
 /// <summary>Cost of a minute relative to a 2-core Linux x64 hosted runner. The defaults are round numbers; GitHub's

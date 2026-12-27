@@ -11,6 +11,7 @@ using BuildPane.Core.Redaction;
 using BuildPane.Platform.Ipc;
 using BuildPane.Platform.Metrics;
 using BuildPane.Platform.Startup;
+using BuildPane.Runner.Builds;
 using BuildPane.Runner.Diagnostics;
 using BuildPane.Runner.Distribution;
 using BuildPane.Runner.GitHub;
@@ -41,6 +42,11 @@ public static class ServiceRegistration
         services.AddSingleton<HttpClient>(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
         services.AddSingleton<IGitHubClient, GitHubClient>();
         services.AddSingleton<RerunService>();
+        services.AddSingleton<IBuildsClient, GitHubBuildsClient>();
+        services.AddSingleton<BuildsMonitor>(sp => new(sp.GetRequiredService<IBuildsClient>(), token => BuildTargets.LoadAsync(
+            sp.GetRequiredService<IConfigStore>(), sp.GetRequiredService<IRunHistoryStore>(), token), sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<BrowserLauncher>(sp => new(sp.GetRequiredService<IProcessRunner>()));
+        services.AddSingleton<BuildsAccess>();
         services.AddSingleton<IRunnerDownloader, RunnerDownloader>();
         services.AddSingleton<IRunnerRegistrar, RunnerRegistrar>();
         services.AddSingleton<IHookManager, HookManager>();
