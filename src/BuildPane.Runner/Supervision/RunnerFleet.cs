@@ -139,7 +139,11 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         foreach (Member member in present)
         {
             RunnerProfile? profile = current.Runners.FirstOrDefault(value => value.Id == member.Profile.Id);
-            if (profile is null || !Wanted(profile) || !SameRunner(profile, member.Profile)) Leave(member, profile?.Removing ?? StopMode.Drain);
+            if (profile is null || !Wanted(profile) || !SameRunner(profile, member.Profile))
+            {
+                member.Supervisor.BeingRemoved = profile?.Removing is not null;
+                Leave(member, profile?.Removing ?? StopMode.Drain);
+            }
             else if (member.Leaving is null)
             {
                 if (profile.Paused != member.Supervisor.Profile.Paused) await member.Supervisor.SetPausedAsync(profile.Paused, token);

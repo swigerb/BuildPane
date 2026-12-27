@@ -41,6 +41,7 @@ public sealed class CommandTests
 
     [Theory]
     [InlineData("yes", 0, true)]
+    [InlineData("leaving", 0, true)]
     [InlineData("prompt-yes", 0, true)]
     [InlineData("prompt-no", 0, false)]
     [InlineData("redirected", 1, false)]
@@ -59,16 +60,17 @@ public sealed class CommandTests
             Status = RunnerStatus.Busy, ChangedAt = DateTimeOffset.UtcNow, CurrentJob = scenario == "idle" ? null : job }] };
         if (scenario is "no-daemon" or "local-watch") setup.Bridge.Connected = false;
         setup.Lock.Held = scenario == "local-watch";
+        if (scenario == "leaving") setup.Config.Configuration = setup.Config.Configuration with { Runners = [] };
         if (scenario == "refused") setup.Bridge.Source.Result = new(false, "That job has already finished.");
         if (prompt || scenario == "redirected") setup.Console.Interactive();
         if (prompt) setup.Console.Input.PushTextWithEnter(scenario == "prompt-yes" ? "y" : "n");
-        string[] arguments = ["runner", "cancel", scenario == "unknown" ? "missing" : "configured", .. scenario is "yes" or "refused" ? new[] { "--yes" } : []];
+        string[] arguments = ["runner", "cancel", scenario == "unknown" ? "missing" : "configured", .. scenario is "yes" or "leaving" or "refused" ? new[] { "--yes" } : []];
         Assert.Equal(exitCode, (await setup.Tester.RunAsync(arguments, TestContext.Current.CancellationToken)).ExitCode);
         Assert.Equal(sent ? new DashboardCommand(DashboardCommandKind.CancelJob, "configured", JobId: job.Id) : null, setup.Bridge.Source.Command);
         string output = setup.Console.Output + setup.Errors;
         Assert.Contains(scenario switch
         {
-            "yes" or "prompt-yes" => "Canceling job 'build [red]' on configured.",
+            "yes" or "leaving" or "prompt-yes" => "Canceling job 'build [red]' on configured.",
             "prompt-no" => "Nothing was canceled.",
             "redirected" or "noninteractive" => "Pass --yes",
             "idle" or "no-daemon" => "No active job on configured",
