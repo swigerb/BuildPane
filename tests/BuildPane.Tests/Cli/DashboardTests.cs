@@ -148,7 +148,8 @@ public sealed class DashboardTests
             Assert.Contains(mode == DashboardMode.Local ? "Local" : "Attached to Daemon", lines[0]);
             if (width < 100) Assert.Contains("CPU 91%", lines[1]);
             else Assert.Contains("Runners: 3", lines[1]);
-            Assert.Contains("Active Job", lines[2]);
+            Assert.Contains("[1 Overview]", lines[2]);
+            Assert.Contains("Active Job", lines[3]);
             Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
         }
     }
@@ -987,26 +988,26 @@ public sealed class DashboardTests
         Assert.Empty(keys.Poll(snapshot, view));
         Assert.Equal(1, view.Logs.Offset);
         keys.Handle(Key(ConsoleKey.PageUp), snapshot, view);
-        Assert.Equal(10, view.Logs.Offset);
+        Assert.Equal(9, view.Logs.Offset);
         keys.Handle(Key(ConsoleKey.PageUp), snapshot, view);
-        Assert.Equal(15, view.Logs.Offset);
+        Assert.Equal(16, view.Logs.Offset);
         keys.Handle(Key(ConsoleKey.DownArrow), snapshot, view);
-        Assert.Equal(14, view.Logs.Offset);
+        Assert.Equal(15, view.Logs.Offset);
         view.Logs.Add(new(25, Now, "first", LogSource.Stdout, LogSeverity.Info, "new while paused"));
         Assert.DoesNotContain(view.Logs.Visible(), entry => entry.Text == "new while paused");
         string narrow = Frame(snapshot, view, 80, 24);
-        Assert.Contains("[PAUSED 14/24]", narrow);
+        Assert.Contains("[PAUSED 15/24]", narrow);
         WriteFrame(80, 24, "scrollback", narrow);
         view.ToggleFilter();
         Assert.Equal(0, view.Logs.Offset);
         Assert.Contains("[PAUSED 0/8]", Frame(snapshot, view, 80, 24));
         view.ToggleFilter();
         keys.Handle(Key(ConsoleKey.PageUp), snapshot, view);
-        Assert.Equal(9, view.Logs.Offset);
+        Assert.Equal(8, view.Logs.Offset);
         view.CycleRunner(snapshot);
         Frame(snapshot, view, 80, 24);
-        Assert.Equal(3, view.Logs.Offset);
-        Assert.Contains("[PAUSED 3/12]", Frame(snapshot, view, 80, 24));
+        Assert.Equal(4, view.Logs.Offset);
+        Assert.Contains("[PAUSED 4/12]", Frame(snapshot, view, 80, 24));
         Frame(snapshot, view, 160, 45);
         Assert.Equal(0, view.Logs.Offset);
         view.CycleRunner(snapshot);
