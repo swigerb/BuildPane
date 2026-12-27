@@ -15,7 +15,8 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
 {
     private const int JobsPerPage = 100;
     private const int MaxJobPages = 3;
-    private static readonly string[] ActiveStatuses = ["queued", "in_progress", "waiting"];
+    /// <summary>Every status of an unfinished run. GitHub filters by one at a time.</summary>
+    internal static readonly string[] ActiveStatuses = ["queued", "in_progress", "waiting", "pending", "requested"];
     private const int MaxCachedAnswers = 200;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 

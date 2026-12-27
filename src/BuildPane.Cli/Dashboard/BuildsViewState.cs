@@ -12,7 +12,9 @@ public enum BuildAction
 public sealed class BuildsViewState
 {
     private static readonly TimeSpan MessageDuration = TimeSpan.FromSeconds(10);
-    private (long RunId, string Text, DateTimeOffset? Until)? message;
+
+    // Set by background tasks too, so it is replaced as a whole.
+    private Note? message;
     private int runIndex;
     private long? runAnchor;
     private int jobIndex;
@@ -26,7 +28,10 @@ public sealed class BuildsViewState
 
     /// <summary>Holds the run itself, so that the answer applies to the run in the question whatever happens to the list.</summary>
     public (BuildAction Action, WorkflowRun Run)? Confirming { get; private set; }
-    public string? Message => message is { } shown && SelectedRun?.Id == shown.RunId ? shown.Text : null;
+
+    /// <summary>False when the terminal has no row for the builds. A question nobody can read must not be answered.</summary>
+    public bool Visible { get; set; } = true;
+    public string? Message => Volatile.Read(ref message) is { } shown && SelectedRun?.Id == shown.RunId ? shown.Text : null;
 
     public WorkflowRun? SelectedRun => Opened ?? (Snapshot is { Runs.Count: > 0 } snapshot ? snapshot.Runs[RunIndex] : null);
 
@@ -40,8 +45,11 @@ public sealed class BuildsViewState
     /// <summary>Follows the selected run and job by identity while new ones arrive above them.</summary>
     public void Update(BuildsSnapshot? snapshot, DateTimeOffset? now = null)
     {
-        if (now is { } moment && message is { } shown)
-            message = shown.Until is null ? shown with { Until = moment + MessageDuration } : shown.Until > moment ? shown : null;
+        if (now is { } moment && Volatile.Read(ref message) is { } shown)
+        {
+            if (shown.Until is null) Interlocked.CompareExchange(ref message, shown with { Until = moment + MessageDuration }, shown);
+            else if (shown.Until <= moment) Interlocked.CompareExchange(ref message, null, shown);
+        }
         Snapshot = snapshot;
         if (Opened is { } run)
         {
@@ -86,7 +94,7 @@ public sealed class BuildsViewState
     }
 
     public void ClearConfirmation() => Confirming = null;
-    public void SetMessage(long runId, string message) => this.message = (runId, message, null);
+    public void SetMessage(long runId, string message) => Volatile.Write(ref this.message, new(runId, message));
 
     /// <returns>False when there was nothing to go back from.</returns>
     public bool Escape()
@@ -104,4 +112,6 @@ public sealed class BuildsViewState
                 if (id(items[i]) == anchor) return i;
         return Math.Clamp(index, 0, Math.Max(0, items.Count - 1));
     }
+
+    private sealed record Note(long RunId, string Text, DateTimeOffset? Until = null);
 }

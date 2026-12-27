@@ -16,7 +16,7 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
 
     /// <summary>How often to look for active runs that are older than the newest ones.</summary>
     internal static readonly TimeSpan OlderActiveInterval = TimeSpan.FromMinutes(1);
-    private const int OlderActiveRequests = 3;
+    private static readonly int OlderActiveRequests = GitHubBuildsClient.ActiveStatuses.Length;
     private const int ConcurrentRequests = 4;
 
     /// <summary>Leaves most of the hourly limit to everything else that uses the account.</summary>
@@ -68,7 +68,7 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
                 if (wake.Task.IsCompleted) wake = NewSignal();
                 signal = wake.Task;
                 open = opened;
-                if (refresh) { runsDue = DateTimeOffset.MinValue; if (open is not null) jobsDue = DateTimeOffset.MinValue; }
+                if (refresh) { runsDue = DateTimeOffset.MinValue; olderActive.Clear(); if (open is not null) jobsDue = DateTimeOffset.MinValue; }
                 if (openedChanged) jobsDue = open is null ? DateTimeOffset.MaxValue : DateTimeOffset.MinValue;
                 refresh = openedChanged = false;
             }
@@ -183,7 +183,9 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
         }
         Update(snapshot => jobs is not null ? snapshot with { JobsRunId = runId, Jobs = jobs, JobsError = null }
             : snapshot with { JobsRunId = runId, Jobs = snapshot.JobsRunId == runId ? snapshot.Jobs : [], JobsError = problem });
-        return problem is not null || Find((repository, runId)) is { IsActive: true } || jobs!.Any(job => job.State is BuildState.Queued or BuildState.Waiting or BuildState.Running);
+        // A run that is gone or out of reach will not come back by asking again.
+        if (problem is not null) return problem.Kind != BuildsErrorKind.NoAccess;
+        return Find((repository, runId)) is { IsActive: true } || jobs!.Any(job => job.State is BuildState.Queued or BuildState.Waiting or BuildState.Running);
     }
 
     private BuildsError Remember(BuildsError error)

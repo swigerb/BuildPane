@@ -161,11 +161,17 @@ public sealed class HotkeyController(IKeyReader keys)
     {
         BuildsViewState builds = view.Builds;
         char letter = char.ToUpperInvariant(key.KeyChar);
+        if (view.HelpOpen && letter is not ('?' or 'Q' or 'P' or 'F' or 'H'))
+        {
+            // Help covers the builds, so uncover them before a key acts on one.
+            view.ToggleHelp();
+            if (key.Key == ConsoleKey.Escape) return true;
+        }
         if (builds.Confirming is { } question)
         {
             // Only Y acts, so a stray Enter cancels nothing. The question has to be answered or left before other keys work.
-            if (letter == 'Y') buildRequests.Add((question.Run, question.Action));
-            else if (key.Key != ConsoleKey.Escape && letter != 'N') return letter != 'Q';
+            if (letter == 'Y' && builds.Visible) buildRequests.Add((question.Run, question.Action));
+            else if (key.Key != ConsoleKey.Escape && letter is not ('N' or 'Y')) return letter != 'Q';
             builds.ClearConfirmation();
             return true;
         }
@@ -185,8 +191,8 @@ public sealed class HotkeyController(IKeyReader keys)
         switch (letter)
         {
             case 'O': if (builds.SelectedRun is { } run) browserRequests.Add((run.Id, run.Url)); return true;
-            case 'X': builds.Ask(BuildAction.RerunFailedJobs); return true;
-            case 'C': builds.Ask(BuildAction.CancelRun); return true;
+            case 'X': if (builds.Visible) builds.Ask(BuildAction.RerunFailedJobs); return true;
+            case 'C': if (builds.Visible) builds.Ask(BuildAction.CancelRun); return true;
             // These act on a runner, and this tab shows none.
             case 'R' or 'D' or 'N': return true;
             default: return false;
