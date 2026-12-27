@@ -129,6 +129,7 @@ These messages have no timestamp. They and `Runner connect error` go to stderr; 
 | `BackingOff`, `NeedsRegistration`, `Faulted` | `Starting` / `Stopped` | restart / stop |
 | any state without a job | `Paused` | pause; an active job is drained first |
 | `Paused` | `Starting` | resume |
+| `Busy`, `Draining` | `Stopping`, then `Starting` | cancel one job; `Paused` or `Stopped` instead if a pause or stop is pending |
 
 `Listening for Jobs` is printed once per session. It is not repeated after a job or after a connection problem during the session, so nothing may wait for it to leave `Busy` or `Reconnecting`. The runner can start a new session in the same process when GitHub changes its configuration, so a repeated line must be harmless.
 
@@ -151,8 +152,13 @@ Redirected output does not affect either mechanism. `Process.Signal` cannot be u
 | Request | Effect |
 | --- | --- |
 | `Q` or first Ctrl+C with local runners, `buildpane stop` | drain |
+| `C` in the dashboard, `buildpane runner cancel` | cancel that runner's job; the runner stays in service |
 | second Ctrl+C, `buildpane stop --force`, `SIGTERM`, session end | cancel jobs |
 | `Q` or Ctrl+C while attached | detach; nothing stops |
+
+GitHub's API can cancel a whole run but not one job, so canceling one job interrupts its listener and starts it again. The request names the job it was made for, and is refused if the runner has moved on to another one. The job is recorded as `Canceled` even if the listener had to be killed, which happens after 60 seconds here. To the workflow this looks like a runner shutdown: GitHub can show the job as failed instead of canceled, and steps with `if: always()` may not run. To cancel with GitHub's own semantics, cancel the run there.
+
+An interrupted ephemeral listener keeps its local configuration, so BuildPane removes that before registering again.
 
 ### Ephemeral runners
 
@@ -241,13 +247,13 @@ On Windows, a missing named pipe is briefly checked again; a pipe that exists bu
 | `welcome`, `rejected` | server → client | accepted, or refused with a reason |
 | `snapshot` | server → client | full state, first right after `welcome`, then on change and at least every 2 seconds |
 | `logs` | server → client | batch of entries plus the number dropped |
-| `command` | client → server | restart, pause or resume a runner, or shut down |
+| `command` | client → server | restart, pause or resume a runner, cancel its job, or shut down |
 | `commandResult` | server → client | outcome, matched to its command by `id` |
 | `goodbye` | server → client | planned shutdown |
 
 **Versioning.** The protocol version must match exactly. Within a version, properties may be added and unknown ones are ignored. After an update that changes the version, clients are told to restart the daemon.
 
-An unknown enum value cannot be ignored: it makes the whole frame unreadable. `hello` and `welcome` therefore also carry a `revision`, which is raised whenever an enum on the wire gains a value; peers that send none count as 0. A new version must not use such a value with an older peer. Since revision 1 there is `Paused`, which older clients receive as `Stopped`, and pause and resume, which a client refuses to send to an older daemon. The protocol version stays the same, so `buildpane stop` can still stop an older daemon after an update.
+An unknown enum value cannot be ignored: it makes the whole frame unreadable. `hello` and `welcome` therefore also carry a `revision`, which is raised whenever an enum on the wire gains a value; peers that send none count as 0. A new version must not use such a value with an older peer. Since revision 1 there is `Paused`, which older clients receive as `Stopped`, and pause and resume, which a client refuses to send to an older daemon. Revision 2 adds canceling one job, with the same refusal. The protocol version stays the same, so `buildpane stop` can still stop an older daemon after an update.
 
 **Backpressure.** Each client has its own writer. Only the newest unsent snapshot is kept, and at most 1,000 log entries, dropping the oldest and counting them. A write that takes longer than 5 seconds disconnects the client. Supervision never waits for a client.
 

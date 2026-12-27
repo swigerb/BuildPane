@@ -16,6 +16,19 @@ public sealed class HotkeyController(IKeyReader keys)
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
     {
+        // An answer that arrives just after the job ended must not act as an ordinary key.
+        if (view.SyncCancel(snapshot) && (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) is 'Y' or 'N')) return null;
+        if (view.CancelRequest is { } request)
+        {
+            // Any other key withdraws the question, then does what it always does.
+            view.ClearCancel();
+            if (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) == 'N') return null;
+            if (char.ToUpperInvariant(key.KeyChar) == 'Y')
+            {
+                view.SetNotice("Cancel requested.");
+                return new DashboardCommand(DashboardCommandKind.CancelJob, request.RunnerId, JobId: request.JobId);
+            }
+        }
         if (view.HistoryOpen)
         {
             view.SyncHistory(snapshot);
@@ -118,6 +131,14 @@ public sealed class HotkeyController(IKeyReader keys)
                     view.SetNotice("Pause requested.");
                     return new DashboardCommand(DashboardCommandKind.PauseRunner, target.RunnerId);
                 }
+                return null;
+            case 'C':
+                RunnerState? busy = view.FocusedRunner(snapshot);
+                if (view.HistoryOpen) view.SetNotice("Close history with H before canceling a job.");
+                else if (snapshot.Runners.Count > 1 && view.LogRunner(snapshot) is null) view.SetNotice("Select a runner with N before canceling its job.");
+                else if (busy is null) view.SetNotice("No runner selected.");
+                else if (busy.CurrentJob is { CompletedAt: null } job) view.AskCancel(busy, job);
+                else view.SetNotice("The runner has no active job to cancel.");
                 return null;
             default:
                 return null;

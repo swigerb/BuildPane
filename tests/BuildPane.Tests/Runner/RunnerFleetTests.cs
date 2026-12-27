@@ -74,6 +74,36 @@ public sealed class RunnerFleetTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task Cancel_reaches_one_runner_and_leaves_the_others_working()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            CancellationToken token = TestContext.Current.CancellationToken;
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            RunnerProfile[] profiles = [.. "ab".Select(letter => letter.ToString()).Select(id => new RunnerProfile { Id = id, Name = id, Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, id) })];
+            foreach (RunnerProfile profile in profiles) Directory.CreateDirectory(profile.InstallDirectory);
+            await config.UpdateAsync(value => value with { Runners = profiles }, token);
+            RunnerSupervisorTests.Child[] children = [new(0, ["Running job: one"], hold: true), new(0, ["Running job: two"], hold: true), new(0, ["Listening for Jobs"], hold: true)];
+            await using var fleet = new RunnerFleet(config, RunnerSupervisorTests.Services(paths) with { Processes = new RunnerSupervisorTests.Processes(children) });
+            await fleet.StartAsync(token);
+            await RunnerSupervisorTests.UntilAsync(() => fleet.States.All(state => state.Status == RunnerStatus.Busy));
+            string canceled = fleet.States.Single(state => state.CurrentJob!.JobName == "one").RunnerId;
+            string other = canceled == "a" ? "b" : "a";
+            Guid otherJob = fleet.States.Single(state => state.RunnerId == other).CurrentJob!.Id;
+
+            Assert.True((await fleet.CancelJobAsync(canceled, null, token)).Accepted);
+            await RunnerSupervisorTests.UntilAsync(() => fleet.States.Single(state => state.RunnerId == canceled).Status == RunnerStatus.Listening);
+            RunnerState untouched = fleet.States.Single(state => state.RunnerId == other);
+            Assert.Equal((RunnerStatus.Busy, otherJob), (untouched.Status, untouched.CurrentJob!.Id));
+            Assert.Equal(0, children[1].Interrupts);
+            await fleet.StopAsync(StopMode.CancelJobs, token);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private sealed class HeldReads(IConfigStore inner) : IConfigStore
     {
         private readonly Channel<TaskCompletionSource> held = Channel.CreateUnbounded<TaskCompletionSource>();
@@ -103,6 +133,7 @@ public sealed class RunnerFleetTests
             await fleet.StartAsync(TestContext.Current.CancellationToken);
             Assert.Empty(fleet.States);
             Assert.False(await fleet.RestartAsync("missing", TestContext.Current.CancellationToken));
+            Assert.Equal("Unknown runner.", (await fleet.CancelJobAsync("missing", null, TestContext.Current.CancellationToken)).Message);
             await fleet.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }

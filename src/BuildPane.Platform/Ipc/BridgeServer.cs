@@ -153,7 +153,7 @@ internal sealed class BridgeServer(IDashboardSource source, string appVersion, T
                 {
                     var frame = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxClientFrameBytes, linked.Token);
                     if (frame is not CommandMessage command) throw new InvalidDataException("Unexpected bridge frame.");
-                    if (command.Command is null || (command.Command.Kind is DashboardCommandKind.RestartRunner or DashboardCommandKind.PauseRunner or DashboardCommandKind.ResumeRunner &&
+                    if (command.Command is null || (command.Command.Kind is DashboardCommandKind.RestartRunner or DashboardCommandKind.PauseRunner or DashboardCommandKind.ResumeRunner or DashboardCommandKind.CancelJob &&
                         string.IsNullOrWhiteSpace(command.Command.RunnerId))) throw new InvalidDataException("Invalid command.");
                     if (time.GetUtcNow() - window >= TimeSpan.FromSeconds(1)) { window = time.GetUtcNow(); commands = 0; }
                     if (++commands > 10) throw new InvalidDataException("Command rate exceeded.");
