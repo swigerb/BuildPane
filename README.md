@@ -43,6 +43,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane init` | Set up a runner interactively | No |
 | `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | No |
 | `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | No |
+| `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | No |
 | `buildpane runner list` | List configured runners | Yes |
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
@@ -61,7 +62,9 @@ Stored runs omit `steps` from `history --json`, `logs --json` and `status --json
 
 Use `buildpane watch --notify` for terminal notifications when jobs finish. Set `notifications.onFailure` or `notifications.onComplete` to `true` in `config.json` to enable them by default; both are off initially. They are never emitted in plain text, JSON or redirected output. `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
-In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, and `?` shows help. With multiple runners, select one with `N` before `R` or `D`. While logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens history and stats; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
+In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. While logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens history and stats; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
+
+Canceling one job stops it the way a runner shutdown does, because GitHub can only cancel whole runs. GitHub may show the job as failed, and its `if: always()` steps may not run. To cancel a whole run cleanly, cancel it on GitHub.
 
 The active job shows known steps, elapsed time and a historical average when available. Run numbers link to GitHub in supported terminals; the fleet shows each runner's current job or idle state. `[runner update]` appears when a newer GitHub Actions runner release is known; the background check is cached for a day and never blocks startup.
 

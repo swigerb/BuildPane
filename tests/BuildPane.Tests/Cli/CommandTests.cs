@@ -39,6 +39,45 @@ public sealed class CommandTests
         Assert.Equal(DashboardCommandKind.ResumeRunner, setup.Bridge.Source.Command!.Kind);
     }
 
+    [Theory]
+    [InlineData("yes", 0, true)]
+    [InlineData("prompt-yes", 0, true)]
+    [InlineData("prompt-no", 0, false)]
+    [InlineData("redirected", 1, false)]
+    [InlineData("noninteractive", 1, false)]
+    [InlineData("idle", 0, false)]
+    [InlineData("unknown", 1, false)]
+    [InlineData("no-daemon", 0, false)]
+    [InlineData("local-watch", 1, false)]
+    [InlineData("refused", 1, true)]
+    public async Task Runner_cancel_confirms_and_names_the_job(string scenario, int exitCode, bool sent)
+    {
+        bool prompt = scenario.StartsWith("prompt", StringComparison.Ordinal);
+        using var setup = new Setup(inputRedirected: !prompt && scenario != "noninteractive");
+        var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build [red]", StartedAt = DateTimeOffset.UtcNow };
+        setup.Bridge.Source.Current = setup.Bridge.Source.Current with { Runners = [new() { RunnerId = "configured", Name = "Configured", Target = "owner/repo",
+            Status = RunnerStatus.Busy, ChangedAt = DateTimeOffset.UtcNow, CurrentJob = scenario == "idle" ? null : job }] };
+        if (scenario is "no-daemon" or "local-watch") setup.Bridge.Connected = false;
+        setup.Lock.Held = scenario == "local-watch";
+        if (scenario == "refused") setup.Bridge.Source.Result = new(false, "That job has already finished.");
+        if (prompt || scenario == "redirected") setup.Console.Interactive();
+        if (prompt) setup.Console.Input.PushTextWithEnter(scenario == "prompt-yes" ? "y" : "n");
+        string[] arguments = ["runner", "cancel", scenario == "unknown" ? "missing" : "configured", .. scenario is "yes" or "refused" ? new[] { "--yes" } : []];
+        Assert.Equal(exitCode, (await setup.Tester.RunAsync(arguments, TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(sent ? new DashboardCommand(DashboardCommandKind.CancelJob, "configured", JobId: job.Id) : null, setup.Bridge.Source.Command);
+        string output = setup.Console.Output + setup.Errors;
+        Assert.Contains(scenario switch
+        {
+            "yes" or "prompt-yes" => "Canceling job 'build [red]' on configured.",
+            "prompt-no" => "Nothing was canceled.",
+            "redirected" or "noninteractive" => "Pass --yes",
+            "idle" or "no-daemon" => "No active job on configured",
+            "unknown" => "Unknown runner.",
+            "local-watch" => "local watch",
+            _ => "already finished",
+        }, output);
+    }
+
     [Fact]
     public async Task Logs_queries_all_matching_jobs_and_last_failed_with_excerpts()
     {
@@ -847,7 +886,7 @@ public sealed class CommandTests
         internal CommandAppTester Tester { get; }
         private readonly string? ownedRoot;
 
-        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false, IConfigStore? config = null)
+        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false, IConfigStore? config = null, bool inputRedirected = true)
         {
             if (paths is null)
             {
@@ -858,7 +897,7 @@ public sealed class CommandTests
             var services = new ServiceCollection().AddBuildPane();
             if (time is not null) services.AddSingleton(time);
             services.AddSingleton<IAnsiConsole>(Console);
-            services.AddSingleton(new CommandOutput(Console, Errors, new StringReader(input), true));
+            services.AddSingleton(new CommandOutput(Console, Errors, new StringReader(input), inputRedirected));
             services.AddSingleton<IConfigStore>(config ?? Config);
             services.AddSingleton<IRunnerManager>(Manager);
             services.AddSingleton<IGitHubClient>(GitHub);
@@ -939,6 +978,7 @@ public sealed class CommandTests
         private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Channel<LogEntry> logs = Channel.CreateUnbounded<LogEntry>();
         internal DashboardCommand? Command { get; private set; }
+        internal DashboardCommandResult Result { get; set; } = new(true);
         public DashboardMode Mode => DashboardMode.Attached;
         public DashboardSnapshot Current { get; internal set; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, Version = "1", ProcessId = 1 };
         public Task<string?> Completion => completion.Task;
@@ -946,7 +986,7 @@ public sealed class CommandTests
         public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
         { await foreach (var entry in logs.Reader.ReadAllAsync(cancellationToken)) yield return entry; }
         public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default)
-        { Command = command; return Task.FromResult(new DashboardCommandResult(true)); }
+        { Command = command; return Task.FromResult(Result); }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -1026,7 +1066,8 @@ public sealed class CommandTests
         public IDisposable? TryAcquire() => Available ? new Lease() : null;
         public IDisposable? TryAcquireRunner(RunnerProfile profile) => RunnerAvailable ? new Lease() : null;
         public IDisposable? TryAcquireCleaning(RunnerProfile profile) => new Lease();
-        public bool IsHeld() => false;
+        internal bool Held { get; set; }
+        public bool IsHeld() => Held;
         private sealed class Lease : IDisposable { public void Dispose() { } }
     }
 

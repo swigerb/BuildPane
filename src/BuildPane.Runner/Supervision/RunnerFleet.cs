@@ -63,6 +63,13 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         return true;
     }
 
+    public async Task<DashboardCommandResult> CancelJobAsync(string runnerId, Guid? jobId = null, CancellationToken cancellationToken = default)
+    {
+        IRunnerSupervisor? runner;
+        lock (gate) runner = runners.FirstOrDefault(runner => runner.Profile.Id == runnerId);
+        return runner is null ? new(false, "Unknown runner.") : await runner.CancelJobAsync(jobId, cancellationToken);
+    }
+
     public async Task<bool> SetPausedAsync(string runnerId, bool paused, CancellationToken cancellationToken = default)
     {
         await pauseGate.WaitAsync(cancellationToken);
