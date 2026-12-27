@@ -17,6 +17,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private bool paused = profile.Paused;
     private bool registering;
     private bool lockHeld;
+    private bool beingRemoved;
     private bool restart;
     private bool jobFinished;
     // The job being canceled; kept until the interrupted listener has exited.
@@ -35,6 +36,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
 
     public RunnerProfile Profile { get { lock (gate) return profile with { Paused = paused }; } }
     public RunnerState State { get { lock (gate) return state; } }
+
+    /// <summary>
+    /// Whether the runner is stopping for <c>runner remove</c>, which unregisters it on GitHub and needs its registration for that.
+    /// </summary>
+    internal bool BeingRemoved { set { lock (gate) beingRemoved = value; } }
 
     /// <summary>Starts again if the last start failed only because something else held the runner's lock.</summary>
     internal void RetryAfterLock()
@@ -286,7 +292,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     canceled = cancelingJob is not null;
                     cancelingJob = null;
                     // Keeps a pause or resume from canceling the loop while the registration is being removed.
-                    registering = profile.Ephemeral && jobFinished;
+                    registering = profile.Ephemeral && jobFinished && !beingRemoved;
                 }
                 if (registering) await RemoveUsedRegistrationAsync();
                 lock (gate)
@@ -345,7 +351,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
 
     /// <summary>
     /// A listener interrupted during its only job keeps its local configuration. That blocks registering again, and a later
-    /// start would use a registration that GitHub has already dropped, so remove it even when stopping or pausing.
+    /// start would use a registration that GitHub has already dropped, so remove it even when stopping or pausing. This does not
+    /// contact GitHub, which can still list the runner if the listener was killed.
     /// </summary>
     private async Task RemoveUsedRegistrationAsync()
     {

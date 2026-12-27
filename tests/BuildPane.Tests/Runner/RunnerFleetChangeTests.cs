@@ -171,11 +171,38 @@ public sealed class RunnerFleetChangeTests
         Assert.Null(home.Status("a"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_busy_ephemeral_runner_is_unregistered_on_github_only_when_it_is_removed(bool remove)
+    {
+        var registrar = new SlowRegistrar();
+        await using var home = new Home(registrar);
+        RunnerProfile profile = home.Profile("a") with { Ephemeral = true };
+        await home.SaveAsync(profile);
+        await home.RunAsync();
+        await home.UntilAsync(() => home.Listeners.Of("a").Count == 1);
+        home.Listeners.Only("a").Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        if (remove) await home.Manager(registrar).RemoveAsync("a", null, false, StopMode.CancelJobs, cancellationToken: Token).WaitAsync(TimeSpan.FromSeconds(10), Token);
+        else
+        {
+            // Disabling keeps the runner, so only the used local registration goes.
+            await home.SaveAsync(profile with { Enabled = false });
+            await home.UntilAsync(() => home.Status("a") == RunnerStatus.Draining);
+            home.Listeners.Only("a").Interrupt();
+            await home.UntilAsync(() => home.Status("a") is null);
+        }
+        Assert.Equal(remove, Assert.Single(registrar.Tokens) is not null);
+        Assert.False(registrar.IsRegistered(profile));
+    }
+
     private sealed class SlowRegistrar : IRunnerRegistrar
     {
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool Unregistered { get; private set; }
+        internal System.Collections.Concurrent.ConcurrentQueue<SecretValue?> Tokens { get; } = new();
         public bool IsRegistered(RunnerProfile profile) => File.Exists(Path.Combine(profile.InstallDirectory, ".runner"));
         public async Task RegisterAsync(RunnerProfile profile, SecretValue registrationToken, bool replace, CancellationToken cancellationToken = default)
         {
@@ -186,6 +213,7 @@ public sealed class RunnerFleetChangeTests
         public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default)
         {
             Unregistered = true;
+            Tokens.Enqueue(removalToken);
             File.Delete(Path.Combine(profile.InstallDirectory, ".runner"));
             return Task.CompletedTask;
         }

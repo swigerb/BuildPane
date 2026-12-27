@@ -10,17 +10,21 @@ public sealed class RunnerCancelCommand(CommandOutput output, IConfigStore confi
     protected override async Task<int> RunAsync(RunnerCancelSettings settings, CancellationToken cancellationToken)
     {
         BuildPaneConfig configuration = await config.LoadAsync(cancellationToken);
-        if (!configuration.Runners.Any(runner => runner.Id == settings.Runner)) throw new BuildPaneException("Unknown runner.");
+        bool configured = configuration.Runners.Any(runner => runner.Id == settings.Runner);
         var connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (connection.Status == BridgeConnectStatus.NotRunning)
         {
+            if (!configured) throw new BuildPaneException("Unknown runner.");
             if (supervisorLock.IsHeld()) throw new BuildPaneException("A local watch is supervising the runners; press C there to cancel a job.");
             Output.Line($"No active job on {settings.Runner}; no daemon is running.");
             return 0;
         }
         if (connection.Status != BridgeConnectStatus.Connected) throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.");
         await using IDashboardSource source = connection.Source!;
-        if (source.Current.Runners.FirstOrDefault(runner => runner.RunnerId == settings.Runner)?.CurrentJob is not { CompletedAt: null } job)
+        // A runner that was taken out of the configuration still finishes its job.
+        RunnerState? state = source.Current.Runners.FirstOrDefault(runner => runner.RunnerId == settings.Runner);
+        if (state is null && !configured) throw new BuildPaneException("Unknown runner.");
+        if (state?.CurrentJob is not { CompletedAt: null } job)
         {
             Output.Line($"No active job on {settings.Runner}.");
             return 0;
