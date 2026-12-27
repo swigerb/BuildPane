@@ -62,6 +62,34 @@ public sealed class GitHubClientTests
         Assert.Equal(RepositoryVisibility.Private, await lookup.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [InlineData(RunnerScope.Repository, "octo/api", "repos/octo/api/actions/runners/23")]
+    [InlineData(RunnerScope.Organization, "octo", "orgs/octo/actions/runners/23")]
+    public async Task Runner_labels_leave_out_the_ones_github_adds(RunnerScope scope, string target, string path)
+    {
+        var processes = new Processes
+        {
+            Authenticated = true,
+            Visibility = """{"id":23,"labels":[{"name":"self-hosted","type":"read-only"},{"name":"Windows","type":"read-only"},{"name":"gpu","type":"custom"}]}""",
+        };
+        using var client = new HttpClient(new Handler());
+        IReadOnlyList<string>? labels = await new GitHubClient(processes, client, new SecretRedactor()).GetRunnerLabelsAsync(scope, target, "https://github.com", 23, TestContext.Current.CancellationToken);
+        Assert.Equal(["gpu"], labels!);
+        Assert.Contains(processes.LastArguments, argument => argument.EndsWith(path, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not JSON")]
+    [InlineData("[]")]
+    [InlineData("{\"id\":23}")]
+    public async Task Runner_labels_that_cannot_be_read_are_unknown(string answer)
+    {
+        using var client = new HttpClient(new Handler());
+        var github = new GitHubClient(new Processes { Authenticated = true, Visibility = answer }, client, new SecretRedactor());
+        Assert.Null(await github.GetRunnerLabelsAsync(RunnerScope.Repository, "octo/api", "https://github.com", 23, TestContext.Current.CancellationToken));
+    }
+
     private sealed class Handler(HttpStatusCode status = HttpStatusCode.NotFound, string body = "") : HttpMessageHandler
     {
         public string? UserAgent { get; private set; }
@@ -92,6 +120,7 @@ public sealed class GitHubClientTests
     private sealed class Processes : IProcessRunner
     {
         public bool Authenticated { get; init; }
+        public IReadOnlyList<string> LastArguments { get; private set; } = [];
         public bool HoldVisibility { get; init; }
         public bool WaitForVisibility { get; init; }
         public string Visibility { get; init; } = "";
@@ -100,6 +129,7 @@ public sealed class GitHubClientTests
         public TaskCompletionSource ReleaseVisibility { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default)
         {
+            LastArguments = [.. spec.Arguments];
             if (spec.Arguments[0] == "auth") return new(Authenticated ? 0 : 1, "", "");
             VisibilityRequested = true;
             VisibilityStarted.TrySetResult();

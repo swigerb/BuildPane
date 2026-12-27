@@ -30,6 +30,21 @@ public sealed class GitHubClient(IProcessRunner processes, HttpClient http, ISec
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or TimeoutException or IOException) { return null; }
     }
 
+    public async Task<IReadOnlyList<string>?> GetRunnerLabelsAsync(RunnerScope scope, string target, string gitHubUrl, long runnerId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (await GetCliStatusAsync(gitHubUrl, cancellationToken) != GitHubCliStatus.Authenticated) return null;
+            string path = $"{(scope == RunnerScope.Repository ? "repos" : "orgs")}/{target}/actions/runners/{runnerId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            ProcessResult result = await processes.RunAsync(new("gh", ["api", "--hostname", new Uri(gitHubUrl).Host, path]), TimeSpan.FromSeconds(30), cancellationToken);
+            if (result.ExitCode != 0) return null;
+            using JsonDocument document = JsonDocument.Parse(result.StandardOutput);
+            return [.. document.RootElement.GetProperty("labels").EnumerateArray()
+                .Where(label => label.GetProperty("type").GetString() == "custom").Select(label => label.GetProperty("name").GetString()!)];
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or TimeoutException or IOException or JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
+    }
+
     public async Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default)
     {
         if (await GetCliStatusAsync(gitHubUrl, cancellationToken) != GitHubCliStatus.Authenticated)

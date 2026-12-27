@@ -112,6 +112,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         if (overviewFocus is not null && snapshot.Runners.All(runner => runner.RunnerId != overviewFocus))
         {
             overviewFocus = null;
+            logOffsets.Remove(DashboardTab.Overview);
             if (Tab != DashboardTab.Runners) Logs.SetRunner(null);
         }
         if (Tab != DashboardTab.Runners || snapshot.Runners.Count == 0) return;
@@ -121,7 +122,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     }
 
     public bool SelectedRunnerRemoved(DashboardSnapshot snapshot) =>
-        runnerSelection is not null && snapshot.Runners.All(runner => runner.RunnerId != runnerSelection);
+        FocusedRunnerId is not null && snapshot.Runners.All(runner => runner.RunnerId != FocusedRunnerId);
 
     public void MoveRunner(DashboardSnapshot snapshot, int delta)
     {

@@ -38,8 +38,9 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 | `ISecretRedactor`, `ILogHub` | Redaction, and the single entry point for log text |
 | `IMinutesEstimator` | Minutes saved |
 | `IProcessRunner`, `IManagedProcess` | Every child process |
-| `IGitHubClient` | `gh` status, runner tokens, repository visibility |
+| `IGitHubClient` | `gh` status, runner tokens, runner labels, repository visibility |
 | `IRunnerDownloader`, `IRunnerRegistrar`, `IRunnerManager` | Provisioning steps and the add/remove/update operations built on them |
+| `IRunnerImporter` | Reading and taking over a runner that was installed without BuildPane |
 | `IHookManager`, `IHookEventReader` | Hook scripts and their event queue |
 | `IDiagnosticsParser`, `IDiagnosticsTailer` | Runner output and `_diag` files |
 | `IRunnerSupervisor`, `IRunnerFleet`, `ISupervisorLock` | One runner, all runners, and exclusivity |
@@ -83,6 +84,17 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 On Unix, registration runs `config.sh`, which also prepares the runner's `.env` and `.path` files. On Windows it runs `bin\Runner.Listener.exe configure` directly, as `config.cmd` does, because passing user input through a batch file is not safe. Names, labels and targets are validated in both cases.
 
 Removal unregisters before uninstalling hooks. If getting a removal token or unregistering fails, the configured runner keeps its hooks.
+
+### Importing a runner
+
+`runner import` reads `.runner` in the given folder and never opens `.credentials` or `.credentials_rsaparams`. That file does not contain the labels, so they come from GitHub or the user. The import is refused when:
+
+- the folder's path contains whitespace,
+- the folder has a `.service` file, which the runner's own service setup leaves there on every system, even while the service is stopped. The service would start a second listener, so it has to be uninstalled;
+- a listener is running from the folder, or another BuildPane home supervises it;
+- the runner is registered to an enterprise, which BuildPane does not support.
+
+Hooks are installed before the profile is saved, and a failure restores the original ones. `state/<runner-id>.owned` contains the path of a folder that BuildPane created. Only that folder is deleted on removal, so an imported folder stays. An update of an imported runner replaces the runner's files and keeps the others.
 
 ## Supervising a runner
 
@@ -229,7 +241,7 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 - **Scripts** are `.ps1` on Windows and `.sh` elsewhere. The runner also accepts `.js`, but not `.cmd`. On Windows it uses `pwsh`, or Windows PowerShell when that is missing, without overriding the execution policy. If the policy would block the script, hooks are not installed, because a hook that cannot run fails the job.
 - **Events** are written to a temporary file and renamed into the queue, so a reader never sees half an event.
 - **Telemetry never fails a job.** The generated code traps every telemetry error and continues to the chained hook; without a chained hook it exits 0.
-- **Existing hooks** are saved in `state/` and called by the generated script. Their nonzero exit code is preserved, including when a configured hook is missing; failures are reported in the job log. The opt-in top-level `hooks.ignoreChainedHookExitCode` configuration setting defaults to `false`; `true` ignores chained failures, not missing telemetry. Setup and `doctor` report the effective policy.
+- **Existing hooks**, from the runner's `.env` or otherwise from the environment that BuildPane runs in, are saved in `state/` and called by the generated script. Their nonzero exit code is preserved, including when a configured hook is missing; failures are reported in the job log. The opt-in top-level `hooks.ignoreChainedHookExitCode` configuration setting defaults to `false`; `true` ignores chained failures, not missing telemetry. Setup and `doctor` report the effective policy.
 - Chained `.sh`, `.ps1` and `.js` hooks use the same shell or bundled Node runtime as the runner. If refreshing a runner's generated hooks fails, BuildPane reports it and still starts that runner and the remaining runners with their existing scripts.
 - **Refreshing** happens before supervision starts and after `runner update`. It recognizes the exact previous BuildPane templates and only replaces owned scripts; it leaves externally changed scripts and `.env` entries alone and preserves the originals for uninstall.
 - **Uninstalling** restores the saved lines, or removes them if there were none. Lines that someone changed in the meantime are left alone.
