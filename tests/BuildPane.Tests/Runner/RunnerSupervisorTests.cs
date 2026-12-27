@@ -198,6 +198,26 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Cancel_on_an_ephemeral_runner_with_a_pause_pending_registers_it_on_resume()
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var registrar = new Registrar();
+            var processes = new Processes(new Child(0, ["Running job: build"], hold: true), new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile with { Ephemeral = true }, new(), services with { Processes = processes, Registrar = registrar, GitHub = new GitHub() });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused);
+            Assert.False(registrar.Registered);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, registrar.Calls);
+        });
+    }
+
+    [Fact]
     public async Task Cancel_on_an_ephemeral_runner_registers_it_again()
     {
         await WithRunnerAsync(async (profile, services) =>

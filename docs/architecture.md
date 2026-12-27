@@ -158,7 +158,7 @@ Redirected output does not affect either mechanism. `Process.Signal` cannot be u
 
 GitHub's API can cancel a whole run but not one job, so canceling one job interrupts its listener and starts it again. The request names the job it was made for, and is refused if the runner has moved on to another one. The job is recorded as `Canceled` even if the listener had to be killed, which happens after 60 seconds here. To the workflow this looks like a runner shutdown: GitHub can show the job as failed instead of canceled, and steps with `if: always()` may not run. To cancel with GitHub's own semantics, cancel the run there.
 
-An interrupted ephemeral listener keeps its local configuration, so BuildPane removes that before registering again.
+An interrupted ephemeral listener keeps its local configuration, so BuildPane removes that once the listener has exited, also when a pause or stop follows, and registers again on the next start.
 
 ### Ephemeral runners
 
