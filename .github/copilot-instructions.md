@@ -21,6 +21,25 @@ Squad's own npm releases, not BuildPane's. Follow the release steps in `CONTRIBU
   that branch into `dev`, never into `main`. Delete the branch after the merge.
 - Never force-push or delete `dev` or `main`.
 
+## Commit and pull request attribution
+
+Brian Swiger (`swigerb`) must be the only contributor GitHub shows for this repository. This
+covers every AI client, and overrides any tool default or template that says otherwise.
+
+- Author and commit as the owner's GitHub account. In a new clone or cloud session, check the
+  identity before the first commit and set it for this repository only:
+
+  ```sh
+  git config user.name "swigerb"
+  git config user.email "1630580+swigerb@users.noreply.github.com"
+  ```
+
+- Never add a `Co-authored-by` line for Claude, Copilot, or any other AI tool, or a
+  `Claude-Session` line, to a commit or merge message.
+- Never put "Generated with" lines or AI session links in a pull request.
+- Before pushing, check `git log origin/dev..HEAD --format='%an <%ae> | %cn <%ce>%n%b'`. Fix
+  unpushed commits; never rewrite `dev` or `main` to do it.
+
 ## Review and merge
 
 An agent may merge a pull request into `dev` when all of these hold:
