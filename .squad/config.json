@@ -3,5 +3,9 @@
   "defaultModel": "mai-code-2.1",
   "agentModelOverrides": {
     "lead": "claude-opus-5.6"
-  }
+  },
+  "clients": [
+    "copilot",
+    "claude"
+  ]
 }
