@@ -220,3 +220,7 @@ All below `src/BuildPane.Platform/`.
 ### 2026-12-27: Only dev and main
 **By:** swigerb (recorded by Claude)
 **What:** Development lands on `dev` and reaches `main` only through a reviewed pull request. Agents may merge into `dev` after checks and an independent review pass. This replaces the branch, worktree, pull request and merge rules in "Sessions and pull requests" of 2026-12-23; its rule on the noreply commit address still applies. The rules are in `.github/copilot-instructions.md`. The `main` ruleset requires the `independent-review` status that `review-gate.yml` sets, because one account owns every pull request and GitHub doesn't let authors approve their own.
+
+### 2026-12-27: Claude may merge dev into main
+**By:** swigerb (recorded by Claude)
+**What:** Claude may merge pull requests from `dev` to `main` once checks and an independent review of the exact commit pass. Releases stay with the owner.
