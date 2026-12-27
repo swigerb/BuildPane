@@ -22,7 +22,7 @@ ignores this section and keeps using `.squad/config.json`.
 | Any member, for documentation-only work that changes no code or tests | Claude Haiku 5.5 | `haiku` |
 
 The documentation row wins over the member's own row. Always pass `model` when spawning a
-member. Do not raise a member to a more expensive model unless the user asks.
+member, even where the generated coordinator text says to omit it. Do not raise a member to a more expensive model unless the user asks.
 
 <!-- squad:begin (managed by Squad; do not edit between markers) -->
 ## Squad

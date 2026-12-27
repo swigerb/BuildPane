@@ -6,10 +6,16 @@ Squad skills, templates, and coordinator text where they differ.
 Read `CONTRIBUTING.md` for prerequisites, build and test commands, and releases, and
 `docs/architecture.md` for component boundaries. Team decisions are in `.squad/decisions.md`.
 
+The generic Squad skills `release-process`, `versioning-policy`, and `squad-conventions` describe
+Squad's own npm releases, not BuildPane's. Follow the release steps in `CONTRIBUTING.md` instead.
+
 ## Branches
 
 - Keep only `dev` and `main`. All development lands on `dev`. Do not create feature, issue,
   agent, or recovery branches, or branch-backed worktrees.
+- Work on a `dev` checkout is pushed straight to `dev` after the Release build and tests pass
+  locally. CI runs on each push; fix a failure before doing anything else. The independent
+  review of that work happens on the pull request to `main`.
 - Never push directly to `main`. Changes reach it only through a pull request from `dev`.
 - A cloud session that can push only to its own assigned branch opens a pull request from
   that branch into `dev`, never into `main`. Delete the branch after the merge.
