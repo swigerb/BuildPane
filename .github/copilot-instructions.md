@@ -30,7 +30,8 @@ An agent may merge a pull request into `dev` when all of these hold:
    outstanding findings. A new commit needs a new review.
 3. The merge is pinned to the reviewed commit SHA.
 
-A pull request from `dev` to `main` needs the same, and the owner merges it with a merge commit.
+A pull request from `dev` to `main` needs the same, and is merged with a merge commit. Claude may
+merge it under these rules (owner decision, 2026-12-27); other agents leave that merge to the owner.
 The `main` ruleset requires the CI builds and the `independent-review` status, which
 `.github/workflows/review-gate.yml` sets from a pull request review of the exact head commit.
 GitHub doesn't let an author approve their own pull request, so the reviewer submits a comment
