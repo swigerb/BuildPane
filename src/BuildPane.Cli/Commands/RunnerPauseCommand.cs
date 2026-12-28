@@ -6,19 +6,26 @@ namespace BuildPane.Cli.Commands;
 
 public sealed class RunnerPauseCommand(CommandOutput output, IConfigStore config, IRunnerBridge bridge, TimeProvider time, ISupervisorLock supervisorLock) : BuildPaneCommand<RunnerIdSettings>(output)
 {
-    protected override Task<int> RunAsync(RunnerIdSettings settings, CancellationToken cancellationToken) =>
-        RunnerPauseControl.RunAsync(Output, config, bridge, time, supervisorLock, settings.Runner, true, cancellationToken);
+    protected override async Task<int> RunAsync(RunnerIdSettings settings, CancellationToken cancellationToken)
+    {
+        Output.Line(await RunnerPauseControl.ApplyAsync(config, bridge, time, supervisorLock, settings.Runner, true, cancellationToken));
+        return 0;
+    }
 }
 
 public sealed class RunnerResumeCommand(CommandOutput output, IConfigStore config, IRunnerBridge bridge, TimeProvider time, ISupervisorLock supervisorLock) : BuildPaneCommand<RunnerIdSettings>(output)
 {
-    protected override Task<int> RunAsync(RunnerIdSettings settings, CancellationToken cancellationToken) =>
-        RunnerPauseControl.RunAsync(Output, config, bridge, time, supervisorLock, settings.Runner, false, cancellationToken);
+    protected override async Task<int> RunAsync(RunnerIdSettings settings, CancellationToken cancellationToken)
+    {
+        Output.Line(await RunnerPauseControl.ApplyAsync(config, bridge, time, supervisorLock, settings.Runner, false, cancellationToken));
+        return 0;
+    }
 }
 
 internal static class RunnerPauseControl
 {
-    internal static async Task<int> RunAsync(CommandOutput output, IConfigStore config, IRunnerBridge bridge, TimeProvider time, ISupervisorLock supervisorLock, string id, bool pause, CancellationToken cancellationToken)
+    /// <returns>What happened, for the user.</returns>
+    internal static async Task<string> ApplyAsync(IConfigStore config, IRunnerBridge bridge, TimeProvider time, ISupervisorLock supervisorLock, string id, bool pause, CancellationToken cancellationToken)
     {
         BuildPaneConfig configuration = await config.LoadAsync(cancellationToken);
         if (!configuration.Runners.Any(runner => runner.Id == id)) throw new BuildPaneException("Unknown runner.");
@@ -31,8 +38,7 @@ internal static class RunnerPauseControl
             if (!result.Accepted) throw new BuildPaneException(result.Message ?? "The daemon did not accept the command.");
         }
         else if (connection.Status != BridgeConnectStatus.NotRunning) throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.");
-        output.Line(pause ? connection.Status != BridgeConnectStatus.Connected && supervisorLock.IsHeld() ? "Pause saved; local watch will apply it." : "Runner paused." :
-            connection.Status != BridgeConnectStatus.Connected && supervisorLock.IsHeld() ? "Resume saved; local watch will apply it." : "Runner resumed.");
-        return 0;
+        return pause ? connection.Status != BridgeConnectStatus.Connected && supervisorLock.IsHeld() ? "Pause saved; local watch will apply it." : "Runner paused." :
+            connection.Status != BridgeConnectStatus.Connected && supervisorLock.IsHeld() ? "Resume saved; local watch will apply it." : "Runner resumed.";
     }
 }

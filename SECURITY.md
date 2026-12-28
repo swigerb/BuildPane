@@ -20,6 +20,10 @@ Failed-run details and log excerpts are redacted before being written to SQLite.
 
 BuildPane's job-hook telemetry is fail-open, but pre-existing hooks chained by BuildPane retain their exit codes and can block jobs by default. A missing configured hook also fails. Only opt out of chained hook failures when that is acceptable for your machine or repository policy: set `"hooks": { "ignoreChainedHookExitCode": true }` in `config.json`. The default is `false`; changes apply when supervision starts or `buildpane runner update <runner>` runs.
 
+## AI assistants
+
+`buildpane mcp` serves the program that starts it over standard input and output and opens no network port. It returns runner configuration, history and output to that assistant, redacted with the same best-effort patterns and limited in size; the assistant normally sends them to its provider. Job names, branches and output are written by workflows and can contain instructions aimed at an assistant. The tool descriptions label them as untrusted data, which lowers the risk but cannot remove it. The tools that change something stay off until you set `"mcp": { "allowActions": true }` in `config.json`; keep your assistant's confirmation prompts on when you do.
+
 ## Runner downloads
 
 BuildPane verifies the official `actions/runner` archive against its release asset's SHA-256 digest or, if absent, the matching `BEGIN SHA <rid>` marker in the release notes. A missing digest or mismatch stops installation. Cached archives are hashed again before use, and extraction rejects absolute paths, traversal and links that escape the installation directory.
