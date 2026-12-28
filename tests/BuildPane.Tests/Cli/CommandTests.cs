@@ -985,12 +985,16 @@ public sealed partial class CommandTests
     private sealed class FakeManager : IRunnerManager
     {
         internal AddRunnerRequest? Request { get; private set; }
+        internal List<AddRunnerRequest> Requests { get; } = [];
+        internal Func<AddRunnerRequest, Exception?> Failing { get; set; } = _ => null;
         internal string? Updated { get; private set; }
         internal bool LocalOnly { get; private set; }
         internal StopMode? RemovalMode { get; private set; }
         public Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             Request = request;
+            if (Failing(request) is { } error) return Task.FromException<ProvisioningResult>(error);
+            Requests.Add(request);
             return Task.FromResult(new ProvisioningResult(new() { Id = request.Name, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = Path.GetTempPath(),
                 Labels = request.Labels, RunnerGroup = request.RunnerGroup },
                 "1.0", new(HookInstallState.Installed)));
@@ -1009,7 +1013,7 @@ public sealed partial class CommandTests
         public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(Status);
         public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(new SecretValue("fake"));
         public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default)
-        { VisibilityCalls++; return Task.FromResult(Visibility); }
+        { VisibilityCalls++; return Task.FromResult(repository.EndsWith("/public", StringComparison.Ordinal) ? RepositoryVisibility.Public : Visibility); }
     }
 
     private sealed class FakeBridge : IRunnerBridge

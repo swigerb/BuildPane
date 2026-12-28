@@ -76,15 +76,11 @@ public sealed class CleanSettings : OutputSettings
     public bool DryRun { get; init; }
 }
 
-public class AddSettings : CommandSettings
+public abstract class RegistrationSettings : CommandSettings
 {
     [CommandOption("--name")]
     [Description("Runner name.")]
     public string? Name { get; init; }
-
-    [CommandOption("--repo|--repository|--target")]
-    [Description("Repository (owner/repo) or organization.")]
-    public string? Target { get; init; }
 
     [CommandOption("--scope")]
     [Description("Repository or organization.")]
@@ -131,8 +127,34 @@ public class AddSettings : CommandSettings
     public bool TokenStdin { get; init; }
 }
 
-public sealed class InitSettings : AddSettings
+public sealed class AddSettings : RegistrationSettings
 {
+    [CommandOption("--repo|--repository|--target")]
+    [Description("Repository (owner/repo) or organization. Repeat it to add a runner for each one.")]
+    public string[] Targets { get; init; } = [];
+
+    [CommandOption("--count")]
+    [Description("How many runners to add for each target, with numbered names (default: 1).")]
+    public int Count { get; init; } = 1;
+}
+
+public sealed class DiscoverSettings : OutputSettings
+{
+    [CommandOption("--limit")]
+    [Description("How many repositories to check, those with the newest pushes first (default: 200).")]
+    public int Limit { get; init; } = 200;
+
+    [CommandOption("--url|--github-url")]
+    [Description("GitHub URL (defaults to https://github.com).")]
+    public string GitHubUrl { get; init; } = "https://github.com";
+}
+
+public sealed class InitSettings : RegistrationSettings
+{
+    [CommandOption("--repo|--repository|--target")]
+    [Description("Repository (owner/repo) or organization.")]
+    public string? Target { get; init; }
+
     [CommandOption("--startup|--startup-mode")]
     [Description("Optional startup mode: background, or interactive on Windows.")]
     public string? Startup { get; init; }

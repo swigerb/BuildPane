@@ -87,6 +87,10 @@ On Unix, registration runs `config.sh`, which also prepares the runner's `.env` 
 
 Removal unregisters before uninstalling hooks. If getting a removal token or unregistering fails, the configured runner keeps its hooks.
 
+### Several runners
+
+`RunnerBatch` calls `IRunnerManager.AddAsync` once per runner, one after the other, so each runner is complete or rolled back by itself. Questions and warnings for all targets come before the first download. `RepositoryDiscovery` behind `buildpane runner discover` reads the workflow folders of 25 repositories per GraphQL request, because code search leaves out forks and allows few searches a minute. `WorkflowRunners` looks at `runs-on` line by line instead of parsing YAML. Labels from workflow files are only offered when they consist of letters, digits, `-`, `_` and `.`.
+
 ### Importing a runner
 
 `runner import` reads `.runner` in the given folder and never opens `.credentials` or `.credentials_rsaparams`. That file does not contain the labels, so they come from GitHub or the user. The import is refused when:

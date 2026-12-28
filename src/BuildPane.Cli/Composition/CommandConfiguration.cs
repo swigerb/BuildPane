@@ -24,6 +24,7 @@ public static class CommandConfiguration
         {
             branch.SetDescription("Manage configured runners.");
             branch.AddCommand<RunnerAddCommand>("add").WithDescription("Download and register a new GitHub Actions runner.");
+            branch.AddCommand<RunnerDiscoverCommand>("discover").WithDescription("Find repositories whose workflows use self-hosted runners.");
             branch.AddCommand<RunnerImportCommand>("import").WithDescription("Take over a runner that is already installed and registered.");
             branch.AddCommand<RunnerListCommand>("list").WithDescription("List configured runners and their registration targets.");
             branch.AddCommand<RunnerRemoveCommand>("remove").WithDescription("Unregister and remove a configured runner.");

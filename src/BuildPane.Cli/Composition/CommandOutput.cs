@@ -87,6 +87,7 @@ internal static class JsonOutput
 [JsonSerializable(typeof(CommandMessage))]
 [JsonSerializable(typeof(CleanResult))]
 [JsonSerializable(typeof(IReadOnlyList<BuildOutput>))]
+[JsonSerializable(typeof(IReadOnlyList<DiscoveredOutput>))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;
 
 internal sealed record StatusOutput(bool DaemonRunning, IReadOnlyList<RunnerProfile> ConfiguredRunners, DashboardSnapshot? Snapshot, long? WorkBytes);

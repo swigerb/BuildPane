@@ -46,6 +46,8 @@ public static class ServiceRegistration
         services.AddSingleton<IGitHubClient, GitHubClient>();
         services.AddSingleton<RerunService>();
         services.AddSingleton<IBuildsClient, GitHubBuildsClient>();
+        services.AddSingleton<IRepositoryDiscovery, RepositoryDiscovery>();
+        services.AddSingleton<RunnerBatch>();
         services.AddSingleton<BuildsMonitor>(sp => new(sp.GetRequiredService<IBuildsClient>(), BuildTargets.Loader(
             sp.GetRequiredService<IConfigStore>(), sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<IAppPaths>()), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<BrowserLauncher>(sp => new(sp.GetRequiredService<IProcessRunner>()));
