@@ -3,10 +3,13 @@ using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Configuration;
 using BuildPane.Core.Ipc;
 using BuildPane.Core.Models;
+using BuildPane.Core.Serialization;
 using BuildPane.Platform.Ipc;
 using BuildPane.Runner.Processes;
 using Microsoft.Extensions.Time.Testing;
@@ -81,6 +84,35 @@ public sealed class MachineConnectorTests
     }
 
     [Theory]
+    [InlineData("runners", "[null]")]
+    [InlineData("alerts", "[null]")]
+    [InlineData("runnerSupport", "[null]")]
+    [InlineData("recentRuns", "[null]")]
+    [InlineData("runners", "null")]
+    public async Task A_broken_snapshot_is_refused_first_and_later(string property, string value)
+    {
+        DashboardSnapshot good = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, Version = "1", ProcessId = 7 };
+        JsonNode message = JsonSerializer.SerializeToNode<BridgeMessage>(new SnapshotMessage(good), WireJsonContext.Default.BridgeMessage)!;
+        message["snapshot"]![property] = JsonNode.Parse(value);
+        byte[] json = Encoding.UTF8.GetBytes(message.ToJsonString()), broken = [.. BitConverter.GetBytes(json.Length), .. json];
+        async Task<(int, string)> Serve(Stream input, Stream output, bool first)
+        {
+            await GreetAsync(output, "Connected");
+            await FrameCodec.ReadAsync(input, BridgeProtocol.MaxClientFrameBytes, Token);
+            await FrameCodec.WriteAsync(output, new WelcomeMessage(BridgeProtocol.Version, "9", BridgeProtocol.Revision), BridgeProtocol.MaxServerFrameBytes, Token);
+            if (!first) await FrameCodec.WriteAsync(output, new SnapshotMessage(good), BridgeProtocol.MaxServerFrameBytes, Token);
+            await output.WriteAsync(broken, Token);
+            await FrameCodec.ReadAsync(input, BridgeProtocol.MaxClientFrameBytes, Token);
+            return (0, "");
+        }
+        Assert.Equal(MachineStatus.Unreachable, (await Connector(new Pipes((input, output) => Serve(input, output, true))).ConnectAsync(Ssh, Token)).Status);
+        MachineConnection connection = await Connector(new Pipes((input, output) => Serve(input, output, false))).ConnectAsync(Ssh, Token);
+        Assert.Equal(MachineStatus.Connected, connection.Status);
+        Assert.Contains("lost", await connection.Source!.Completion.WaitAsync(TimeSpan.FromSeconds(10), Token));
+        Assert.Equal(7, connection.Source.Current.ProcessId);
+    }
+
+    [Theory]
     [InlineData("AccessDenied", MachineStatus.Refused, "elevated")]
     [InlineData("Unresponsive", MachineStatus.Refused, "did not accept")]
     [InlineData("NotRunning", MachineStatus.NoDaemon, "buildpane start")]
@@ -100,6 +132,7 @@ public sealed class MachineConnectorTests
     [InlineData(127, "sh: 1: exec: buildpane: not found\n", MachineStatus.NotInstalled, "\"command\"")]
     [InlineData(1, "'buildpane' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", MachineStatus.NotInstalled, "was not found there")]
     [InlineData(1, "Unknown command 'relay'.\n", MachineStatus.Incompatible, "too old")]
+    [InlineData(131, "You must install .NET to run this application.\n.NET location: Not found\n", MachineStatus.NotInstalled, "DOTNET_ROOT")]
     [InlineData(3, "", MachineStatus.Unreachable, "exit code 3")]
     public async Task A_command_that_ends_early_is_explained(int exitCode, string error, MachineStatus expected, string text)
     {
@@ -198,6 +231,11 @@ public sealed class MachineConnectorTests
         (int exitCode, string error) = await pipe.Completion;
         Assert.NotEqual(0, exitCode);
         Assert.Equal("oops\n", error);
+        await pipe.DisposeAsync();
+
+        // A leftover child that holds standard error must not hide why the command ended.
+        await using var leftover = new ProcessRunner().StartPipe(new("sh", ["-c", "echo gone >&2; sleep 20 >/dev/null & exit 7"]));
+        Assert.Equal((7, "gone\n"), await leftover.Completion.WaitAsync(TimeSpan.FromSeconds(10), Token));
     }
 
     /// <summary>

@@ -46,7 +46,7 @@ internal sealed class BridgeClientSource : IDashboardSource
                 throw new InvalidDataException("The daemon did not send a compatible welcome.");
             var first = await FrameCodec.ReadAsync(stream, BridgeProtocol.MaxServerFrameBytes, cancellationToken);
             if (first is not SnapshotMessage snapshot) throw new InvalidDataException("The daemon did not send an initial snapshot.");
-            var client = new BridgeClientSource(stream, time, snapshot.Snapshot, welcome.Revision);
+            var client = new BridgeClientSource(stream, time, Checked(snapshot.Snapshot), welcome.Revision);
             _ = client.ReadAsync();
             return new BridgeConnection(BridgeConnectStatus.Connected, client);
         }
@@ -55,6 +55,18 @@ internal sealed class BridgeClientSource : IDashboardSource
             await stream.DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>The serializer refuses null lists but not null elements, which would end the dashboard that draws them.</summary>
+    private static DashboardSnapshot Checked(DashboardSnapshot snapshot)
+    {
+        static bool Broken<T>(IReadOnlyList<T> items) where T : class => items.Any(item => item is null);
+        static bool BrokenJob(JobExecution? job) => job is not null && Broken(job.Steps);
+        if (Broken(snapshot.Runners) || Broken(snapshot.RecentRuns) || Broken(snapshot.Alerts) || Broken(snapshot.RunnerSupport) || Broken(snapshot.UndeliveredNotices)
+            || Broken(snapshot.Totals.Repositories) || snapshot.Host is { } host && Broken(host.Disks) || snapshot.RecentRuns.Any(BrokenJob)
+            || snapshot.Runners.Any(runner => Broken(runner.Labels) || BrokenJob(runner.CurrentJob) || BrokenJob(runner.LastJob)))
+            throw new InvalidDataException("The daemon sent an incomplete snapshot.");
+        return snapshot;
     }
 
     internal static BridgeConnectStatus RejectionStatus(RejectedMessage rejected) =>
@@ -104,8 +116,9 @@ internal sealed class BridgeClientSource : IDashboardSource
                     .WaitAsync(TimeSpan.FromSeconds(10), time);
                 switch (frame)
                 {
-                    case SnapshotMessage snapshot: Current = snapshot.Snapshot; break;
+                    case SnapshotMessage snapshot: Current = Checked(snapshot.Snapshot); break;
                     case LogsMessage batch:
+                        if (batch.Entries.Contains(null!)) throw new InvalidDataException("The daemon sent an empty log entry.");
                         foreach (var entry in batch.Entries) logs.Writer.TryWrite(entry);
                         break;
                     case CommandResultMessage result when commands.TryGetValue(result.Id, out var pending):

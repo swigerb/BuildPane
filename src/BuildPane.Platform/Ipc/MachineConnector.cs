@@ -66,6 +66,8 @@ public sealed class MachineConnector(IProcessRunner processes, string appVersion
         return new(ssh, ["-T", "-a", "-x",
             // Never ask for a password or whether to trust a host, and use none of the forwardings in the user's configuration.
             "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
+            // Sessions in other terminals must not depend on this one, and a configured command must not replace the relay.
+            "-o", "ControlMaster=no", "-o", "RemoteCommand=none",
             "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
             "--", machine.Ssh!, command, "relay"]);
     }
@@ -140,6 +142,9 @@ public sealed class MachineConnector(IProcessRunner processes, string appVersion
                 return new(MachineStatus.Unreachable, Message: $"The sign-in was refused. 'ssh {host}' has to work without a password.");
             return new(MachineStatus.Unreachable, Message: LastLine(error) ?? "ssh could not connect.");
         }
+        // The .NET host's exit code for a missing runtime. Its text also says "not found".
+        if (result.ExitCode == 131 || Has("You must install .NET") || Has("install or update .NET"))
+            return new(MachineStatus.NotInstalled, Message: "BuildPane is there, but it found no .NET in that session. Install .NET for all users there, or set DOTNET_ROOT for such sessions.");
         // 127 comes from Unix shells, 9009 and the texts from cmd and PowerShell.
         if (result.ExitCode is 126 or 127 or 9009 || Has("is not recognized") || Has("not found") || Has("No such file"))
             return new(MachineStatus.NotInstalled, Message: $"'{command}' was not found there. Install BuildPane, or set \"command\" to its full path.");

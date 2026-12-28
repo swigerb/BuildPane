@@ -8,6 +8,7 @@ internal sealed class ProcessPipe : IProcessPipe
 {
     private const int MaxError = 4096;
     private readonly Process process;
+    private int disposed;
 
     internal ProcessPipe(ProcessSpec spec)
     {
@@ -28,27 +29,39 @@ internal sealed class ProcessPipe : IProcessPipe
     private async Task<(int, string)> CompleteAsync()
     {
         var error = new StringBuilder();
+        Task reading = ReadErrorAsync(error);
+        await process.WaitForExitAsync();
+        // Something that ssh left running can keep standard error open. What matters was written before the exit.
+        try { await reading.WaitAsync(TimeSpan.FromSeconds(1)); }
+        catch (TimeoutException) { }
+        lock (error) return (process.ExitCode, error.ToString());
+    }
+
+    private async Task ReadErrorAsync(StringBuilder error)
+    {
         char[] buffer = new char[1024];
         try
         {
             while (await process.StandardError.ReadAsync(buffer) is > 0 and var count)
             {
-                error.Append(buffer, 0, count);
-                if (error.Length > MaxError) error.Remove(0, error.Length - MaxError);
+                lock (error)
+                {
+                    error.Append(buffer, 0, count);
+                    if (error.Length > MaxError) error.Remove(0, error.Length - MaxError);
+                }
             }
         }
         catch (Exception exception) when (exception is IOException or ObjectDisposedException) { }
-        await process.WaitForExitAsync();
-        return (process.ExitCode, error.ToString());
     }
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         try { if (!process.HasExited) process.Kill(true); }
         catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
-        // Something that ssh left running could keep standard error open, so there is a limit.
-        try { await Completion.WaitAsync(TimeSpan.FromSeconds(2)); }
+        // The completion still needs the process, also when a kill takes longer than anyone wants to wait.
+        Task disposing = Completion.ContinueWith(_ => process.Dispose(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        try { await disposing.WaitAsync(TimeSpan.FromSeconds(2)); }
         catch (TimeoutException) { }
-        process.Dispose();
     }
 }

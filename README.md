@@ -169,7 +169,7 @@ The Machines tab shows the runners of your other machines, such as a WSL distrib
 }
 ```
 
-`wsl` is the name of a distribution on this computer, and `ssh` a host, `user@host` or a name from `~/.ssh/config`. `command` is needed only when `buildpane` is not on the `PATH` there. The other machine needs BuildPane with a running daemon (`buildpane start`); no port has to be opened for it.
+`wsl` is the name of a distribution on this computer, and `ssh` a host, `user@host` or a name from `~/.ssh/config`. `command` is needed only when `buildpane` is not on the `PATH` there. If the message says that .NET was not found, install .NET for all users there or set `DOTNET_ROOT` for SSH sessions. The other machine needs BuildPane with a running daemon (`buildpane start`); no port has to be opened for it.
 
 BuildPane never asks for a password. Set up a key for SSH and connect once with `ssh <host>`, so that the host is known. It also doesn't start a WSL distribution that isn't running.
 

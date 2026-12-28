@@ -41,7 +41,20 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         bool quitSent = false;
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
-        IRenderable Render() => (palette ?? Palette.Dark).Apply(DashboardView.Render(WithQueueAlerts(source.Current), view, console.Profile.Width, console.Profile.Height, time.GetUtcNow()));
+        bool machinesFailed = false;
+        IRenderable Render()
+        {
+            try { return Draw(); }
+            catch (Exception exception) when (view.Machines.Items.Any(item => item.Snapshot is not null))
+            {
+                // Runners may live in this process, so nothing another machine sends may end the dashboard.
+                machinesFailed = true;
+                view.Machines.Items = [];
+                view.Machines.Problem = "The other machines are hidden, because one of them sent something that cannot be shown: " + exception.Message;
+                return Draw();
+            }
+        }
+        IRenderable Draw() => (palette ?? Palette.Dark).Apply(DashboardView.Render(WithQueueAlerts(source.Current), view, console.Profile.Width, console.Profile.Height, time.GetUtcNow()));
         // The daemon has no GitHub access, so whoever shows the alerts about queued jobs works them out.
         DashboardSnapshot WithQueueAlerts(DashboardSnapshot snapshot) =>
             builds?.Monitor.QueueAlerts(snapshot.Runners) is { Count: > 0 } queue ? snapshot with { Alerts = [.. snapshot.Alerts, .. queue] } : snapshot;
@@ -61,7 +74,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     view.ExpireNotice(time.GetUtcNow());
                     view.SyncHistory(source.Current);
                     view.Builds.Update(builds?.Monitor.Current, time.GetUtcNow());
-                    if (machines?.Monitor is { } monitored) view.Machines.Items = monitored.Current;
+                    if (!machinesFailed && machines?.Monitor is { } monitored) view.Machines.Items = monitored.Current;
                     Notify();
                     foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                     {

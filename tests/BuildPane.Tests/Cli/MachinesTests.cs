@@ -289,6 +289,29 @@ public sealed class MachinesTests
     }
 
     [Fact]
+    public async Task Nothing_another_machine_sends_ends_the_dashboard()
+    {
+        var connector = new Connector();
+        DashboardSnapshot odd = Snapshot("far");
+        connector.Answers["linux"] = () => Task.FromResult(new MachineConnection(MachineStatus.Connected, new Source(odd with { Runners = [null!] })));
+        var console = new TestConsole().Width(120).Height(30);
+        var keys = new Keys('5');
+        Task<string?> running = new DashboardApp(console, new Source(Snapshot("near")), keys, TimeProvider.System, machines: new(new([Linux], connector, TimeProvider.System))).RunAsync(Token);
+        await UntilAsync(() => running.IsCompleted || console.Output.Contains("The other machines are hidden", StringComparison.Ordinal));
+        Assert.False(running.IsCompleted);
+        keys.Add('q');
+        await running.WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        DashboardViewState view = View(new MachineState(Linux, MachineStatus.Connected, odd with
+        {
+            Runners = [odd.Runners[0] with { Status = RunnerStatus.Paused }], RunnerSupport = [new("far", "1", DateTimeOffset.MinValue), new("far", "1", DateTimeOffset.MaxValue)],
+        }));
+        view.SelectTab(DashboardTab.Runners);
+        Press(view, Snapshot("near"), ConsoleKey.DownArrow, 1);
+        Assert.Contains("since 0001-01-01", Frame(Snapshot("near"), view, 160, 45));
+    }
+
+    [Fact]
     public async Task Watch_machine_streams_that_machine_and_explains_failures()
     {
         var connector = new Connector();
