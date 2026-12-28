@@ -73,6 +73,21 @@ Permission to use, copy, modify, and distribute this software
 for any purpose and without fee is hereby granted. The author
 disclaims all warranties with regard to this software.
 
+It includes data from cli-spinners (https://github.com/sindresorhus/cli-spinners)
+and emojibase (https://github.com/milesj/emojibase), both under the same license:
+
+Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
+Copyright (c) 2017-2019 Miles Johnson
+
+It includes the FIGlet font "Standard":
+
+Standard by Glenn Chappell & Ian Chai 3/93 -- based on Frank's .sig
+figlet release 2.1 -- 12 Aug 1994
+Modified for figlet 2.2 by John Cowan <cowan@ccil.org>
+Modified by Paul Burton <solution@earthlink.net> 12/96
+Permission is hereby given to modify this font, as long as the
+modifier's name is placed on a comment line.
+
 ===============================================================================
 ModelContextProtocol.Core
 ===============================================================================
