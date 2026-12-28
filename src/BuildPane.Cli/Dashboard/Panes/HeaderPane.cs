@@ -30,7 +30,7 @@ internal static class HeaderPane
         string state = draining > 0 && building == draining ? "· Draining" : building > 0 ? "⚙ Building" : recycling > 0 ? "↻ Recycling"
             : listening > 0 ? "● Listening" : offline > 0 ? "✖ Offline" : transition is not null ? $"· {transition}" : paused > 0 ? "‖ Paused" : snapshot.Runners.Count == 0 ? "No runners" : "Runners active";
         Color color = building > 0 ? Color.Yellow : recycling > 0 ? Color.Cyan1
-            : listening > 0 ? Color.Green : offline > 0 ? Color.Red : Color.Grey;
+            : listening > 0 ? Color.Lime : offline > 0 ? Color.Red : Color.Grey;
         string modeText = mode == DashboardMode.Attached ? "Attached to Daemon" : "Local";
         string runtime = Display.Duration(snapshot.Totals.TotalDuration);
         string saved = decimal.Round(snapshot.Totals.LinuxEquivalentMinutesSaved, 0, MidpointRounding.AwayFromZero)

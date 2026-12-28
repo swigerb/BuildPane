@@ -61,7 +61,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane startup status` | Inspect startup registration and health | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
-Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; errors and other messages go to stderr as JSON, one object per line. `--no-input` makes any command fail instead of asking. [Command line for scripts](https://github.com/swigerb/BuildPane/blob/main/docs/cli.md) lists exit codes, error codes and what each command changes, and `buildpane --skill` prints a guide for AI agents.
+Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard, for example with a screen reader. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; errors and other messages go to stderr as JSON, one object per line. `--no-input` makes any command fail instead of asking. [Command line for scripts](https://github.com/swigerb/BuildPane/blob/main/docs/cli.md) lists exit codes, error codes and what each command changes, and `buildpane --skill` prints a guide for AI agents.
 
 `buildpane history <run-id>` shows the steps of a run's jobs next to their average in up to 20 earlier runs of the same job, and marks the ones that took much longer: at least half as long again, and 10 seconds more. With `--json`, a job without `steps` ran before BuildPane recorded them. The lists in `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns` leave out `steps`. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
 
@@ -121,6 +121,23 @@ The active job shows known steps, elapsed time and a historical average when ava
 `doctor` allows up to 15 seconds to measure `_work` and warns if the measurement times out or the folders are missing or unreadable. `status` keeps its fallback scan short.
 
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry. A runner that BuildPane is supervising finishes its job first; `--force` cancels the job. Use `--local-only` to remove local configuration without unregistering from GitHub.
+
+### Colors
+
+The dashboard and the charts of `buildpane stats` follow `settings.theme` in `config.json`:
+
+```json
+{ "settings": { "theme": "light" } }
+```
+
+| Theme | Use |
+| --- | --- |
+| `auto` | The default: `light` when the terminal says that its background is light, otherwise `dark` |
+| `dark`, `light` | For a dark or a light background, whatever the terminal says |
+| `high-contrast` | Stronger colors, for the background that the terminal reports |
+| `colorblind` | Blue for success and orange for failure instead of green and red, for the background that the terminal reports |
+
+Every status also has a sign or a word, so nothing depends on color. Set the environment variable `NO_COLOR` to turn colors off. A changed theme applies the next time you open the dashboard.
 
 ### Several runners at once
 

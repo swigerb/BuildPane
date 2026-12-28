@@ -48,7 +48,7 @@ internal static class Display
     public static string Disk(HostMetricsSnapshot host) => host.Disks.Count > 0 && host.Disks[0].TotalBytes > 0
         ? ResourcePercent(DiskPercent(host.Disks[0])) : "--";
     public static double? DiskPercent(DiskMetrics disk) => disk.TotalBytes > 0 ? 100d * (disk.TotalBytes - disk.FreeBytes) / disk.TotalBytes : null;
-    public static Color ResourceColor(double? value) => !value.HasValue ? Color.Grey : value >= 90 ? Color.Red : value >= 70 ? Color.Yellow : Color.Green;
+    public static Color ResourceColor(double? value) => !value.HasValue ? Color.Grey : value >= 90 ? Color.Red : value >= 70 ? Color.Yellow : Color.Lime;
     public static string Capacity(long bytes) => bytes >= 1_152_921_504_606_846_976 ? FormattableString.Invariant($"{bytes / 1_152_921_504_606_846_976d:0.#} EiB")
         : bytes >= 1_125_899_906_842_624 ? FormattableString.Invariant($"{bytes / 1_125_899_906_842_624d:0.#} PiB")
         : bytes >= 1_099_511_627_776 ? FormattableString.Invariant($"{bytes / 1_099_511_627_776d:0.#} TiB")
@@ -124,7 +124,7 @@ internal static class Display
 
     public static Color StatusColor(RunnerStatus status) => status switch
     {
-        RunnerStatus.Listening => Color.Green,
+        RunnerStatus.Listening => Color.Lime,
         RunnerStatus.Busy or RunnerStatus.Draining or RunnerStatus.BackingOff => Color.Yellow,
         RunnerStatus.Recycling => Color.Cyan1,
         RunnerStatus.Stopped or RunnerStatus.NeedsRegistration or RunnerStatus.Faulted => Color.Red,
@@ -167,7 +167,7 @@ internal static class Display
     public static Color BuildColor(BuildState state) => state switch
     {
         BuildState.Running => Color.Cyan1,
-        BuildState.Succeeded => Color.Green,
+        BuildState.Succeeded => Color.Lime,
         BuildState.Failed => Color.Red,
         BuildState.Queued or BuildState.Waiting or BuildState.ActionRequired or BuildState.Canceled => Color.Yellow,
         _ => Color.Grey,
@@ -187,7 +187,7 @@ internal static class Display
     public static Color StepColor(StepStatus status) => status switch
     {
         StepStatus.Running => Color.Cyan1,
-        StepStatus.Succeeded => Color.Green,
+        StepStatus.Succeeded => Color.Lime,
         StepStatus.Failed => Color.Red,
         StepStatus.Canceled => Color.Yellow,
         _ => Color.Grey,
@@ -204,7 +204,7 @@ internal static class Display
 
     public static Color ResultColor(JobResult result) => result switch
     {
-        JobResult.Succeeded or JobResult.SucceededWithIssues => Color.Green,
+        JobResult.Succeeded or JobResult.SucceededWithIssues => Color.Lime,
         JobResult.Failed => Color.Red,
         JobResult.Canceled or JobResult.Abandoned => Color.Yellow,
         _ => Color.Grey,

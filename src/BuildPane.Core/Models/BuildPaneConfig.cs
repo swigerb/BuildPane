@@ -59,6 +59,7 @@ public sealed record BuildPaneSettings
     public IReadOnlyList<string> Repositories { get; init; } = [];
 
     public AlertSettings Alerts { get; init; } = new();
+    public ColorTheme Theme { get; init; }
 }
 
 /// <summary>Cost of a minute relative to a 2-core Linux x64 hosted runner. The defaults are round numbers; GitHub's

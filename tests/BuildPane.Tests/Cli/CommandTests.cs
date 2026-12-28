@@ -499,6 +499,19 @@ public sealed partial class CommandTests
         Assert.Contains("! Slow: build on configured.", setup.Console.Output[start..]);
     }
 
+    [Theory]
+    [InlineData(ColorTheme.Auto, "10")]
+    [InlineData(ColorTheme.Light, "22")]
+    [InlineData(ColorTheme.Colorblind, "75")]
+    public async Task Stats_charts_use_the_theme(ColorTheme theme, string color)
+    {
+        using var setup = new Setup();
+        setup.Config.Configuration = setup.Config.Configuration with { Settings = new() { Theme = theme } };
+        setup.Console.SupportsAnsi(true).Colors(ColorSystem.TrueColor).EmitAnsiSequences();
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains($"\e[38;5;{color}m", setup.Console.Output);
+    }
+
     [Fact]
     public async Task Status_warns_about_a_paused_runner_that_becomes_too_old()
     {

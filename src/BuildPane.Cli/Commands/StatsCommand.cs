@@ -1,4 +1,5 @@
 using BuildPane.Cli.Composition;
+using BuildPane.Cli.Dashboard;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -6,7 +7,7 @@ using Spectre.Console;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore history, IConfigStore? config = null) : BuildPaneCommand<HistorySettings>(outputService)
+public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore history, IConfigStore? config = null, IKeyReader? keys = null) : BuildPaneCommand<HistorySettings>(outputService)
 {
     protected override async Task<int> RunAsync(HistorySettings settings, CancellationToken cancellationToken)
     {
@@ -30,14 +31,17 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
             if (summary.UnpricedRuns > 0) Output.Line($"{summary.UnpricedRuns} older {(summary.UnpricedRuns == 1 ? "run has" : "runs have")} no price and {(summary.UnpricedRuns == 1 ? "is" : "are")} not in the dollar amounts.");
             Output.Line("Estimates: rounded up per job; saved minutes use the OS multiplier, dollars the price when the job ran.");
             Output.Line("Public and skipped jobs count as 0.");
+            Palette palette = Palette.Dark;
+            if (keys is not null && summary.TotalRuns > 0)
+                (palette, _) = await TerminalBackground.PaletteAsync(Output, keys, configured?.Theme ?? ColorTheme.Auto, cancellationToken);
             if (summary.TotalRuns > 0)
             {
                 Output.Line(settings.Limit is null ? "Run results (percent of all runs):" : "Run results (percent of selected runs):");
                 var chart = new BarChart().Width(Math.Max(10, Math.Min(60, Output.Console.Profile.Width - 4)));
-                chart.AddItem($"Succeeded ({Rate(summary.Succeeded, summary.TotalRuns)})", summary.Succeeded, Color.Green);
+                chart.AddItem($"Succeeded ({Rate(summary.Succeeded, summary.TotalRuns)})", summary.Succeeded, Color.Lime);
                 chart.AddItem($"Failed ({Rate(summary.Failed, summary.TotalRuns)})", summary.Failed, Color.Red);
                 chart.AddItem($"Other ({Rate(summary.Other, summary.TotalRuns)})", summary.Other, Color.Grey);
-                Output.Console.Write(chart);
+                Output.Console.Write(palette.Apply(chart));
             }
             if (summary.Repositories.Count > 0)
             {
@@ -49,7 +53,7 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
                         Display.Number(repository.LinuxEquivalentMinutesSaved), Display.Dollars(repository.DollarsSaved) }));
                 var chart = new BarChart().Width(Math.Max(10, Math.Min(60, Output.Console.Profile.Width - 4)));
                 foreach (var repository in summary.Repositories) chart.AddItem(Markup.Escape(PaneContent.Clean(repository.Repository ?? "(unknown)")), repository.TotalRuns, Color.Cyan1);
-                Output.Console.Write(chart);
+                Output.Console.Write(palette.Apply(chart));
             }
         }
         return 0;

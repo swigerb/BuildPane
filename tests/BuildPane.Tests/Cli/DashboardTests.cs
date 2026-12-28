@@ -343,7 +343,7 @@ public sealed class DashboardTests
     }
 
     [Theory]
-    [InlineData(69.9, "Green")]
+    [InlineData(69.9, "Lime")]
     [InlineData(70, "Yellow")]
     [InlineData(89.9, "Yellow")]
     [InlineData(90, "Red")]

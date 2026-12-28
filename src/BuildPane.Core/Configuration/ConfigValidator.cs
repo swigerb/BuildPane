@@ -28,6 +28,7 @@ public static class ConfigValidator
         if (config.Settings.Alerts is null) errors.Add("Alerts must be an object.");
         else if (!(config.Settings.Alerts.SlowMultiplier is 0 or >= 1 and <= 1000) || config.Settings.Alerts.StuckMinutes is < 0 or > 10080 || config.Settings.Alerts.WaitingMinutes is < 0 or > 10080)
             errors.Add("Alerts need a slow multiplier of 0 or 1 to 1000, and 0 to 10080 minutes.");
+        if (!Enum.IsDefined(config.Settings.Theme)) errors.Add("Theme must be auto, dark, light, high-contrast or colorblind.");
         if (config.Settings.Repositories is null) errors.Add("Repositories must be a list.");
         else foreach (string repository in config.Settings.Repositories.Where(repository => !GitHubRepository.TryParse(repository, out _)))
             errors.Add($"Repository '{repository}' must be owner/repo or host/owner/repo.");

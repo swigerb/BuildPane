@@ -48,7 +48,7 @@ public sealed class BuildsSettings : OutputSettings
 public class WatchSettings : OutputSettings
 {
     [CommandOption("--no-tui")]
-    [Description("Stream plain output instead of opening the dashboard.")]
+    [Description("Stream plain lines of text instead of opening the dashboard. Use this with a screen reader.")]
     public bool NoTui { get; init; }
 
     [CommandOption("--notify")]

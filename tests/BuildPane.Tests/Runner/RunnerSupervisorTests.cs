@@ -864,7 +864,7 @@ public sealed class RunnerSupervisorTests
             await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
             JobExecution history = Assert.Single(await services.History.QueryAsync(new(), TestContext.Current.CancellationToken));
             Assert.Equal(RepositoryVisibility.Public, history.Visibility);
-            Assert.Equal(new MinutesEstimate(0, 0), history.Saved);
+            Assert.Equal(new MinutesEstimate(0, 0) { Dollars = 0 }, history.Saved);
 
             await supervisor.StartAsync(TestContext.Current.CancellationToken);
             await UntilAsync(() => supervisor.State.CurrentJob?.JobName == "build");

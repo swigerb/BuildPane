@@ -38,6 +38,6 @@ internal static class LogPane
             new Fragment(width < 75 ? "Live Output" : "Live Output & Diagnostics", Color.Cyan1, true),
             new Fragment($" {scope}", Color.Cyan1),
             new Fragment(view.WarningsOnly ? " [WARN/ERR]" : " [ALL]", Color.Grey),
-            new Fragment(position, view.Paused ? Color.Yellow : Color.Green)));
+            new Fragment(position, view.Paused ? Color.Yellow : Color.Lime)));
     }
 }
