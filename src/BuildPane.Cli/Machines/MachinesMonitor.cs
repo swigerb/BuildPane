@@ -76,10 +76,13 @@ public sealed class MachinesMonitor(IReadOnlyList<MachineProfile> machines, IMac
                 }
                 TaskCompletionSource requested = NewRetry();
                 Volatile.Write(ref retry, requested);
-                Volatile.Write(ref state, state with { Status = connection.Status, Message = connection.Message, NextTry = time.GetUtcNow() + delay });
                 using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
-                    await Task.WhenAny(Task.Delay(delay, time, waiting.Token), requested.Task);
+                    // The wait starts before anyone can see when it ends, or a clock moved in between would be missed.
+                    DateTimeOffset next = time.GetUtcNow() + delay;
+                    Task wait = Task.Delay(delay, time, waiting.Token);
+                    Volatile.Write(ref state, state with { Status = connection.Status, Message = connection.Message, NextTry = next });
+                    await Task.WhenAny(wait, requested.Task);
                     cancellationToken.ThrowIfCancellationRequested();
                     await waiting.CancelAsync();
                 }

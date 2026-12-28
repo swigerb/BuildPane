@@ -278,7 +278,7 @@ Unix socket paths are limited to 103 UTF-8 bytes on macOS and 107 on Linux, excl
 
 On Windows, a missing named pipe is briefly checked again; a pipe that exists but cannot accept a client is retried by commands instead of being reported as a stopped daemon.
 
-**Access.** Current user only. The pipe uses `PipeOptions.CurrentUserOnly` on both sides, which also stops a client from talking to another user's impostor. The socket lives in a `0700` directory whose owner and mode are checked before use. A stale socket is deleted only while holding the supervisor lock. The daemon should not run elevated, because normal terminals could then not attach.
+**Access.** Current user only. The daemon creates the pipe with `PipeOptions.CurrentUserOnly`, and clients check its owner before they send anything, so they never talk to another user's impostor. That option would refuse an elevated terminal of the same user, because it compares the pipe's owner with the owner of new objects, which is then the Administrators group. Clients accept their user or that owner, and let the server identify but not impersonate them. The socket lives in a `0700` directory whose owner and mode are checked before use. A stale socket is deleted only while holding the supervisor lock. The daemon should not run elevated, because normal terminals could then not attach.
 
 **Framing.** A 4-byte little-endian payload length, then one UTF-8 JSON object with a `type` property. The length is checked before any payload is allocated: at most 64 KiB from clients and 4 MiB from the server.
 
@@ -306,7 +306,7 @@ An unknown enum value cannot be ignored: it makes the whole frame unreadable. `h
 
 **Relay.** `buildpane relay` connects to the daemon of its machine, writes one line `buildpane-relay:{"status":...,"appVersion":...}`, and then copies bytes in both directions without reading them. When either side closes, it ends. Whatever a login script prints before that line is skipped, up to 64 KiB. The daemon sees an ordinary client, so version checks and limits are the usual ones. The relay opens no port and keeps nothing.
 
-**Which daemon.** The environment of an SSH session can lack `XDG_RUNTIME_DIR`, so on Linux the relay also looks in `/run/user/<uid>/buildpane` when `BUILDPANE_HOME` is unset. On Windows, an administrator who signs in over SSH is elevated while the daemon is not, and `PipeOptions.CurrentUserOnly` then refuses the connection because it compares the pipe's owner with the owner of new objects. The relay checks instead that the pipe belongs to its user or to that owner, and lets the server identify but not impersonate it.
+**Which daemon.** The environment of an SSH session can lack `XDG_RUNTIME_DIR`, so on Linux the relay also looks in `/run/user/<uid>/buildpane` when `BUILDPANE_HOME` is unset. On Windows, an administrator who signs in over SSH is elevated while the daemon is not, which the connection allows for.
 
 **Never a question.** `ssh` runs with `BatchMode` and `StrictHostKeyChecking=yes`, and without agent, X11 and port forwarding. It never becomes the shared connection of other sessions (`ControlMaster=no`). A host that is unknown or needs a password is an error that says what to do. A WSL distribution that is not running is left alone. Names, hosts and paths are validated so that none can be read as an option or as shell syntax.
 
