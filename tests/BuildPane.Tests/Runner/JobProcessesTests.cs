@@ -130,6 +130,24 @@ public sealed class JobProcessesTests
     }
 
     /// <summary>Listener 1 with worker 2 and helper 6; the job runs 3 with 4 below it, and 7.</summary>
+    [Fact]
+    public void The_time_of_an_ended_child_counts_only_from_the_last_sample()
+    {
+        static TimeSpan S(double seconds) => TimeSpan.FromSeconds(seconds);
+        ProcessUsage shell = new(1, 0, 1, S(1)), compiler = new(2, 1, 2, S(50), EndedCpu: S(10)), helper = new(3, 2, 3, S(5));
+        var before = new ProcessTree([shell, compiler, helper]);
+        // Everything below the shell ended after two more seconds of work.
+        var after = new ProcessTree([shell with { Cpu = S(1.5), EndedCpu = S(67) }]);
+        Assert.Equal(S(2.5), after.Used(after.Find(1)!.Value, before));
+        // A child that started and ended between the samples counts in full.
+        var brief = new ProcessTree([shell with { EndedCpu = S(3) }, compiler, helper]);
+        Assert.Equal(S(3), brief.Used(brief.Find(1)!.Value, before));
+        Assert.Equal(TimeSpan.Zero, brief.Used(brief.Find(2)!.Value, before));
+        // The parent may not have collected the ended child yet.
+        var waiting = new ProcessTree([shell]);
+        Assert.Equal(TimeSpan.Zero, waiting.Used(waiting.Find(1)!.Value, before));
+    }
+
     private sealed class System : IProcessSampler, IProcessControl
     {
         private static readonly Dictionary<int, string> Names = new() { [1] = "Runner.Listener", [2] = "Runner.Worker", [3] = "bash", [4] = "cc", [5] = "old", [6] = "conhost", [7] = "node", [9] = "browser" };

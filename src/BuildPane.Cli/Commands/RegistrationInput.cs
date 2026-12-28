@@ -71,7 +71,7 @@ internal static class RegistrationInput
             }
         }
         string name = settings.Name ?? (wizard && interactive ? await output.Console.AskAsync<string>("Runner name:", cancellationToken)
-            : target is not null ? target.Split('/')[^1] : throw new BuildPaneException("A runner name or target is required.") { Code = ErrorCodes.InputRequired });
+            : target is not null ? target.Split('/')[^1] : throw new BuildPaneException("A runner name or target is required. Use --repo or --org, and --name for another name than the target's.") { Code = ErrorCodes.InputRequired });
         target = CommandHelpers.Required(target, "A repository (owner/repo) or organization is required. Use --repo or --org.");
         string? directory = await DirectoryAsync(output, settings.Directory, name, paths, config, wizard, interactive, cancellationToken);
         await ConfirmAsync(output, scope, target, settings.GitHubUrl, settings.AllowPublic, github, cancellationToken);
@@ -127,7 +127,7 @@ internal static class RegistrationInput
         while (directory.Any(char.IsWhiteSpace))
         {
             string message = "Runner installation paths cannot contain whitespace: " + directory + ". Pass another one with --directory.";
-            if (!wizard || !interactive) throw new BuildPaneException(message);
+            if (!wizard || !interactive) throw new BuildPaneException(message) { Code = ErrorCodes.InputRequired };
             output.ErrorLine(message);
             explicitDirectory = true;
             directory = Path.GetFullPath(await output.Console.AskAsync<string>("Runner installation directory without whitespace:", cancellationToken));

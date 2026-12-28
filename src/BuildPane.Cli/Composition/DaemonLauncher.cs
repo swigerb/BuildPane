@@ -14,9 +14,9 @@ public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridg
         var current = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (current.Status == BridgeConnectStatus.Connected) return current;
         if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
-            throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
-        if (supervisorLock.IsHeld()) throw new BuildPaneException("Another BuildPane process is supervising this home; the daemon is not reachable.");
-        if (current.Status == BridgeConnectStatus.Unresponsive) throw new BuildPaneException(current.Message ?? "The daemon did not answer.");
+            throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.") { Code = ErrorCodes.Daemon };
+        if (supervisorLock.IsHeld()) throw new BuildPaneException("Another BuildPane process is supervising this home; the daemon is not reachable.") { Code = ErrorCodes.Daemon };
+        if (current.Status == BridgeConnectStatus.Unresponsive) throw new BuildPaneException(current.Message ?? "The daemon did not answer.") { Code = ErrorCodes.Daemon };
         processes.StartDetached(Detached(launch));
         for (int attempt = 0; attempt < 30; attempt++)
         {
@@ -24,11 +24,11 @@ public sealed class DaemonLauncher(IProcessRunner processes, IRunnerBridge bridg
             current = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
             if (current.Status == BridgeConnectStatus.Connected) return current;
             if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
-                throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
+                throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.") { Code = ErrorCodes.Daemon };
             if (current.Status == BridgeConnectStatus.Unresponsive) break;
         }
         throw new BuildPaneException(current.Status == BridgeConnectStatus.Unresponsive && !string.IsNullOrWhiteSpace(current.Message)
-            ? current.Message : "The daemon did not start. Run 'buildpane daemon' to see the error.");
+            ? current.Message : "The daemon did not start. Run 'buildpane daemon' to see the error.") { Code = ErrorCodes.Daemon };
     }
 
     internal static ProcessSpec Detached(LaunchCommand launch)

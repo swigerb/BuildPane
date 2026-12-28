@@ -65,6 +65,13 @@ public sealed class LocalDashboardSource : IDashboardSource
         set { if (Current.DesktopNotifications != value) UpdateSnapshot(snapshot => snapshot with { DesktopNotifications = value }); }
     }
 
+    /// <summary>See <see cref="DashboardSnapshot.UndeliveredNotices"/>.</summary>
+    public IReadOnlyList<string> UndeliveredNotices
+    {
+        get => Current.UndeliveredNotices;
+        set => UpdateSnapshot(snapshot => snapshot with { UndeliveredNotices = value });
+    }
+
     public bool DrainRequested => Volatile.Read(ref drainStarted) != 0;
 
     public async Task StartAsync(CancellationToken cancellationToken = default)

@@ -27,7 +27,7 @@ public sealed class JobProcesses(IProcessSampler processes, IProcessControl cont
         foreach ((ProcessUsage process, int depth) in OfJob(sample.Tree, runner!).Take(MaxProcesses))
         {
             if (control.Describe(process.Id) is not { } description) continue;
-            double? cpu = sample.Previous is { } before ? ProcessTree.Percent(ProcessTree.Used(process, before), sample.Passed) : null;
+            double? cpu = sample.Previous is { } before ? ProcessTree.Percent(sample.Tree.Used(process, before), sample.Passed) : null;
             found.Add(new(new(process.Id, process.Started), depth, Clean(description.Name), description.CommandLine is null ? null : Clean(description.CommandLine), cpu, process.Memory, process.StartedAt));
         }
         return new(true) { Processes = found };

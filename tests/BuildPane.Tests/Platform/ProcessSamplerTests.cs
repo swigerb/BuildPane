@@ -40,7 +40,7 @@ public sealed class ProcessSamplerTests
     [Fact]
     public void Linux_data_is_read_past_a_strange_name()
     {
-        Assert.Equal(new ProcessUsage(7, 3, 9000, TimeSpan.FromMilliseconds(100)),
+        Assert.Equal(new ProcessUsage(7, 3, 9000, TimeSpan.FromMilliseconds(30), EndedCpu: TimeSpan.FromMilliseconds(70)),
             ProcessSampler.ParseLinux(7, "7 (a) b (c)) S 3 7 7 0 -1 4194304 1 2 3 4 1 2 3 4 20 0 1 0 9000 1"));
         var boot = new DateTimeOffset(2026, 12, 28, 0, 0, 0, TimeSpan.Zero);
         Assert.Equal(new ProcessUsage(7, 3, 9000, TimeSpan.Zero, 5L * Environment.SystemPageSize, boot.AddSeconds(90)),
@@ -76,6 +76,10 @@ public sealed class ProcessSamplerTests
         Assert.Equal("tool two words", ProcessControl.ParseMacOsArguments(data));
         Assert.Null(ProcessControl.ParseMacOsArguments(data.AsSpan(0, 20)));
         Assert.Null(ProcessControl.ParseMacOsArguments([]));
+        // An empty first argument, whose place the environment would take.
+        Assert.Null(ProcessControl.ParseMacOsArguments([1, 0, 0, 0, .. "/bin/tool\0\0\0\0\0\0\0\0SECRET=1\0"u8]));
+        Assert.Null(ProcessControl.ParseMacOsArguments([1, 0, 0, 0, .. "/bin/sh\0\0SECRET=1\0"u8]));
+        Assert.Equal("sh", ProcessControl.ParseMacOsArguments([1, 0, 0, 0, .. "/bin/sh\0sh\0SECRET=1\0"u8]));
     }
 
     [Fact]

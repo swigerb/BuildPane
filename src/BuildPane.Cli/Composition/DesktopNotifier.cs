@@ -13,12 +13,14 @@ public sealed class DesktopNotifier(IDesktopNotifications desktop, IConfigStore 
     /// <summary>Someone may sign in to the desktop later.</summary>
     internal static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(5);
 
+    internal const int MaxUndelivered = 50;
     private const int MaxTitle = 100;
     private const int MaxDetail = 250;
     private NotificationSettings settings = new();
     private DateTimeOffset? checkedAt;
     private string? problem;
     private string? reported;
+    private readonly Queue<JobNotice> pending = new();
 
     /// <summary>Runs until canceled, and then still reports jobs that ended the supervision. Never throws.</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
@@ -46,11 +48,18 @@ public sealed class DesktopNotifier(IDesktopNotifications desktop, IConfigStore 
             Report(await desktop.CheckAsync(cancellationToken));
         source.DesktopNotifications = wanted && problem is null ? settings : null;
 
-        foreach (JobNotice notice in notifier.Poll(source.Current, time.GetUtcNow(), settings))
+        // A notice leaves the queue only once it was dealt with, so one that a shutdown interrupts is sent by the last poll.
+        foreach (JobNotice notice in notifier.Poll(source.Current, time.GetUtcNow(), settings)) pending.Enqueue(notice);
+        while (pending.TryPeek(out JobNotice? notice))
         {
-            if (problem is not null) continue;
-            Report(await desktop.SendAsync(Shorten(notice.Title, MaxTitle), Shorten(notice.Detail, MaxDetail), cancellationToken));
-            if (problem is not null) source.DesktopNotifications = null;
+            if (problem is null) Report(await desktop.SendAsync(Shorten(notice.Title, MaxTitle), Shorten(notice.Detail, MaxDetail), cancellationToken));
+            if (problem is not null)
+            {
+                // Dashboards left this one to the daemon.
+                source.DesktopNotifications = null;
+                source.UndeliveredNotices = [.. source.UndeliveredNotices.TakeLast(MaxUndelivered - 1), notice.Key];
+            }
+            pending.Dequeue();
         }
     }
 

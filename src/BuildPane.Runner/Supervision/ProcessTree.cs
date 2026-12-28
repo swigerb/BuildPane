@@ -32,12 +32,27 @@ internal sealed class ProcessTree
         }
     }
 
-    /// <summary>CPU time that a process used since an earlier sample.</summary>
-    internal static TimeSpan Used(ProcessUsage process, ProcessTree previous)
+    /// <summary>
+    /// CPU time that a process used since an earlier sample, with what its short-lived children used. When a child ends, its whole
+    /// time is added to its parent's, so what earlier samples already counted for it comes off.
+    /// </summary>
+    internal TimeSpan Used(ProcessUsage process, ProcessTree previous)
     {
-        TimeSpan before = previous.Find(process.Id) is { } old && old.Started == process.Started ? old.Cpu : TimeSpan.Zero;
-        return process.Cpu > before ? process.Cpu - before : TimeSpan.Zero;
+        if (previous.Find(process.Id) is not { } old || old.Started != process.Started) return process.Cpu + process.EndedCpu;
+        TimeSpan ended = process.EndedCpu - old.EndedCpu;
+        if (ended > TimeSpan.Zero) ended -= Gone(old, previous, [old.Id]);
+        return Positive(process.Cpu - old.Cpu) + Positive(ended);
     }
+
+    private TimeSpan Gone(ProcessUsage parent, ProcessTree previous, HashSet<int> seen)
+    {
+        TimeSpan total = TimeSpan.Zero;
+        foreach (ProcessUsage child in previous.Children(parent))
+            if (!(Find(child.Id) is { } now && now.Started == child.Started) && seen.Add(child.Id)) total += child.Cpu + child.EndedCpu + Gone(child, previous, seen);
+        return total;
+    }
+
+    private static TimeSpan Positive(TimeSpan value) => value > TimeSpan.Zero ? value : TimeSpan.Zero;
 
     /// <summary>0-100 across all cores.</summary>
     internal static double Percent(TimeSpan used, TimeSpan passed) => Math.Clamp(100 * used.TotalSeconds / passed.TotalSeconds / Environment.ProcessorCount, 0, 100);

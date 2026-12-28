@@ -63,7 +63,7 @@ public sealed class JobNotifierTests
         JobExecution active = Job("build") with { Repository = "octo/app", Workflow = "CI" };
         var notifier = new JobNotifier(Snapshot(active), Now, new() { OnFailure = true });
         JobExecution done = active with { CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed, FailingStep = "Run \e[31mtests" };
-        Assert.Equal(new JobNotice("build failed", "octo/app · CI · Step: Run tests · runner r"), Assert.Single(notifier.Poll(Snapshot(null, done), Now.AddSeconds(1))));
+        Assert.Equal(new JobNotice(done.Id.ToString("N"), "build failed", "octo/app · CI · Step: Run tests · runner r"), Assert.Single(notifier.Poll(Snapshot(null, done), Now.AddSeconds(1))));
     }
 
     [Theory]
@@ -90,7 +90,8 @@ public sealed class JobNotifierTests
         DashboardSnapshot With(params JobAlert[] alerts) => Snapshot(null) with { Alerts = alerts };
         var notifier = new JobNotifier(With(slow), Now, on);
         Assert.Empty(notifier.Poll(With(slow), Now));
-        Assert.Equal(new JobNotice("build may be stuck", "No output · o/r"), Assert.Single(notifier.Poll(With(stuck), Now)));
+        JobNotice notice = Assert.Single(notifier.Poll(With(stuck), Now));
+        Assert.Equal(("build may be stuck", "No output · o/r"), (notice.Title, notice.Detail));
         Assert.Empty(notifier.Poll(With(stuck with { Since = Now.AddSeconds(5) }), Now));
         Assert.Empty(notifier.Poll(With(slow), Now));
         Assert.Empty(notifier.Poll(With(stuck), Now));

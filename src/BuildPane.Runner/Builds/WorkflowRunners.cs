@@ -31,19 +31,25 @@ internal static partial class WorkflowRunners
         {
             // A matrix lists its values in the same file, unless it is computed.
             decided |= Expression().Matches(value).Any(match => !match.Value.Contains("matrix.", StringComparison.OrdinalIgnoreCase));
-            foreach (string item in Expression().Replace(value, "").Split(['\n', ',', '[', ']', '{', '}'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            foreach (string item in Expression().Replace(value, "\0").Split(['\n', ',', '[', ']', '{', '}'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {
                 string text = item.StartsWith("- ", StringComparison.Ordinal) ? item[2..].Trim() : item;
                 if (Key(text, "group") is not null) { group = true; continue; }
                 text = (Key(text, "labels") ?? text).Trim(' ', '\'', '"');
                 if (text.StartsWith("- ", StringComparison.Ordinal)) text = text[2..].Trim(' ', '\'', '"');
+                if (text.Contains('\0'))
+                {
+                    // Part of a name is no label, and "ubuntu-${{ matrix.version }}" or "${{ matrix.os }}-latest" is GitHub's.
+                    decided |= text != "\0" && !HostedPart().IsMatch(text);
+                    continue;
+                }
                 if (text.Length is > 0 and <= 256 && text != "-" && !GitHubHosted(text)) labels.Add(text);
             }
         }
-        string all = string.Join('\n', lines);
-        decided |= values.Any(value => value.Contains("matrix.", StringComparison.OrdinalIgnoreCase)) && all.Contains("fromJSON", StringComparison.OrdinalIgnoreCase);
-        // The word can also be in the matrix or in the expression itself.
-        bool named = values.Count > 0 && SelfHosted().IsMatch(all);
+        // The word can also be in the expression itself or in the matrix.
+        bool matrix = values.Any(value => value.Contains("matrix.", StringComparison.OrdinalIgnoreCase));
+        bool named = values.Any(value => SelfHosted().IsMatch(value)) || matrix && SelfHosted().IsMatch(Matrix(lines));
+        decided |= matrix && Matrix(lines).Contains("fromJSON", StringComparison.OrdinalIgnoreCase);
         SelfHostedUse use = named || labels.Count > 0 ? SelfHostedUse.Yes : group || decided ? SelfHostedUse.Possible : SelfHostedUse.No;
         return (use, [.. labels.Order(StringComparer.OrdinalIgnoreCase)]);
     }
@@ -72,6 +78,21 @@ internal static partial class WorkflowRunners
         return [.. lines];
     }
 
+    /// <summary>The matrix of every job.</summary>
+    private static string Matrix(string[] lines)
+    {
+        List<string> found = [];
+        int? outer = null;
+        foreach (string line in lines)
+        {
+            if (outer is { } indent && Indent(line) <= indent) outer = null;
+            if (outer is null && !MatrixKey().IsMatch(line)) continue;
+            outer ??= Indent(line);
+            found.Add(line);
+        }
+        return string.Join('\n', found);
+    }
+
     private static bool Open(string value) => value.Count(character => character is '[' or '{') > value.Count(character => character is ']' or '}');
     private static int Indent(string line) => line.Length - line.TrimStart(' ').Length;
     private static string? Key(string text, string name) => text.StartsWith(name + ":", StringComparison.Ordinal) ? text[(name.Length + 1)..] : null;
@@ -86,6 +107,10 @@ internal static partial class WorkflowRunners
     private static partial Regex Expression();
     [GeneratedRegex(@"(?<![\w-])self-hosted(?![\w-])", RegexOptions.IgnoreCase)]
     private static partial Regex SelfHosted();
+    [GeneratedRegex("""^\s*["']?matrix["']?\s*:""")]
+    private static partial Regex MatrixKey();
+    [GeneratedRegex(@"^(ubuntu|windows|macos)-|-latest$", RegexOptions.IgnoreCase)]
+    private static partial Regex HostedPart();
     [GeneratedRegex(@"^(ubuntu|windows|macos)-(latest|slim|\d)", RegexOptions.IgnoreCase)]
     private static partial Regex Hosted();
 }

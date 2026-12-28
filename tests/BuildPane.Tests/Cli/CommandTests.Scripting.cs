@@ -52,7 +52,8 @@ public sealed partial class CommandTests
     }
 
     [Theory]
-    [InlineData("--name or", "init")]
+    [InlineData("--repo", "init")]
+    [InlineData("--repo", "runner", "add", "--name", "x")]
     [InlineData("--repo", "init", "--name", "x")]
     [InlineData("--directory", "init", "--repo", "me/api", "--name", "x", "--directory", "/with space")]
     [InlineData("--allow-public", "init", "--repo", "me/public")]
@@ -68,7 +69,12 @@ public sealed partial class CommandTests
         setup.Bridge.Source.Current = setup.Bridge.Source.Current with { Runners = [new() { RunnerId = "configured", Name = "c", Target = "o/r", Status = RunnerStatus.Busy, ChangedAt = DateTimeOffset.UtcNow,
             CurrentJob = new() { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build", StartedAt = DateTimeOffset.UtcNow } }] };
         Assert.Equal(1, await RunAsync(setup, [.. arguments, "--no-input"]));
-        Assert.Contains(option == "--name or" ? "name or target" : option, setup.Errors.ToString());
+        Assert.Contains(option, setup.Errors.ToString());
+        if (arguments[0] == "runner")
+        {
+            Assert.Equal(1, await RunAsync(setup, [.. arguments, "--no-input", "--json"]));
+            Assert.Equal(ErrorCodes.InputRequired, Error(setup).GetProperty("code").GetString());
+        }
         Assert.Empty(setup.Manager.Requests);
         Assert.Null(setup.Bridge.Source.Command);
     }

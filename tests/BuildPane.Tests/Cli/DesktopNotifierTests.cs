@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using BuildPane.Cli.Composition;
+using BuildPane.Cli.Dashboard;
 using BuildPane.Cli.Doctor;
 using BuildPane.Cli.Doctor.Checks;
 using BuildPane.Core.Abstractions;
@@ -78,6 +79,56 @@ public sealed class DesktopNotifierTests
         Assert.Single(setup.Desktop.Sent);
     }
 
+    [Fact]
+    public async Task A_job_whose_notification_failed_goes_back_to_open_dashboards()
+    {
+        await using var setup = await Setup.StartAsync(new() { OnFailure = true });
+        await setup.UntilAsync(() => setup.Source.Current.DesktopNotifications is not null);
+        var dashboard = new JobNotifier(setup.Source.Current, Now, new() { OnFailure = true });
+        setup.Desktop.SendProblem = "Broken.";
+        setup.Fleet.Finish(JobResult.Failed);
+        var shown = new List<string>();
+        await setup.UntilAsync(() =>
+        {
+            var current = setup.Source.Current;
+            shown.AddRange(dashboard.Poll(current, setup.Time.GetUtcNow(), elsewhere: current.DesktopNotifications).Select(notice => notice.Title));
+            return current.UndeliveredNotices.Count > 0;
+        });
+        await setup.TicksAsync(2);
+        shown.AddRange(dashboard.Poll(setup.Source.Current, setup.Time.GetUtcNow()).Select(notice => notice.Title));
+        Assert.Equal(["build failed"], shown);
+        Assert.Null(setup.Source.Current.DesktopNotifications);
+        Assert.Single(setup.Desktop.Sent);
+    }
+
+    [Fact]
+    public void A_dashboard_shows_what_it_left_to_a_daemon_that_failed_once()
+    {
+        NotificationSettings on = new() { OnFailure = true };
+        RunnerState runner = new() { RunnerId = "r", Name = "r", Target = "o/r", Status = RunnerStatus.Busy, ChangedAt = Now, CurrentJob = Running };
+        DashboardSnapshot before = new() { CapturedAt = Now, ProcessId = 1, StartedAt = Now, Version = "1", Runners = [runner] };
+        DashboardSnapshot failed = new() { CapturedAt = Now, ProcessId = 1, StartedAt = Now, Version = "1", Runners = [runner with { CurrentJob = null, LastJob = Running with { Result = JobResult.Failed, CompletedAt = Now } }] };
+        var dashboard = new JobNotifier(before, Now, on);
+        Assert.Empty(dashboard.Poll(failed, Now, elsewhere: on));
+        failed = failed with { UndeliveredNotices = ["other", Running.Id.ToString("N")] };
+        Assert.Equal("build failed", Assert.Single(dashboard.Poll(failed, Now)).Title);
+        Assert.Empty(dashboard.Poll(failed, Now));
+        Assert.Empty(new JobNotifier(failed, Now, on).Poll(failed, Now));
+    }
+
+    [Fact]
+    public async Task A_notification_that_a_shutdown_interrupts_is_sent_again()
+    {
+        await using var setup = await Setup.StartAsync(new() { OnFailure = true });
+        await setup.UntilAsync(() => setup.Source.Current.DesktopNotifications is not null);
+        setup.Desktop.Hang = true;
+        setup.Fleet.Finish(JobResult.Failed);
+        await setup.UntilAsync(() => setup.Desktop.Hanging);
+        setup.Desktop.Hang = false;
+        await setup.StopAsync();
+        Assert.Single(setup.Desktop.Sent);
+    }
+
     [Theory]
     [InlineData(false, null, DoctorSeverity.Passed, "Off, but should work")]
     [InlineData(true, null, DoctorSeverity.Passed, "On, and should work")]
@@ -147,11 +198,21 @@ public sealed class DesktopNotifierTests
     private sealed class Desktop : IDesktopNotifications
     {
         private int checks;
-        internal volatile string? Problem;
+        internal volatile string? Problem, SendProblem;
+        internal volatile bool Hang, Hanging;
         internal int Checks => Volatile.Read(ref checks);
         internal ConcurrentQueue<(string Title, string Detail)> Sent { get; } = [];
         public Task<string?> CheckAsync(CancellationToken cancellationToken = default) { Interlocked.Increment(ref checks); return Task.FromResult(Problem); }
-        public Task<string?> SendAsync(string title, string detail, CancellationToken cancellationToken = default) { Sent.Enqueue((title, detail)); return Task.FromResult(Problem); }
+        public async Task<string?> SendAsync(string title, string detail, CancellationToken cancellationToken = default)
+        {
+            if (Hang)
+            {
+                Hanging = true;
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            Sent.Enqueue((title, detail));
+            return Problem ?? SendProblem;
+        }
     }
 
     private sealed class Config : IConfigStore

@@ -35,7 +35,6 @@ public sealed class ProcessSampler : IProcessSampler
         return found;
     }
 
-    /// <summary>Includes the time of ended children, so that work done by short-lived processes counts.</summary>
     internal static ProcessUsage? ParseLinux(int id, string stat, DateTimeOffset? boot = null)
     {
         // The name is in parentheses and can contain spaces and parentheses itself.
@@ -44,15 +43,16 @@ public sealed class ProcessSampler : IProcessSampler
         string[] fields = stat[(name + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (fields.Length < 20 || !int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out int parent) ||
             !long.TryParse(fields[19], NumberStyles.None, CultureInfo.InvariantCulture, out long started)) return null;
-        long ticks = 0;
+        long ticks = 0, ended = 0;
         for (int index = 11; index <= 14; index++)
         {
             if (!long.TryParse(fields[index], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long value)) return null;
-            ticks += Math.Max(0, value);
+            if (index <= 12) ticks += Math.Max(0, value);
+            else ended += Math.Max(0, value);
         }
         // The kernel reports these in units of 1/100 s on every platform .NET supports.
         long pages = fields.Length > 21 && long.TryParse(fields[21], NumberStyles.None, CultureInfo.InvariantCulture, out long resident) ? resident : 0;
-        return new(id, parent, started, TimeSpan.FromMilliseconds(ticks * 10), pages * Environment.SystemPageSize, boot?.AddMilliseconds(started * 10));
+        return new(id, parent, started, TimeSpan.FromMilliseconds(ticks * 10), pages * Environment.SystemPageSize, boot?.AddMilliseconds(started * 10), TimeSpan.FromMilliseconds(ended * 10));
     }
 
     private static List<ProcessUsage>? Windows()

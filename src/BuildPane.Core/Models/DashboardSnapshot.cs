@@ -37,6 +37,9 @@ public sealed record DashboardSnapshot
 
     /// <summary>What the daemon sends desktop notifications for, so that dashboards don't repeat them. Null when it sends none.</summary>
     public NotificationSettings? DesktopNotifications { get; init; }
+
+    /// <summary>The latest notifications that the daemon could not deliver, for dashboards that had left them to it.</summary>
+    public IReadOnlyList<string> UndeliveredNotices { get; init; } = [];
 }
 
 public enum StopMode

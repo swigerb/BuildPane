@@ -53,7 +53,8 @@ public sealed class DesktopNotificationsTests
 
         ProcessSpec windows = processes.Calls[0], mac = processes.Calls[1], linux = processes.Calls[2];
         Assert.DoesNotContain("exit 7", Encoding.Unicode.GetString(Convert.FromBase64String(windows.Arguments[^1])));
-        Assert.Equal([Hostile, Hostile], windows.Environment.Values);
+        Assert.Equal([Hostile, Hostile, null], windows.Environment.Values);
+        Assert.Null(windows.Environment["PSModulePath"]);
         Assert.Equal(["--", Hostile, Hostile], mac.Arguments.TakeLast(3));
         Assert.Equal(["--", Hostile, "-x '; exit 7 #\" $(id) &lt;b&gt;&amp;\""], linux.Arguments.TakeLast(3));
     }

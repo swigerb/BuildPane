@@ -86,7 +86,8 @@ public sealed class ProcessControl(IProcessSampler sampler) : IProcessControl
         if (count <= 0 || end < 0) return null;
         data = data[end..];
         int start = data.IndexOfAnyExcept((byte)0);
-        if (start < 0) return null;
+        // The path is padded to a multiple of 8 bytes. More zeros are an empty first argument, which would shift the count into the environment.
+        if (start < 0 || start > (end + 8) / 8 * 8 - end) return null;
         data = data[start..];
         int length = 0;
         for (int index = 0; index < count; index++)

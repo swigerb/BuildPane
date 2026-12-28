@@ -3,8 +3,9 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Dashboard;
 
+/// <param name="Key">The same in every process that reports this job or alert.</param>
 /// <param name="Detail">More about the title for notifications with room for it; can be empty.</param>
-internal sealed record JobNotice(string Title, string Detail)
+internal sealed record JobNotice(string Key, string Title, string Detail)
 {
     internal string TerminalText => "BuildPane: " + Title;
 }
@@ -16,6 +17,9 @@ internal sealed class JobNotifier
     private readonly NotificationSettings settings;
     private readonly HashSet<Guid> active = [];
     private readonly HashSet<Guid> seen = [];
+
+    /// <summary>Left to another process, in case it cannot deliver them.</summary>
+    private readonly Dictionary<string, JobNotice> delegated = new(StringComparer.Ordinal);
     private readonly HashSet<(JobAlertKind, string?, string, string?, DateTimeOffset)> seenAlerts = [];
     private HashSet<(JobAlertKind, string?, string, string?)> currentAlerts;
 
@@ -49,7 +53,7 @@ internal sealed class JobNotifier
             if (job.CompletedAt < opened || job.CompletedAt == opened && !active.Contains(job.Id)) continue;
             if (job.CompletedAt > now) continue;
             seen.Add(job.Id);
-            if (!Wants(wanted, job) || elsewhere is not null && Wants(elsewhere, job)) continue;
+            if (!Wants(wanted, job)) continue;
             string result = job.Result switch
             {
                 JobResult.Succeeded or JobResult.SucceededWithIssues => "passed",
@@ -60,7 +64,7 @@ internal sealed class JobNotifier
                 _ => "finished",
             };
             string step = job.Result == JobResult.Failed && PaneContent.Clean(job.FailingStep) is { Length: > 0 } failing ? "Step: " + failing : "";
-            notices.Add(new($"{Name(job.JobName)} {result}", Join(job.Repository, job.Workflow, step, "runner " + job.RunnerId)));
+            Add(new(job.Id.ToString("N"), $"{Name(job.JobName)} {result}", Join(job.Repository, job.Workflow, step, "runner " + job.RunnerId)), elsewhere is not null && Wants(elsewhere, job));
         }
 
         HashSet<(JobAlertKind, string?, string, string?)> present = [.. snapshot.Alerts.Select(Key)];
@@ -68,7 +72,7 @@ internal sealed class JobNotifier
         {
             // The start of a condition can shift while it lasts, and an alert can disappear briefly without a new cause.
             bool raised = seenAlerts.Add(Occurrence(alert)) && !currentAlerts.Contains(Key(alert));
-            if (!raised || !wanted.OnAlert || elsewhere is { OnAlert: true } && alert.Kind is JobAlertKind.Slow or JobAlertKind.Stuck) continue;
+            if (!raised || !wanted.OnAlert) continue;
             string problem = alert.Kind switch
             {
                 JobAlertKind.Slow => "is slow",
@@ -76,10 +80,20 @@ internal sealed class JobNotifier
                 JobAlertKind.Waiting => "is waiting",
                 _ => "has no matching runner",
             };
-            notices.Add(new($"{Name(alert.Job)} {problem}", Join(alert.Reason, alert.Repository)));
+            Add(new($"{alert.Kind}/{alert.RunnerId}/{alert.Repository}/{alert.Job}/{alert.Since.UtcTicks}", $"{Name(alert.Job)} {problem}", Join(alert.Reason, alert.Repository)),
+                elsewhere is { OnAlert: true } && alert.Kind is (JobAlertKind.Slow or JobAlertKind.Stuck));
         }
         currentAlerts = present;
+        foreach (string key in snapshot.UndeliveredNotices)
+            if (delegated.Remove(key, out JobNotice? returned)) notices.Add(returned);
         return notices;
+
+        void Add(JobNotice notice, bool leave)
+        {
+            if (!leave) { notices.Add(notice); return; }
+            if (delegated.Count >= 200) delegated.Clear();
+            delegated[notice.Key] = notice;
+        }
     }
 
     private static bool Wants(NotificationSettings settings, JobExecution job) => settings.OnComplete || settings.OnFailure && job.Result == JobResult.Failed;

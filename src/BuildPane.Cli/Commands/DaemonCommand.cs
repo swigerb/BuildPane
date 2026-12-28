@@ -21,13 +21,13 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
         {
             await using IDashboardSource existing = current.Source!;
             if (!managed)
-                throw new BuildPaneException("A daemon is already running.");
+                throw new BuildPaneException("A daemon is already running.") { Code = ErrorCodes.Daemon };
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             Task drain = DrainLogsAsync(existing, linked.Token);
             try
             {
                 string? reason = await existing.Completion.WaitAsync(cancellationToken);
-                if (reason != BridgeProtocol.ShutdownReason) throw new BuildPaneException(string.IsNullOrWhiteSpace(reason) ? BridgeProtocol.FailureReason : reason);
+                if (reason != BridgeProtocol.ShutdownReason) throw new BuildPaneException(string.IsNullOrWhiteSpace(reason) ? BridgeProtocol.FailureReason : reason) { Code = ErrorCodes.Daemon };
             }
             finally
             {
@@ -38,7 +38,7 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
             return 0;
         }
         if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
-            throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
+            throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.") { Code = ErrorCodes.Daemon };
         try
         {
             await host.RunAsync(async (source, token) =>
@@ -66,7 +66,7 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
         catch (ConfigException error)
         {
             log.Publish(null, LogSource.BuildPane, LogSeverity.Error, error.Message);
-            Output.ErrorLine(error.Message);
+            Output.Failure(error.Code, error.Message);
             if (!managed) return 1;
             // launchd has no exit-status exclusions; zero is the only non-restarting exit.
             return OperatingSystem.IsMacOS() ? 0 : ConfigurationExitCode;

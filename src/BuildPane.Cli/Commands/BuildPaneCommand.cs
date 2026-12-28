@@ -36,7 +36,7 @@ internal static class CommandHelpers
     internal static bool Interactive(CommandOutput output) => !output.NoInput && !output.JsonMode && output.Console.Profile.Capabilities.Interactive;
 
     internal static string Required(string? value, string message) =>
-        !string.IsNullOrWhiteSpace(value) ? value : throw new BuildPaneException(message);
+        !string.IsNullOrWhiteSpace(value) ? value : throw new BuildPaneException(message) { Code = ErrorCodes.InputRequired };
 
     internal static T Parse<T>(string? value, T fallback) where T : struct, Enum =>
         value is null ? fallback : Enum.TryParse(value, true, out T result) && Enum.IsDefined(result) ? result

@@ -75,7 +75,7 @@ public sealed class JobWatch(IProcessSampler processes)
                 continue;
             }
             ProcessUsage[] tree = [.. current.Below(listener).Select(item => item.Process)];
-            TimeSpan? used = comparable ? tree.Aggregate(TimeSpan.Zero, (sum, process) => sum + ProcessTree.Used(process, previous!)) : null;
+            TimeSpan? used = comparable ? tree.Aggregate(TimeSpan.Zero, (sum, process) => sum + current.Used(process, previous!)) : null;
             if (used is not { } cpu || cpu.TotalSeconds >= passed.TotalSeconds * BusyCores) lastBusy[job] = now;
             usage[job] = (used is { } time ? ProcessTree.Percent(time, passed) : null, tree.Sum(process => process.Memory));
         }

@@ -79,7 +79,8 @@ public sealed class DesktopNotifications : IDesktopNotifications
         {
             OSPlatformKind.Windows => new(PowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(WindowsScript))])
             {
-                Environment = new Dictionary<string, string?> { [TitleVariable] = title, [DetailVariable] = detail },
+                // PowerShell 7 puts its own modules on this path, and Windows PowerShell cannot load them. Without it, it uses its own.
+                Environment = new Dictionary<string, string?> { [TitleVariable] = title, [DetailVariable] = detail, ["PSModulePath"] = null },
             },
             OSPlatformKind.MacOS => new("/usr/bin/osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", "--", title, detail]),
             // The detail may contain markup, which many notification services interpret.
