@@ -11,6 +11,7 @@ using BuildPane.Core.Models;
 using BuildPane.Core.Redaction;
 using BuildPane.Platform.Ipc;
 using BuildPane.Platform.Metrics;
+using BuildPane.Platform.Notifications;
 using BuildPane.Platform.Processes;
 using BuildPane.Platform.Startup;
 using BuildPane.Runner.Builds;
@@ -73,6 +74,8 @@ public static class ServiceRegistration
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
             sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>()));
+        services.AddSingleton<IDesktopNotifications>(sp => new DesktopNotifications(sp.GetRequiredService<IProcessRunner>()));
+        services.AddSingleton<DesktopNotifier>();
         services.AddSingleton<SupervisionHost>();
         services.AddSingleton<ShutdownSignals>();
         services.AddSingleton<DaemonLauncher>();
@@ -86,6 +89,7 @@ public static class ServiceRegistration
         services.AddSingleton<IDoctorCheck, WorkFolderChecks>();
         services.AddSingleton<IDoctorCheck, StartupChecks>();
         services.AddSingleton<IDoctorCheck, SocketPathChecks>();
+        services.AddSingleton<IDoctorCheck, NotificationChecks>();
         return services;
     }
 }

@@ -8,7 +8,7 @@ using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log, bool? service = null, IAppPaths? paths = null) : BuildPaneCommand<WatchSettings>(outputService)
+public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log, bool? service = null, IAppPaths? paths = null, DesktopNotifier? notifier = null) : BuildPaneCommand<WatchSettings>(outputService)
 {
     internal const int ConfigurationExitCode = 78;
 
@@ -46,6 +46,7 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task server = bridge.ServeAsync(source, linked.Token);
             Task stream = new PlainTextStreamer(Output.Writer, source, settings.Json).RunAsync(linked.Token);
+            Task notifications = notifier?.RunAsync(linked.Token) ?? Task.CompletedTask;
             try
             {
                 log.Publish(null, LogSource.BuildPane, LogSeverity.Info, "Daemon started.");
@@ -58,6 +59,7 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
                 await linked.CancelAsync();
                 try { await Task.WhenAll(server, stream); }
                 catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+                finally { await notifications; }
             }
         }, cancellationToken);
         }

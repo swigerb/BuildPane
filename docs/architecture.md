@@ -8,7 +8,7 @@ BuildPane installs, supervises and visualizes GitHub's official [`actions/runner
 | --- | --- | --- |
 | `BuildPane.Core` | Records, interfaces, IPC messages, configuration, history, redaction | nothing in this repository |
 | `BuildPane.Runner` | Download, registration, hooks, log parsing, process supervision | Core |
-| `BuildPane.Platform` | Host metrics, daemon IPC, OS startup | Core |
+| `BuildPane.Platform` | Host metrics, daemon IPC, OS startup, desktop notifications | Core |
 | `BuildPane.Cli` | Commands, dashboard, composition root (`buildpane`) | all |
 
 Runner and Platform never reference each other. They meet through interfaces in `BuildPane.Core.Abstractions`, and only the CLI creates concrete types. Operating system calls sit behind those interfaces and `OperatingSystem.Is*()` guards.
@@ -45,6 +45,7 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 | `IDiagnosticsParser`, `IDiagnosticsTailer` | Runner output and `_diag` files |
 | `IRunnerSupervisor`, `IRunnerFleet`, `ISupervisorLock` | One runner, all runners, and exclusivity |
 | `IHostMetricsProvider`, `IRunnerBridge`, `IStartupManager` | Platform services |
+| `IDesktopNotifications` | Notifications of the operating system's desktop |
 | `IDashboardSource` | What user interfaces consume |
 | `IBuildsClient` | Workflow runs and jobs on GitHub, and rerun and cancel |
 
@@ -374,7 +375,18 @@ A slow job also has to be at least a minute over its usual time. A queued job ma
 
 `H` opens the History tab, with recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner and `C` cancels its job after asking. With several runners, `R`, `D` and `C` require an explicit selection.
 
-Terminal notifications are opt-in: `buildpane watch --notify` enables all job completions for that dashboard; `notifications.onFailure` or `notifications.onComplete` in `config.json` enables them by default. Notifications are never emitted in plain text, JSON or redirected output.
+### Notifications
+
+Notifications are opt-in: `notifications.onFailure`, `onComplete` and `onAlert` in `config.json`. `buildpane watch --notify` adds all job completions for that dashboard. `JobNotifier` decides what is new, for both of these senders:
+
+| Sender | How | When |
+| --- | --- | --- |
+| `DesktopNotifier`, in the daemon | `IDesktopNotifications`: a toast through Windows PowerShell, `osascript` on macOS, `notify-send` on Linux | Whenever the daemon runs in a desktop session |
+| An open dashboard | The terminal sequence OSC 9 | For everything that the daemon does not send |
+
+The daemon puts the settings it acts on in `DashboardSnapshot.DesktopNotifications`, and attached dashboards leave those jobs to it. While it cannot send, because there is no desktop session or a notification failed, that value is empty, so dashboards take over. It logs the reason once and tries again every five minutes. Alerts about queued jobs come only from a dashboard, because the daemon has no GitHub access for them. When the daemon stops, it still reports the jobs that ended with it.
+
+Titles and details are cleaned, redacted and shortened. They reach the system as arguments or environment variables, never as part of a script. On Windows, toasts need an application ID, so the first one registers `Swigerb.BuildPane` under `HKCU\Software\Classes\AppUserModelId`. Terminal notifications are never emitted in plain text, JSON or redirected output.
 
 ## Distribution
 

@@ -38,8 +38,9 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             builds?.Monitor.QueueAlerts(snapshot.Runners) is { Count: > 0 } queue ? snapshot with { Alerts = [.. snapshot.Alerts, .. queue] } : snapshot;
         void Notify()
         {
-            foreach (string notification in notifier.Poll(source.Current, time.GetUtcNow()))
-                console.Profile.Out.Writer.Write($"\e]9;{notification}\a");
+            DashboardSnapshot snapshot = WithQueueAlerts(source.Current);
+            foreach (JobNotice notice in notifier.Poll(snapshot, time.GetUtcNow(), elsewhere: snapshot.DesktopNotifications))
+                console.Profile.Out.Writer.Write($"\e]9;{notice.TerminalText}\a");
         }
         try
         {

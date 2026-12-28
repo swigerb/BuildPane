@@ -10,6 +10,13 @@ public class OutputSettings : CommandSettings
     public bool Json { get; init; }
 }
 
+public sealed class DoctorSettings : OutputSettings
+{
+    [CommandOption("--test-notification")]
+    [Description("Also send a desktop notification.")]
+    public bool TestNotification { get; init; }
+}
+
 public sealed class BuildsSettings : OutputSettings
 {
     [CommandOption("--repository")]

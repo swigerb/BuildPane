@@ -34,6 +34,9 @@ public sealed record DashboardSnapshot
     /// <see cref="RunnerState.RunnerVersion"/> through <see cref="RunnerVersion.IsOutdated"/>.
     /// </summary>
     public string? LatestRunnerVersion { get; init; }
+
+    /// <summary>What the daemon sends desktop notifications for, so that dashboards don't repeat them. Null when it sends none.</summary>
+    public NotificationSettings? DesktopNotifications { get; init; }
 }
 
 public enum StopMode

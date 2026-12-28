@@ -63,7 +63,15 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
 Stored runs omit `steps` from `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns`: step lists are live-only. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
 
-Use `buildpane watch --notify` for terminal notifications when jobs finish. Set `notifications.onFailure` or `notifications.onComplete` to `true` in `config.json` to enable them by default; both are off initially. They are never emitted in plain text, JSON or redirected output. `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
+BuildPane can notify you about jobs. All of it is off initially; turn it on under `notifications` in `config.json`, without a restart of the daemon:
+
+```json
+{ "notifications": { "onFailure": true, "onComplete": false, "onAlert": true } }
+```
+
+`onFailure` is for failed jobs, `onComplete` for every finished job and `onAlert` for the [job alerts](#job-alerts) below. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it has no desktop to show them on, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
+
+`buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
 A running daemon or dashboard picks up runners that you add or remove within a few seconds, without a restart. Setting `enabled` to `false` on a runner in `config.json` stops it after its job and hides it without unregistering it; `true` brings it back. If `config.json` cannot be read, BuildPane reports it and keeps the current runners.
 
@@ -77,6 +85,8 @@ The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History
 
 This needs a signed-in [`gh`](https://cli.github.com). For an organization runner, the ten repositories it built most often are shown.
 
+### Job alerts
+
 BuildPane points out jobs that may need you, in the header, the runner lists, `buildpane status`, `status --json` and to AI assistants, with the reason and a command to try. It never cancels anything, and an alert goes away when its reason does:
 
 | Alert | When | Setting under `settings.alerts` |
@@ -87,6 +97,8 @@ BuildPane points out jobs that may need you, in the header, the runner lists, `b
 | No matching runner | A job has been queued for 10 minutes and no runner here has its labels | `waitingMinutes` |
 
 `0` turns an alert off, and a changed setting applies without a restart. The runner passes on output in blocks, so a job that prints very little can look silent; raise `stuckMinutes` if that happens. The last two need a signed-in `gh`. Jobs for GitHub-hosted runners, such as `ubuntu-latest`, are left out; a larger hosted runner with a name of your own cannot be told apart from a self-hosted one.
+
+### Dashboard keys
 
 In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
 

@@ -3,12 +3,21 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Dashboard;
 
+/// <param name="Detail">More about the title for notifications with room for it; can be empty.</param>
+internal sealed record JobNotice(string Title, string Detail)
+{
+    internal string TerminalText => "BuildPane: " + Title;
+}
+
+/// <summary>Turns finished jobs and new alerts into notices, each once.</summary>
 internal sealed class JobNotifier
 {
     private readonly DateTimeOffset opened;
     private readonly NotificationSettings settings;
     private readonly HashSet<Guid> active = [];
     private readonly HashSet<Guid> seen = [];
+    private readonly HashSet<(JobAlertKind, string?, string, string?, DateTimeOffset)> seenAlerts = [];
+    private HashSet<(JobAlertKind, string?, string, string?)> currentAlerts;
 
     internal JobNotifier(DashboardSnapshot initial, DateTimeOffset opened, NotificationSettings settings)
     {
@@ -19,11 +28,16 @@ internal sealed class JobNotifier
             if (job.CompletedAt is not null) seen.Add(job.Id);
             else active.Add(job.Id);
         }
+        currentAlerts = [.. initial.Alerts.Select(Key)];
+        foreach (JobAlert alert in initial.Alerts) seenAlerts.Add(Occurrence(alert));
     }
 
-    internal IReadOnlyList<string> Poll(DashboardSnapshot snapshot, DateTimeOffset now)
+    /// <param name="changed">Replaces the settings given at the start.</param>
+    /// <param name="elsewhere">What another process already notifies about. It only knows about running jobs, not queued ones.</param>
+    internal IReadOnlyList<JobNotice> Poll(DashboardSnapshot snapshot, DateTimeOffset now, NotificationSettings? changed = null, NotificationSettings? elsewhere = null)
     {
-        var messages = new List<string>();
+        NotificationSettings wanted = changed ?? settings;
+        var notices = new List<JobNotice>();
         foreach (JobExecution job in Jobs(snapshot))
         {
             if (job.CompletedAt is null)
@@ -35,9 +49,7 @@ internal sealed class JobNotifier
             if (job.CompletedAt < opened || job.CompletedAt == opened && !active.Contains(job.Id)) continue;
             if (job.CompletedAt > now) continue;
             seen.Add(job.Id);
-            if (!settings.OnComplete && !(settings.OnFailure && job.Result == JobResult.Failed)) continue;
-            string name = PaneContent.Clean(job.JobName);
-            if (name.Length == 0) name = "Job";
+            if (!Wants(wanted, job) || elsewhere is not null && Wants(elsewhere, job)) continue;
             string result = job.Result switch
             {
                 JobResult.Succeeded or JobResult.SucceededWithIssues => "passed",
@@ -47,10 +59,38 @@ internal sealed class JobNotifier
                 JobResult.Abandoned => "abandoned",
                 _ => "finished",
             };
-            messages.Add($"BuildPane: {name} {result}");
+            string step = job.Result == JobResult.Failed && PaneContent.Clean(job.FailingStep) is { Length: > 0 } failing ? "Step: " + failing : "";
+            notices.Add(new($"{Name(job.JobName)} {result}", Join(job.Repository, job.Workflow, step, "runner " + job.RunnerId)));
         }
-        return messages;
+
+        HashSet<(JobAlertKind, string?, string, string?)> present = [.. snapshot.Alerts.Select(Key)];
+        foreach (JobAlert alert in snapshot.Alerts)
+        {
+            // The start of a condition can shift while it lasts, and an alert can disappear briefly without a new cause.
+            bool raised = seenAlerts.Add(Occurrence(alert)) && !currentAlerts.Contains(Key(alert));
+            if (!raised || !wanted.OnAlert || elsewhere is { OnAlert: true } && alert.Kind is JobAlertKind.Slow or JobAlertKind.Stuck) continue;
+            string problem = alert.Kind switch
+            {
+                JobAlertKind.Slow => "is slow",
+                JobAlertKind.Stuck => "may be stuck",
+                JobAlertKind.Waiting => "is waiting",
+                _ => "has no matching runner",
+            };
+            notices.Add(new($"{Name(alert.Job)} {problem}", Join(alert.Reason, alert.Repository)));
+        }
+        currentAlerts = present;
+        return notices;
     }
+
+    private static bool Wants(NotificationSettings settings, JobExecution job) => settings.OnComplete || settings.OnFailure && job.Result == JobResult.Failed;
+
+    private static (JobAlertKind, string?, string, string?) Key(JobAlert alert) => (alert.Kind, alert.Repository, alert.Job, alert.RunnerId);
+
+    private static (JobAlertKind, string?, string, string?, DateTimeOffset) Occurrence(JobAlert alert) => (alert.Kind, alert.Repository, alert.Job, alert.RunnerId, alert.Since);
+
+    private static string Name(string job) => PaneContent.Clean(job) is { Length: > 0 } name ? name : "Job";
+
+    private static string Join(params string?[] parts) => string.Join(" · ", parts.Select(PaneContent.Clean).Where(part => part.Length > 0));
 
     private static IEnumerable<JobExecution> Jobs(DashboardSnapshot snapshot)
     {

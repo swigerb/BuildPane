@@ -24,7 +24,7 @@ public sealed class JobNotifierTests
         var notifier = new JobNotifier(Snapshot(active), Now, new() { OnFailure = failure, OnComplete = complete });
         JobExecution done = active with { Result = result, CompletedAt = Now.AddSeconds(1) };
         DashboardSnapshot snapshot = Snapshot(null, done);
-        IReadOnlyList<string> messages = notifier.Poll(snapshot, Now.AddSeconds(1));
+        IReadOnlyList<string> messages = Texts(notifier.Poll(snapshot, Now.AddSeconds(1)));
         if (expected) Assert.Equal($"BuildPane: build {(result == JobResult.Succeeded ? "passed" : result.ToString().ToLowerInvariant())}", Assert.Single(messages));
         else Assert.Empty(messages);
         Assert.Empty(notifier.Poll(snapshot, Now.AddSeconds(2)));
@@ -39,10 +39,10 @@ public sealed class JobNotifierTests
         Assert.Empty(notifier.Poll(Snapshot(active, old), Now));
         Assert.Empty(notifier.Poll(Snapshot(null, old with { CompletedAt = Now.AddSeconds(1) }), Now.AddSeconds(1)));
         JobExecution done = active with { CompletedAt = Now.AddSeconds(2), Result = JobResult.Succeeded };
-        Assert.Equal("BuildPane: active passed", Assert.Single(notifier.Poll(Snapshot(null, done), Now.AddSeconds(2))));
+        Assert.Equal("BuildPane: active passed", Assert.Single(Texts(notifier.Poll(Snapshot(null, done), Now.AddSeconds(2)))));
         Assert.Empty(notifier.Poll(Snapshot(null, done), Now.AddSeconds(3)));
         JobExecution missed = Job("between polls") with { CompletedAt = Now.AddSeconds(3), Result = JobResult.Canceled };
-        Assert.Equal("BuildPane: between polls canceled", Assert.Single(notifier.Poll(Snapshot(null, missed), Now.AddSeconds(3))));
+        Assert.Equal("BuildPane: between polls canceled", Assert.Single(Texts(notifier.Poll(Snapshot(null, missed), Now.AddSeconds(3)))));
     }
 
     [Fact]
@@ -51,11 +51,66 @@ public sealed class JobNotifierTests
         JobExecution active = Job("evil\e]9;bad\a[31m\nnext");
         var notifier = new JobNotifier(Snapshot(active), Now, new() { OnComplete = true });
         JobExecution done = active with { CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed };
-        string message = Assert.Single(notifier.Poll(Snapshot(null, done), Now.AddSeconds(1)));
+        string message = Assert.Single(Texts(notifier.Poll(Snapshot(null, done), Now.AddSeconds(1))));
         Assert.Equal("BuildPane: evil[31mnext failed", message);
         Assert.DoesNotContain("\e", message);
         Assert.DoesNotContain("\a", message);
     }
+
+    [Fact]
+    public void Failed_jobs_say_where_and_at_which_step()
+    {
+        JobExecution active = Job("build") with { Repository = "octo/app", Workflow = "CI" };
+        var notifier = new JobNotifier(Snapshot(active), Now, new() { OnFailure = true });
+        JobExecution done = active with { CompletedAt = Now.AddSeconds(1), Result = JobResult.Failed, FailingStep = "Run \e[31mtests" };
+        Assert.Equal(new JobNotice("build failed", "octo/app · CI · Step: Run tests · runner r"), Assert.Single(notifier.Poll(Snapshot(null, done), Now.AddSeconds(1))));
+    }
+
+    [Theory]
+    [InlineData(false, false, 1)]
+    [InlineData(true, false, 0)]
+    [InlineData(false, true, 0)]
+    public void Jobs_that_another_process_notifies_about_are_left_to_it(bool failure, bool complete, int expected)
+    {
+        JobExecution active = Job("build");
+        var notifier = new JobNotifier(Snapshot(active), Now, new() { OnComplete = true });
+        var elsewhere = new NotificationSettings { OnFailure = failure, OnComplete = complete };
+        JobExecution failed = active with { Result = JobResult.Failed, CompletedAt = Now.AddSeconds(1) };
+        Assert.Equal(expected, notifier.Poll(Snapshot(null, failed), Now.AddSeconds(1), elsewhere: elsewhere).Count);
+        Assert.Empty(notifier.Poll(Snapshot(null, failed), Now.AddSeconds(2)));
+        JobExecution passed = Job("other") with { Result = JobResult.Succeeded, CompletedAt = Now.AddSeconds(3) };
+        Assert.Equal(complete ? 0 : 1, notifier.Poll(Snapshot(null, passed), Now.AddSeconds(3), elsewhere: elsewhere).Count);
+    }
+
+    [Fact]
+    public void An_alert_notifies_once_until_its_condition_begins_again()
+    {
+        var on = new NotificationSettings { OnAlert = true };
+        JobAlert slow = Alert(JobAlertKind.Slow, Now), stuck = Alert(JobAlertKind.Stuck, Now);
+        DashboardSnapshot With(params JobAlert[] alerts) => Snapshot(null) with { Alerts = alerts };
+        var notifier = new JobNotifier(With(slow), Now, on);
+        Assert.Empty(notifier.Poll(With(slow), Now));
+        Assert.Equal(new JobNotice("build may be stuck", "No output · o/r"), Assert.Single(notifier.Poll(With(stuck), Now)));
+        Assert.Empty(notifier.Poll(With(stuck with { Since = Now.AddSeconds(5) }), Now));
+        Assert.Empty(notifier.Poll(With(slow), Now));
+        Assert.Empty(notifier.Poll(With(stuck), Now));
+        Assert.Empty(notifier.Poll(With(), Now));
+        Assert.Single(notifier.Poll(With(stuck with { Since = Now.AddHours(1) }), Now));
+        Assert.Empty(new JobNotifier(With(), Now, new() { OnComplete = true }).Poll(With(stuck), Now));
+    }
+
+    [Fact]
+    public void The_daemon_does_not_cover_alerts_about_queued_jobs()
+    {
+        var on = new NotificationSettings { OnAlert = true };
+        var notifier = new JobNotifier(Snapshot(null), Now, on);
+        DashboardSnapshot alerts = Snapshot(null) with { Alerts = [Alert(JobAlertKind.Slow, Now), Alert(JobAlertKind.Waiting, Now), Alert(JobAlertKind.NoMatchingRunner, Now)] };
+        Assert.Equal(["BuildPane: build is waiting", "BuildPane: build has no matching runner"], Texts(notifier.Poll(alerts, Now, elsewhere: on)));
+    }
+
+    private static JobAlert Alert(JobAlertKind kind, DateTimeOffset since) => new(kind, "build", "o/r", "r", since, "No output", "buildpane watch");
+
+    private static string[] Texts(IReadOnlyList<JobNotice> notices) => [.. notices.Select(notice => notice.TerminalText)];
 
     private static JobExecution Job(string name) => new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = name, StartedAt = Now.AddSeconds(-10) };
 

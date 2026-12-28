@@ -1,0 +1,112 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text;
+using BuildPane.Core.Abstractions;
+
+namespace BuildPane.Platform.Notifications;
+
+public sealed class DesktopNotifications : IDesktopNotifications
+{
+    private const string TitleVariable = "BUILDPANE_NOTIFICATION_TITLE";
+    private const string DetailVariable = "BUILDPANE_NOTIFICATION_DETAIL";
+
+    // Text arrives in environment variables and becomes text nodes, so nothing in it can act as script or markup.
+    // Windows shows toasts only for a registered application id.
+    private const string WindowsScript = $$"""
+        try {
+            $ErrorActionPreference = 'Stop'
+            $id = 'Swigerb.BuildPane'
+            $key = 'HKCU:\Software\Classes\AppUserModelId\' + $id
+            if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+            New-ItemProperty -LiteralPath $key -Name DisplayName -Value BuildPane -Force | Out-Null
+            $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+            $null = [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime]
+            $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+            $text = $xml.GetElementsByTagName('text')
+            $null = $text.Item(0).AppendChild($xml.CreateTextNode($env:{{TitleVariable}}))
+            $null = $text.Item(1).AppendChild($xml.CreateTextNode([string]$env:{{DetailVariable}}))
+            $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id)
+            # Cannot be read before the first notification.
+            try { $setting = [string]$notifier.Setting } catch { $setting = 'Enabled' }
+            if ($setting -ne 'Enabled') { throw "Windows notifications are turned off ($setting)." }
+            $notifier.Show([Windows.UI.Notifications.ToastNotification]::new($xml))
+        } catch {
+            [Console]::Error.WriteLine($_.Exception.Message)
+            exit 1
+        }
+        """;
+
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
+    private readonly IProcessRunner processes;
+    private readonly OSPlatformKind platform;
+    private readonly Func<string, string?> environment;
+    private readonly Func<string, bool> fileExists;
+    private readonly Func<int> sessionId;
+
+    internal enum OSPlatformKind { Windows, MacOS, Linux }
+
+    public DesktopNotifications(IProcessRunner processes) : this(processes,
+        OperatingSystem.IsWindows() ? OSPlatformKind.Windows : OperatingSystem.IsMacOS() ? OSPlatformKind.MacOS : OSPlatformKind.Linux,
+        Environment.GetEnvironmentVariable, File.Exists, CurrentSession)
+    { }
+
+    internal DesktopNotifications(IProcessRunner processes, OSPlatformKind platform, Func<string, string?> environment, Func<string, bool> fileExists, Func<int> sessionId)
+    {
+        this.processes = processes; this.platform = platform; this.environment = environment; this.fileExists = fileExists; this.sessionId = sessionId;
+    }
+
+    public async Task<string?> CheckAsync(CancellationToken cancellationToken = default)
+    {
+        switch (platform)
+        {
+            case OSPlatformKind.Windows:
+                if (sessionId() == 0) return "BuildPane is not running in a desktop session.";
+                return fileExists(PowerShell) ? null : "Windows PowerShell was not found.";
+            case OSPlatformKind.MacOS:
+                (ProcessResult? result, string? problem) = await RunAsync(new("/bin/launchctl", ["managername"]), cancellationToken);
+                return problem ?? (result!.StandardOutput.Trim() == "Aqua" ? null : "BuildPane is not running in a desktop session.");
+            default:
+                if (!(environment("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries).Any(directory => fileExists(directory + "/notify-send")))
+                    return "notify-send was not found. Install libnotify (libnotify-bin on Debian and Ubuntu).";
+                return !string.IsNullOrEmpty(environment("DBUS_SESSION_BUS_ADDRESS")) || environment("XDG_RUNTIME_DIR") is { Length: > 0 } runtime && fileExists(runtime + "/bus")
+                    ? null : "BuildPane is not running in a desktop session.";
+        }
+    }
+
+    public async Task<string?> SendAsync(string title, string detail, CancellationToken cancellationToken = default)
+    {
+        ProcessSpec spec = platform switch
+        {
+            OSPlatformKind.Windows => new(PowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(WindowsScript))])
+            {
+                Environment = new Dictionary<string, string?> { [TitleVariable] = title, [DetailVariable] = detail },
+            },
+            OSPlatformKind.MacOS => new("/usr/bin/osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", "--", title, detail]),
+            // The detail may contain markup, which many notification services interpret.
+            _ => new("notify-send", ["--app-name=BuildPane", "--", title, detail.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal)]),
+        };
+        (ProcessResult? result, string? problem) = await RunAsync(spec, cancellationToken);
+        if (problem is not null || result!.ExitCode == 0) return problem;
+        string? error = result.StandardError.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        // Windows PowerShell can report errors as serialized objects.
+        return string.IsNullOrEmpty(error) || error.StartsWith("#<", StringComparison.Ordinal) ? $"{Name(spec)} exited with code {result.ExitCode}." : error;
+    }
+
+    private async Task<(ProcessResult? Result, string? Problem)> RunAsync(ProcessSpec spec, CancellationToken cancellationToken)
+    {
+        try { return (await processes.RunAsync(spec, Timeout, cancellationToken), null); }
+        catch (TimeoutException) { return (null, $"{Name(spec)} did not answer in time."); }
+        catch (Exception error) when (error is Win32Exception or IOException) { return (null, $"{Name(spec)} could not be started: {error.Message}"); }
+    }
+
+    private static string Name(ProcessSpec spec) => spec.FileName[(spec.FileName.LastIndexOfAny(['/', '\\']) + 1)..];
+
+    private string PowerShell => (environment("SystemRoot") ?? @"C:\Windows") + @"\System32\WindowsPowerShell\v1.0\powershell.exe";
+
+    /// <summary>Services run in session 0, which has no desktop.</summary>
+    private static int CurrentSession()
+    {
+        using Process current = Process.GetCurrentProcess();
+        return current.SessionId;
+    }
+}

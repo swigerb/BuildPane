@@ -57,6 +57,12 @@ public sealed class LocalDashboardSource : IDashboardSource
     public DashboardMode Mode => DashboardMode.Local;
     public DashboardSnapshot Current => Volatile.Read(ref current);
     public Task<string?> Completion => completion.Task;
+    /// <summary>See <see cref="DashboardSnapshot.DesktopNotifications"/>.</summary>
+    public NotificationSettings? DesktopNotifications
+    {
+        set { if (Current.DesktopNotifications != value) UpdateSnapshot(snapshot => snapshot with { DesktopNotifications = value }); }
+    }
+
     public bool DrainRequested => Volatile.Read(ref drainStarted) != 0;
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
