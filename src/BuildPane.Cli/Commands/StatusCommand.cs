@@ -9,7 +9,7 @@ public sealed class StatusCommand(CommandOutput outputService, StatusReader read
 {
     protected override async Task<int> RunAsync(OutputSettings settings, CancellationToken cancellationToken)
     {
-        var (status, mode) = await reader.ReadAsync(cancellationToken);
+        var (status, mode, problem) = await reader.ReadAsync(cancellationToken);
         var (_, runners, snapshot, workBytes) = status;
         if (settings.Json) Output.StatusJson(status);
         else
@@ -22,13 +22,15 @@ public sealed class StatusCommand(CommandOutput outputService, StatusReader read
                     RunnerState? state = snapshot!.Runners.FirstOrDefault(value => value.RunnerId == runner.Id);
                     return new string?[] { runner.Name, runner.Target, state?.Status.ToString() ?? (runner.Paused ? "Paused" : "Stopped"), state?.CurrentJob?.JobName };
                 }));
-            if (snapshot!.Host is { } host)
+            foreach (JobAlert alert in snapshot!.Alerts) Output.Line("! " + Display.Alert(alert));
+            if (snapshot.Host is { } host)
                 Output.Table(["CPU", "Memory", "Disk"], [new string?[] { host.CpuPercent is { } cpu ? $"{cpu:0.#}%" : null,
                     host.MemoryUsedBytes is { } used && host.MemoryTotalBytes is { } total
                         ? FormattableString.Invariant($"{used / 1_000_000_000d:0.0}/{total / 1_000_000_000d:0.0} GB") : null,
                     string.Join(", ", host.Disks.Select(disk => FormattableString.Invariant($"{disk.Path}: {disk.FreeBytes / 1_000_000_000d:0.0} GB{(disk.IsLow ? " LOW" : "")}"))) }]);
             Output.Line($"_work: {Display.WorkSize(workBytes)}");
         }
+        if (problem is not null) Output.ErrorLine(StatusReader.Unchecked(problem));
         return 0;
     }
 }

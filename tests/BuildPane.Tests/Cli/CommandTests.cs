@@ -449,6 +449,26 @@ public sealed partial class CommandTests
     }
 
     [Fact]
+    public async Task Status_shows_alerts_and_works_without_gh()
+    {
+        using var setup = new Setup();
+        setup.Bridge.Source.Current = setup.Bridge.Source.Current with
+        {
+            Alerts = [new(JobAlertKind.Slow, "build", "o/r", "configured", DateTimeOffset.UnixEpoch, "Running for 9m, usually takes 4m", "buildpane watch")],
+        };
+        setup.Processes.Result = new(4, "", "To get started with GitHub CLI, please run:  gh auth login");
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var status = JsonDocument.Parse(setup.Console.Output);
+        JsonElement alert = Assert.Single(status.RootElement.GetProperty("snapshot").GetProperty("alerts").EnumerateArray());
+        Assert.Equal(("Slow", "Running for 9m, usually takes 4m", "buildpane watch"),
+            (alert.GetProperty("kind").GetString(), alert.GetProperty("reason").GetString(), alert.GetProperty("command").GetString()));
+        Assert.DoesNotContain("not checked", setup.Errors.ToString());
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("! Slow: build on configured.", setup.Console.Output[start..]);
+    }
+
+    [Fact]
     public async Task Status_history_and_stats_json_is_clean()
     {
         using var setup = new Setup();
@@ -1108,8 +1128,9 @@ public sealed partial class CommandTests
     {
         internal bool Started { get; private set; }
         internal ProcessSpec? Spec { get; private set; }
+        internal int Calls { get; private set; }
         internal ProcessResult Result { get; set; } = new(0, "", "");
-        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) { Spec = spec; return Task.FromResult(Result); }
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) { Spec = spec; Calls++; return Task.FromResult(Result); }
         public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
         public int StartDetached(ProcessSpec spec) { Started = true; return 1; }
     }

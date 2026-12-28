@@ -13,6 +13,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly BuildPaneConfig? config;
     private readonly IConfigStore? configStore;
     private readonly TimeProvider time;
+    private readonly JobWatch? watch;
     private readonly RunnerReleaseCache? releaseCache;
     private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DashboardSnapshot current;
@@ -32,22 +33,23 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly Dictionary<Guid, (string Repository, string Workflow, string Key, TimeSpan? Average)> jobAverages = [];
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null)
-        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths) { }
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null)
+        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes) { }
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths)
-        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths) { }
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes)
+        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes) { }
 
     public static LocalDashboardSource FromConfigStore(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null)
-        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths);
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null)
+        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes);
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig? config, IConfigStore? configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths)
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes)
     {
         this.fleet = fleet; this.metrics = metrics; this.history = history; this.log = log;
         this.config = config; this.configStore = configStore; this.time = time;
+        watch = processes is null ? null : new(processes);
         if (downloader is not null && paths is not null) releaseCache = new(downloader, paths, time);
         current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
     }
@@ -173,8 +175,12 @@ public sealed class LocalDashboardSource : IDashboardSource
             {
                 if (configStore is not null)
                 {
-                    // Runners can be added and removed while this runs. The fleet reports an invalid file.
-                    try { config = config with { Runners = (await configStore.LoadAsync(token)).Runners }; }
+                    // Runners and alert thresholds can change while this runs. The fleet reports an invalid file.
+                    try
+                    {
+                        BuildPaneConfig changed = await configStore.LoadAsync(token);
+                        config = config with { Runners = changed.Runners, Settings = config.Settings with { Alerts = changed.Settings.Alerts } };
+                    }
                     catch (ConfigException) { }
                 }
                 HostMetricsSnapshot? host = Current.Host;
@@ -219,7 +225,8 @@ public sealed class LocalDashboardSource : IDashboardSource
                     if (job is null || job.AverageDuration is not null || !jobAverages.TryGetValue(job.Id, out var cached) || cached.Average is not { } average) return runner;
                     return runner with { CurrentJob = job with { AverageDuration = average } };
                 }).ToArray();
-                UpdateSnapshot(snapshot => snapshot with { CapturedAt = time.GetUtcNow(), Runners = fleetStopped ? snapshot.Runners : withAverages, Host = host, RecentRuns = runs, Totals = totals });
+                IReadOnlyList<JobAlert> alerts = watch?.Update(withAverages, config.Settings, time.GetUtcNow()) ?? [];
+                UpdateSnapshot(snapshot => snapshot with { CapturedAt = time.GetUtcNow(), Runners = fleetStopped ? snapshot.Runners : withAverages, Alerts = fleetStopped ? [] : alerts, Host = host, RecentRuns = runs, Totals = totals });
                 if (!await timer.WaitForNextTickAsync(token)) break;
             }
         }

@@ -49,7 +49,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
 | `buildpane daemon` | Supervise runners in the background | Yes (streams log entries) |
-| `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
+| `buildpane status` | Show runners, daemon status, active jobs, job alerts and disk health | Yes |
 | `buildpane clean` | Reclaim stale runner work folders and diagnostic logs | Yes |
 | `buildpane builds` | List recent GitHub Actions runs on any runner; `--active` shows only unfinished ones, `--repository` another repository | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
@@ -67,7 +67,7 @@ Use `buildpane watch --notify` for terminal notifications when jobs finish. Set 
 
 A running daemon or dashboard picks up runners that you add or remove within a few seconds, without a restart. Setting `enabled` to `false` on a runner in `config.json` stops it after its job and hides it without unregistering it; `true` brings it back. If `config.json` cannot be read, BuildPane reports it and keeps the current runners.
 
-The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `4` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R`, `D` and `C` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners that need attention. Each tab keeps its selection and scroll position.
+The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `4` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R`, `D` and `C` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners or jobs that need attention. Each tab keeps its selection and scroll position.
 
 **Builds** lists recent, queued and running GitHub Actions runs for the repositories of your runners, including jobs on GitHub-hosted runners. `Enter` opens a run with its jobs, steps and runners; on a job, `Enter` shows the live output when a local runner has it, and otherwise opens its log in the browser. `O` opens the run in the browser, `X` reruns failed jobs and `C` cancels the run; both ask first. To add repositories, list them in `config.json`, as `owner/repo` or `host/owner/repo`:
 
@@ -76,6 +76,17 @@ The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History
 ```
 
 This needs a signed-in [`gh`](https://cli.github.com). For an organization runner, the ten repositories it built most often are shown.
+
+BuildPane points out jobs that may need you, in the header, the runner lists, `buildpane status`, `status --json` and to AI assistants, with the reason and a command to try. It never cancels anything, and an alert goes away when its reason does:
+
+| Alert | When | Setting under `settings.alerts` |
+| --- | --- | --- |
+| Slow | A job runs longer than 2 times its usual duration | `slowMultiplier` |
+| Possibly stuck | No new output arrived from a job and its processes used almost no CPU for 15 minutes | `stuckMinutes` |
+| Waiting | A job has been queued for 10 minutes although a listening runner here could take it | `waitingMinutes` |
+| No matching runner | A job has been queued for 10 minutes and no runner here has its labels | `waitingMinutes` |
+
+`0` turns an alert off, and a changed setting applies without a restart. The runner passes on output in blocks, so a job that prints very little can look silent; raise `stuckMinutes` if that happens. The last two need a signed-in `gh`. Jobs for GitHub-hosted runners, such as `ubuntu-latest`, are left out; a larger hosted runner with a name of your own cannot be told apart from a self-hosted one.
 
 In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
 
@@ -106,7 +117,7 @@ claude mcp add --scope user buildpane -- buildpane mcp
 copilot mcp add buildpane -- buildpane mcp
 ```
 
-The assistant can then list runners and read their status, current jobs with steps, recent output, run history, failure details and statistics. Current jobs and live output need the daemon, so run `buildpane start` first.
+The assistant can then list runners and read their status, job alerts, current jobs with steps, recent output, run history, failure details and statistics. Current jobs and live output need the daemon, so run `buildpane start` first.
 
 Tools that change something are off. To let the assistant pause, resume and restart runners, rerun failed jobs and cancel jobs, set `"mcp": { "allowActions": true }` in `config.json` and reconnect. They are marked as changing state, so that the assistant can ask you first. Results are redacted and limited in size, but they are sent to your assistant's provider, and job output is untrusted text that can try to mislead an assistant.
 

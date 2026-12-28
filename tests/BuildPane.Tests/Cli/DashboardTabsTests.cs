@@ -175,6 +175,34 @@ public sealed class DashboardTabsTests
     }
 
     [Fact]
+    public void A_terminal_too_low_for_the_cancel_question_neither_asks_nor_confirms()
+    {
+        DashboardSnapshot snapshot = Snapshot(1);
+        var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = snapshot.Runners[0].RunnerId, JobName = "build", StartedAt = Now };
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { Status = RunnerStatus.Busy, CurrentJob = job }] };
+        var view = new DashboardViewState();
+        Frame(snapshot, view, 80, 2);
+        Assert.Null(Press(view, snapshot, 'c'));
+        Assert.Null(view.CancelRequest);
+
+        Assert.Contains("Cancel this job?", AskAt(3));
+        // The terminal shrinks while the question is open.
+        Frame(snapshot, view, 80, 2);
+        Assert.Null(Press(view, snapshot, 'y'));
+        Assert.Null(view.CancelRequest);
+
+        Assert.Contains("Cancel this job?", AskAt(3));
+        Assert.Equal(DashboardCommandKind.CancelJob, Press(view, snapshot, 'y')?.Kind);
+
+        string AskAt(int height)
+        {
+            Frame(snapshot, view, 80, height);
+            Press(view, snapshot, 'c');
+            return Frame(snapshot, view, 80, height);
+        }
+    }
+
+    [Fact]
     public void C_on_the_runners_tab_cancels_only_the_job_of_its_selection()
     {
         DashboardSnapshot snapshot = Snapshot(3);
