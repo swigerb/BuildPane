@@ -4,6 +4,7 @@ public enum DashboardTab
 {
     Overview,
     Runners,
+    Builds,
     History,
 }
 
@@ -16,6 +17,7 @@ internal static class DashboardTabs
     [
         new(DashboardTab.Overview, "Overview", "View"),
         new(DashboardTab.Runners, "Runners", "Run"),
+        new(DashboardTab.Builds, "Builds", "Bld"),
         new(DashboardTab.History, "History", "Hist"),
     ];
 

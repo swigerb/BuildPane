@@ -51,6 +51,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane daemon` | Supervise runners in the background | Yes (streams log entries) |
 | `buildpane status` | Show runners, daemon status, active jobs and disk health | Yes |
 | `buildpane clean` | Reclaim stale runner work folders and diagnostic logs | Yes |
+| `buildpane builds` | List recent GitHub Actions runs on any runner; `--active` shows only unfinished ones, `--repository` another repository | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
 | `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts focused on the failure; a run ID shows all matching jobs | Yes |
 | `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | No |
@@ -65,11 +66,19 @@ Use `buildpane watch --notify` for terminal notifications when jobs finish. Set 
 
 A running daemon or dashboard picks up runners that you add or remove within a few seconds, without a restart. Setting `enabled` to `false` on a runner in `config.json` stops it after its job and hides it without unregistering it; `true` brings it back. If `config.json` cannot be read, BuildPane reports it and keeps the current runners.
 
-The dashboard has three tabs: **Overview**, **Runners** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `3` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R`, `D` and `C` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners that need attention. Each tab keeps its selection and scroll position.
+The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `4` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R`, `D` and `C` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners that need attention. Each tab keeps its selection and scroll position.
+
+**Builds** lists recent, queued and running GitHub Actions runs for the repositories of your runners, including jobs on GitHub-hosted runners. `Enter` opens a run with its jobs, steps and runners; on a job, `Enter` shows the live output when a local runner has it, and otherwise opens its log in the browser. `O` opens the run in the browser, `X` reruns failed jobs and `C` cancels the run; both ask first. To add repositories, list them in `config.json`, as `owner/repo` or `host/owner/repo`:
+
+```json
+{ "settings": { "repositories": ["octo/website"] } }
+```
+
+This needs a signed-in [`gh`](https://cli.github.com). For an organization runner, the ten repositories it built most often are shown.
 
 In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
 
-Canceling one job stops it the way a runner shutdown does, because GitHub can only cancel whole runs. GitHub may show the job as failed, and its `if: always()` steps may not run. To cancel a whole run cleanly, cancel it on GitHub.
+Canceling one job stops it the way a runner shutdown does, because GitHub can only cancel whole runs. GitHub may show the job as failed, and its `if: always()` steps may not run. To cancel a whole run cleanly, use `C` on the Builds tab or cancel it on GitHub.
 
 The active job shows known steps, elapsed time and a historical average when available. Run numbers link to GitHub in supported terminals; the fleet shows each runner's current job or idle state. `[runner update]` appears when a newer GitHub Actions runner release is known; the background check is cached for a day and never blocks startup.
 

@@ -6,6 +6,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
 {
     public DashboardMode Mode { get; set; }
     public MinuteMultipliers MinuteMultipliers { get; set; } = new();
+    public BuildsViewState Builds { get; } = new();
     public DashboardTab Tab { get; private set; }
 
     /// <summary>The runner that the log pane and runner hotkeys use. The Runners tab has its own selection.</summary>
@@ -99,6 +100,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         HelpOpen = false;
         if (tab == Tab) return;
         HistoryConfirm = false;
+        Builds.ClearConfirmation();
         logOffsets[Tab] = Logs.Offset;
         Tab = tab;
         if (tab == DashboardTab.Runners) runnerSelection ??= overviewFocus;
@@ -150,13 +152,21 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         Logs.SetRunner(runnerSelection);
     }
 
+    /// <summary>Shows a runner's live output on the Overview tab.</summary>
+    /// <returns>False when the runner is not in this dashboard.</returns>
+    public bool ShowRunner(DashboardSnapshot snapshot, string runnerId)
+    {
+        if (snapshot.Runners.All(runner => runner.RunnerId != runnerId)) return false;
+        overviewFocus = snapshot.Runners.Count == 1 ? null : runnerId;
+        logOffsets.Remove(DashboardTab.Overview);
+        SelectTab(DashboardTab.Overview);
+        return true;
+    }
+
     /// <summary>Shows the runner selected in the Runners tab on the Overview tab.</summary>
     public void OpenRunner(DashboardSnapshot snapshot)
     {
-        if (snapshot.Runners.Count == 0) return;
-        overviewFocus = snapshot.Runners.Count == 1 ? null : snapshot.Runners[RunnerIndexFor(snapshot)].RunnerId;
-        logOffsets.Remove(DashboardTab.Overview);
-        SelectTab(DashboardTab.Overview);
+        if (snapshot.Runners.Count > 0) ShowRunner(snapshot, snapshot.Runners[RunnerIndexFor(snapshot)].RunnerId);
     }
 
     public int HistoryIndexFor(DashboardSnapshot snapshot)

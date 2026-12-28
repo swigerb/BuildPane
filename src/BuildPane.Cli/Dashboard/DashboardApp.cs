@@ -2,13 +2,18 @@ using System.Threading.Channels;
 using BuildPane.Cli.Commands;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Runner.Builds;
 using Spectre.Console;
 using Spectre.Console.Rendering;
 
 namespace BuildPane.Cli.Dashboard;
 
+/// <summary>What the Builds tab needs. The monitor runs for as long as the dashboard is open.</summary>
+public sealed record BuildsAccess(BuildsMonitor Monitor, IBuildsClient Client, BrowserLauncher Browser);
+
 public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000,
-    MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null, IRunHistoryStore? history = null, RerunService? rerun = null)
+    MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null, IRunHistoryStore? history = null, RerunService? rerun = null,
+    BuildsAccess? builds = null)
 {
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
@@ -22,6 +27,8 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         var commands = new List<(DashboardCommand Request, Task<DashboardCommandResult> Task)>();
         Task? historyTask = null;
         Task? rerunTask = null;
+        var buildTasks = new List<Task>();
+        Task monitor = builds is null ? Task.CompletedTask : Task.Run(() => builds.Monitor.RunAsync(linked.Token), CancellationToken.None);
         bool quitSent = false;
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
@@ -40,6 +47,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     view.StampNotice(time.GetUtcNow());
                     view.ExpireNotice(time.GetUtcNow());
                     view.SyncHistory(source.Current);
+                    view.Builds.Update(builds?.Monitor.Current, time.GetUtcNow());
                     Notify();
                     foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                     {
@@ -70,6 +78,16 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                         else view.SetHistoryAction(id, "Another rerun is already in progress; wait for it to finish.");
                     }
                     hotkeys.ResetHistoryRequests();
+                    builds?.Monitor.Open(view.Builds.Opened);
+                    foreach ((long run, string url) in hotkeys.BrowserRequests) OpenBrowser(run, url);
+                    foreach ((WorkflowRun run, BuildAction action) in hotkeys.BuildRequests)
+                    {
+                        view.Builds.SetMessage(run.Id, action == BuildAction.CancelRun ? "Requesting cancellation..." : "Requesting rerun of failed jobs...");
+                        buildTasks.Add(ActAsync(run, action, linked.Token));
+                    }
+                    hotkeys.ResetBuildRequests();
+                    foreach (Task done in buildTasks.Where(task => task.IsCompleted).ToArray()) { buildTasks.Remove(done); await done; }
+                    if (monitor.IsFaulted) { view.SetNotice("Builds stopped updating: " + monitor.Exception.GetBaseException().Message); monitor = Task.CompletedTask; }
                     if (historyTask is { IsCompleted: true }) { await historyTask; historyTask = null; }
                     if (rerunTask is { IsCompleted: true }) { await rerunTask; rerunTask = null; }
                     while (logs.Reader.TryRead(out LogEntry? entry))
@@ -146,6 +164,9 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         finally
         {
             await linked.CancelAsync();
+            try { await monitor; }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+            catch (Exception) when (monitor.IsFaulted) { }
             try { await reader; }
             catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
             catch (Exception) when (reader.IsFaulted) { }
@@ -177,6 +198,25 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             {
                 view.SetHistoryAction(id, exception.Message);
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        void OpenBrowser(long run, string url)
+        {
+            try { builds!.Browser.Open(url); view.Builds.SetMessage(run, "Opened in the browser."); }
+            catch (BuildPaneException exception) { view.Builds.SetMessage(run, exception.Message); }
+        }
+
+        async Task ActAsync(WorkflowRun run, BuildAction action, CancellationToken token)
+        {
+            try
+            {
+                await Task.Run(() => action == BuildAction.CancelRun ? builds!.Client.CancelRunAsync(run.Repository, run.Id, token)
+                    : builds!.Client.RerunFailedJobsAsync(run.Repository, run.Id, token), token);
+                view.Builds.SetMessage(run.Id, action == BuildAction.CancelRun ? "Requested cancellation." : "Requested rerun of failed jobs.");
+                builds!.Monitor.Refresh();
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { view.Builds.SetMessage(run.Id, exception.Message); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         }
 

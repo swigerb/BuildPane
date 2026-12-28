@@ -21,6 +21,9 @@ public static class ConfigValidator
         if (config.Settings.MinuteMultipliers is null) errors.Add("Minute multipliers are required.");
         else if (new[] { config.Settings.MinuteMultipliers.Linux, config.Settings.MinuteMultipliers.Windows, config.Settings.MinuteMultipliers.MacOS }.Any(value => value < 0))
             errors.Add("Minute multipliers must not be negative.");
+        if (config.Settings.Repositories is null) errors.Add("Repositories must be a list.");
+        else foreach (string repository in config.Settings.Repositories.Where(repository => !GitHubRepository.TryParse(repository, out _)))
+            errors.Add($"Repository '{repository}' must be owner/repo or host/owner/repo.");
         if (config.Settings.RunnersDirectory is not null && (string.IsNullOrWhiteSpace(config.Settings.RunnersDirectory) || !Path.IsPathFullyQualified(config.Settings.RunnersDirectory) || HasWhitespace(config.Settings.RunnersDirectory)))
             errors.Add("Runners directory must be an absolute path without whitespace.");
         HashSet<string> ids = new(StringComparer.Ordinal);

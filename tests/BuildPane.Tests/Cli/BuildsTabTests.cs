@@ -1,0 +1,428 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using BuildPane.Cli.Commands;
+using BuildPane.Cli.Composition;
+using BuildPane.Cli.Dashboard;
+using BuildPane.Core.Abstractions;
+using BuildPane.Core.Models;
+using BuildPane.Runner.Builds;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Spectre.Console;
+using Spectre.Console.Cli;
+using Spectre.Console.Rendering;
+using Spectre.Console.Testing;
+
+namespace BuildPane.Tests.Cli;
+
+public sealed class BuildsTabTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 27, 20, 0, 0, TimeSpan.Zero);
+    private static readonly GitHubRepository Api = GitHubRepository.TryParse("octo/api", out var api) ? api : throw new InvalidOperationException();
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Runs_jobs_steps_and_runners_are_shown(int width, int height)
+    {
+        DashboardViewState view = View();
+        view.Builds.Update(Loaded());
+        string frame = Frame(view, width, height);
+        Assert.Contains("[3 Builds]", frame);
+        Assert.Contains("CI #11", frame);
+        Assert.Contains("Release #12 (attempt 2)", frame);
+        Assert.Contains("octo/api", frame);
+        Press(view, ConsoleKey.Enter);
+        Assert.Contains("Loading jobs", Frame(view, width, height));
+        view.Builds.Update(Loaded() with { JobsRunId = 1, Jobs = MixedJobs() });
+        frame = Frame(view, width, height);
+        Assert.Contains("local: pc", frame);
+        Assert.Contains("GitHub: macos-latest", frame);
+        Assert.Contains("needs self-hosted, gpu", frame);
+        Assert.Contains("Compile", frame);
+        Assert.Contains("Enter live output", frame);
+        Press(view, ConsoleKey.DownArrow);
+        frame = Frame(view, width, height);
+        Assert.Contains("Hosted step", frame);
+        Assert.Contains("Enter log in browser", frame);
+        Assert.All(frame.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+    }
+
+    [Fact]
+    public void Enter_opens_live_output_for_a_local_job_and_the_browser_for_others()
+    {
+        DashboardViewState view = View();
+        view.Builds.Update(Loaded() with { JobsRunId = 1, Jobs = MixedJobs() });
+        Press(view, ConsoleKey.Enter);
+        Press(view, ConsoleKey.DownArrow);
+        Assert.Equal("https://github.com/octo/api/actions/runs/1/job/102", Assert.Single(Press(view, ConsoleKey.Enter).BrowserRequests).Url);
+        Assert.Equal(DashboardTab.Builds, view.Tab);
+        Press(view, ConsoleKey.UpArrow);
+        Assert.Empty(Press(view, ConsoleKey.Enter).BrowserRequests);
+        Assert.Equal(DashboardTab.Overview, view.Tab);
+        Assert.Equal("pc", view.FocusedRunnerId);
+
+        // Opened and selected as before; a runner that this dashboard does not supervise has no live output here.
+        view.SelectTab(DashboardTab.Builds);
+        Assert.Equal(1, view.Builds.Opened?.Id);
+        Assert.Single(Press(view, ConsoleKey.Enter, Snapshot() with { Runners = [] }).BrowserRequests);
+        Assert.Equal("https://github.com/octo/api/actions/runs/1", Assert.Single(Press(view, 'o').BrowserRequests).Url);
+        Press(view, ConsoleKey.Escape);
+        Assert.Null(view.Builds.Opened);
+        Press(view, ConsoleKey.Escape);
+        Assert.Equal(DashboardTab.Overview, view.Tab);
+    }
+
+    [Fact]
+    public void Cancel_and_rerun_need_a_yes_and_stay_with_the_run_in_the_question()
+    {
+        DashboardViewState view = View();
+        view.Builds.Update(Loaded());
+        Assert.Empty(Press(view, 'c').BuildRequests);
+        Assert.Contains("Cancel CI #11?", Frame(view, 80, 24));
+        Assert.Empty(Press(view, 'n').BuildRequests);
+        Assert.Null(view.Builds.Confirming);
+
+        Press(view, 'c');
+        Press(view, ConsoleKey.DownArrow);
+        view.Builds.Update(Loaded() with { Runs = [Run(9, BuildState.Running), Run(3, BuildState.Failed)] });
+        Assert.Contains("Cancel CI #11?", Frame(view, 80, 24));
+        (WorkflowRun run, BuildAction action) = Assert.Single(Press(view, 'y').BuildRequests);
+        Assert.Equal((1, BuildAction.CancelRun), (run.Id, action));
+
+        view.Builds.Update(Loaded());
+        Press(view, 'c');
+        Press(view, ConsoleKey.Tab);
+        Press(view, '3');
+        Assert.Empty(Press(view, 'y').BuildRequests);
+
+        while (view.Builds.SelectedRun!.State != BuildState.Failed) Press(view, ConsoleKey.DownArrow);
+        Press(view, 'c');
+        Assert.Contains("already finished", view.Builds.Message);
+        Press(view, 'x');
+        Assert.Empty(Press(view, ConsoleKey.Enter).BuildRequests);
+        Press(view, '?');
+        Assert.False(view.HelpOpen);
+        Assert.Equal(BuildAction.RerunFailedJobs, Assert.Single(Press(view, 'y').BuildRequests).Action);
+        while (view.Builds.SelectedRun!.State != BuildState.Succeeded) Press(view, ConsoleKey.DownArrow);
+        Press(view, 'x');
+        Assert.Null(view.Builds.Confirming);
+        Assert.Contains("no failed jobs", view.Builds.Message);
+    }
+
+    [Fact]
+    public void Runner_keys_do_nothing_on_the_builds_tab_and_selection_follows_the_run()
+    {
+        DashboardViewState view = View();
+        view.Builds.Update(Loaded());
+        foreach (char key in new[] { 'r', 'd', 'n' }) Assert.Null(new HotkeyController(new Keys()).Handle(new(key, 0, false, false, false), Snapshot(), view));
+        Assert.Null(view.Notice);
+        Press(view, ConsoleKey.DownArrow);
+        long selected = view.Builds.SelectedRun!.Id;
+        view.Builds.Update(Loaded() with { Runs = [Run(50, BuildState.Queued), .. Loaded().Runs] });
+        Assert.Equal(selected, view.Builds.SelectedRun!.Id);
+        view.Builds.Update(BuildsSnapshot.Empty with { Loaded = true });
+        foreach (ConsoleKey key in new[] { ConsoleKey.Enter, ConsoleKey.UpArrow, ConsoleKey.DownArrow }) Press(view, key);
+        foreach (char key in new[] { 'o', 'x', 'c' }) Press(view, key);
+        Assert.Null(view.Builds.SelectedRun);
+    }
+
+    [Fact]
+    public void Problems_are_explained_and_known_runs_stay()
+    {
+        DashboardViewState view = View();
+        Assert.Contains("not available", Frame(view, 80, 24));
+        view.Builds.Update(BuildsSnapshot.Empty);
+        Assert.Contains("Asking GitHub", Frame(view, 80, 24));
+        view.Builds.Update(BuildsSnapshot.Empty with { Loaded = true });
+        Assert.Contains("settings.repositories", Frame(view, 80, 24));
+        BuildsError missing = new(BuildsErrorKind.NotInstalled, "GitHub CLI (gh) is not installed; get it from https://cli.github.com.");
+        view.Builds.Update(BuildsSnapshot.Empty with { Loaded = true, RepositoryCount = 2, Errors = [missing, missing] });
+        string frame = Frame(view, 80, 24);
+        Assert.Contains("gh) is not installed", frame);
+        Assert.Single(frame.Split('\n'), line => line.Contains("not installed", StringComparison.Ordinal));
+        view.Builds.Update(Loaded() with { UpdatedAt = Now.AddMinutes(-3), Errors = [new(BuildsErrorKind.RateLimited, "Paused.", Api, Now)] });
+        frame = Frame(view, 80, 24);
+        Assert.Contains("Paused. Next try at", frame);
+        Assert.Contains("Updated 3m ago", frame);
+        Assert.Contains("CI #11", frame);
+        view.SelectTab(DashboardTab.Overview);
+        Assert.Contains("Active Job", Frame(view, 80, 24));
+    }
+
+    [Fact]
+    public void Every_state_and_size_fits_and_external_text_is_cleaned()
+    {
+        WorkflowRun nasty = Run(1, BuildState.Running) with { Title = "\u001b[31m[red]" + new string('長', 200), Workflow = new string('w', 200), Branch = "b\u202Ex", Actor = null };
+        BuildsSnapshot snapshot = Loaded() with
+        {
+            Runs = [nasty, .. Enum.GetValues<BuildState>().Select((state, index) => Run(100 + index, state))], JobsRunId = 1,
+            Jobs = [.. MixedJobs().Select(job => job with { Name = new string('長', 90), Labels = [new string('l', 200)] })],
+            Errors = [new(BuildsErrorKind.Other, new string('e', 300))],
+        };
+        foreach (bool opened in new[] { false, true })
+            foreach ((int width, int height) in new[] { (1, 1), (5, 5), (10, 8), (20, 10), (40, 12), (60, 20), (80, 24), (120, 12), (160, 45) })
+            {
+                DashboardViewState view = View();
+                view.Builds.Update(snapshot);
+                if (opened) Press(view, ConsoleKey.Enter);
+                Press(view, 'c');
+                string[] lines = Frame(view, width, height).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                Assert.True(lines.Length <= height);
+                Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width, $"{width}x{height}: {line}"));
+                Assert.All(lines, line => Assert.DoesNotContain(line, character => character is '\u001b' or '\u202e'));
+            }
+    }
+
+    [Fact]
+    public void A_question_is_visible_whenever_it_can_be_answered()
+    {
+        foreach (bool opened in new[] { false, true })
+            foreach (int width in new[] { 60, 80, 120, 160 })
+                for (int height = 6; height <= 24; height++)
+                {
+                    DashboardViewState view = View();
+                    view.Builds.Update(Loaded() with { Errors = [new(BuildsErrorKind.Other, "broken")], JobsRunId = 1, Jobs = MixedJobs() });
+                    if (opened) Press(view, ConsoleKey.Enter);
+                    Press(view, 'c');
+                    Assert.Contains("Cancel CI #11? [Y] Yes", Frame(view, width, height));
+                }
+    }
+
+    [Fact]
+    public void Help_and_a_missing_pane_never_hide_a_question()
+    {
+        DashboardViewState view = View();
+        view.Builds.Update(Loaded());
+        Press(view, '?');
+        Press(view, 'c');
+        Assert.False(view.HelpOpen);
+        Assert.Contains("[Y] Yes", Frame(view, 160, 45));
+        Assert.Single(Press(view, 'y').BuildRequests);
+        Press(view, '?');
+        Press(view, ConsoleKey.Escape);
+        Assert.Equal((false, DashboardTab.Builds), (view.HelpOpen, view.Tab));
+
+        for (int height = 1; height <= 6; height++)
+            foreach (bool late in new[] { false, true })
+            {
+                view = View();
+                view.Builds.Update(Loaded());
+                if (late) Press(view, 'c');
+                Frame(view, 80, height);
+                if (!late) Press(view, 'c');
+                bool shown = Frame(view, 80, height).Contains("[Y] Yes", StringComparison.Ordinal);
+                Assert.Equal(shown ? 1 : 0, Press(view, 'y').BuildRequests.Count);
+                Assert.True(shown || height < 4);
+            }
+    }
+
+    [Fact]
+    public void Messages_go_away_after_a_while()
+    {
+        DashboardViewState view = View();
+        view.Builds.Update(Loaded(), Now);
+        view.Builds.SetMessage(1, "done");
+        view.Builds.Update(Loaded(), Now);
+        view.Builds.Update(Loaded(), Now.AddSeconds(9));
+        Assert.Equal("done", view.Builds.Message);
+        view.Builds.Update(Loaded(), Now.AddSeconds(10));
+        Assert.Null(view.Builds.Message);
+    }
+
+    [Fact]
+    public async Task Dashboard_loads_jobs_cancels_and_opens_the_browser_without_blocking()
+    {
+        var client = new Builds();
+        var processes = new Processes();
+        var time = new FakeTimeProvider(Now);
+        var monitor = new BuildsMonitor(client, _ => Task.FromResult(new BuildTargets([Api], [])), time);
+        var keys = new Keys();
+        var console = new TestConsole().Width(100).Height(30);
+        var app = new DashboardApp(console, new Source(), keys, time, builds: new(monitor, client, new BrowserLauncher(processes, name => name == "xdg-open")));
+        Task<string?> running = app.RunAsync(TestContext.Current.CancellationToken);
+        keys.Add('3');
+        await Until(time, () => console.Output.Contains("CI #11", StringComparison.Ordinal));
+        keys.Add(ConsoleKey.Enter);
+        await Until(time, () => console.Output.Contains("Hosted step", StringComparison.Ordinal) || console.Output.Contains("Compile", StringComparison.Ordinal));
+        keys.Add('o');
+        await Until(time, () => processes.Detached is not null);
+        Assert.Contains("https://github.com/octo/api/actions/runs/1", processes.Detached!.Arguments);
+        keys.Add('c');
+        keys.Add('y');
+        await Until(time, () => console.Output.Contains("Requested cancellation.", StringComparison.Ordinal));
+        Assert.Equal([1], client.Canceled);
+        keys.Add('q');
+        await Until(time, () => running.IsCompleted);
+        await running;
+    }
+
+    [Fact]
+    public void Browser_opens_only_https_and_names_the_address_when_there_is_no_browser()
+    {
+        Assert.Throws<BuildPaneException>(() => new BrowserLauncher(new Processes()).Open("file:///etc/passwd"));
+        if (OperatingSystem.IsLinux())
+            Assert.Contains("https://github.com/x", Assert.Throws<BuildPaneException>(() => new BrowserLauncher(new Processes(), _ => false).Open("https://github.com/x")).Message);
+    }
+
+    [Fact]
+    public async Task Builds_command_prints_a_table_or_json_and_reports_errors_separately()
+    {
+        var client = new Builds();
+        (int exit, string output, string error) = await RunAsync(client);
+        Assert.Equal((0, ""), (exit, error));
+        Assert.Contains("CI #11", output);
+        (exit, output, _) = await RunAsync(client, "--json", "--active");
+        Assert.Equal(0, exit);
+        using JsonDocument json = JsonDocument.Parse(output);
+        JsonElement run = Assert.Single(json.RootElement.EnumerateArray());
+        Assert.Equal(("octo/api", "Running", 1), (run.GetProperty("repository").GetString(), run.GetProperty("state").GetString(), run.GetProperty("id").GetInt32()));
+        Assert.Equal("https://github.com/octo/api/actions/runs/1", run.GetProperty("url").GetString());
+
+        client.Failure = new(BuildsErrorKind.NotAuthenticated, "GitHub CLI (gh) is not signed in.");
+        (exit, output, error) = await RunAsync(client, "--json");
+        Assert.Equal(1, exit);
+        Assert.Equal("[]", output.Trim());
+        Assert.Contains("not signed in", error);
+        Assert.Equal(1, (await RunAsync(client, "--repository", "nope")).Exit);
+        Assert.Equal(1, (await RunAsync(client, "--limit", "0")).Exit);
+    }
+
+    private static async Task<(int Exit, string Output, string Error)> RunAsync(Builds client, params string[] args)
+    {
+        var console = new TestConsole().Width(160);
+        using var error = new StringWriter();
+        var services = new ServiceCollection();
+        services.AddSingleton(new CommandOutput(console, error)).AddSingleton<IBuildsClient>(client).AddSingleton<IConfigStore>(new Config())
+            .AddSingleton<IRunHistoryStore>(new History()).AddSingleton<TimeProvider>(new FakeTimeProvider(Now)).AddSingleton<IAnsiConsole>(console);
+        var app = new CommandApp(new TypeRegistrar(services));
+        app.Configure(CommandConfiguration.Configure);
+        int exit = await app.RunAsync(["builds", .. args], TestContext.Current.CancellationToken);
+        return (exit, console.Output, error.ToString());
+    }
+
+    private static async Task Until(FakeTimeProvider time, Func<bool> condition)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!condition()) { time.Advance(TimeSpan.FromMilliseconds(200)); await Task.Delay(5, timeout.Token); }
+    }
+
+    private static DashboardViewState View()
+    {
+        var view = new DashboardViewState { Mode = DashboardMode.Attached };
+        view.SelectTab(DashboardTab.Builds);
+        return view;
+    }
+
+    private static HotkeyController Press(DashboardViewState view, char key)
+    {
+        var controller = new HotkeyController(new Keys());
+        controller.Handle(new(key, 0, false, false, false), Snapshot(), view);
+        return controller;
+    }
+
+    private static HotkeyController Press(DashboardViewState view, ConsoleKey key, DashboardSnapshot? snapshot = null)
+    {
+        var controller = new HotkeyController(new Keys());
+        controller.Handle(new('\0', key, false, false, false), snapshot ?? Snapshot(), view);
+        return controller;
+    }
+
+    private static string Frame(DashboardViewState view, int width, int height)
+    {
+        var console = new TestConsole().Width(width).Height(height).SupportsUnicode(true);
+        console.Write(DashboardView.Render(Snapshot(), view, width, height, Now));
+        return console.Output.Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
+
+    private static readonly string[] RunnerIds = ["pc", "other"];
+
+    private static DashboardSnapshot Snapshot() => new()
+    {
+        CapturedAt = Now, StartedAt = Now, Version = "1.2.3", ProcessId = 1,
+        Runners = [.. RunnerIds.Select(id => new RunnerState { RunnerId = id, Name = id, Target = "octo/api", Status = RunnerStatus.Listening, ChangedAt = Now })],
+    };
+
+    private static WorkflowRun Run(long id, BuildState state) => new()
+    {
+        Id = id, Repository = Api, State = state, Workflow = "CI", RunNumber = 10 + id, Title = "Fix it", Branch = "dev", Event = "push", Actor = "octocat",
+        CreatedAt = Now.AddMinutes(-id), StartedAt = Now.AddMinutes(-id), CompletedAt = state is BuildState.Running or BuildState.Queued ? null : Now,
+    };
+
+    private static BuildsSnapshot Loaded() => new()
+    {
+        Loaded = true, RepositoryCount = 1, UpdatedAt = Now,
+        Runs = [Run(1, BuildState.Running), Run(2, BuildState.Failed) with { Workflow = "Release", Attempt = 2 }, Run(3, BuildState.Succeeded)],
+    };
+
+    private static WorkflowJob[] MixedJobs() =>
+    [
+        new() { Id = 101, RunId = 1, Repository = Api, Name = "windows", State = BuildState.Running, RunnerKind = BuildRunnerKind.Local, RunnerId = "pc", RunnerName = "PC",
+            StartedAt = Now.AddMinutes(-1), Steps = [new(1, "Compile", BuildState.Running, Now.AddSeconds(-30))] },
+        new() { Id = 102, RunId = 1, Repository = Api, Name = "mac", State = BuildState.Running, RunnerKind = BuildRunnerKind.GitHubHosted, Labels = ["macos-latest"], RunnerName = "GitHub Actions 3",
+            StartedAt = Now.AddMinutes(-1), Steps = [new(1, "Hosted step", BuildState.Succeeded, Now.AddSeconds(-30), Now)] },
+        new() { Id = 103, RunId = 1, Repository = Api, Name = "gpu", State = BuildState.Queued, Labels = ["self-hosted", "gpu"] },
+    ];
+
+    private sealed class Keys : IKeyReader
+    {
+        private readonly ConcurrentQueue<ConsoleKeyInfo> queue = new();
+        public void Add(char key) => queue.Enqueue(new(key, 0, false, false, false));
+        public void Add(ConsoleKey key) => queue.Enqueue(new('\0', key, false, false, false));
+        public bool TryReadKey(out ConsoleKeyInfo key) => queue.TryDequeue(out key);
+    }
+
+    private sealed class Builds : IBuildsClient
+    {
+        internal List<long> Canceled { get; } = [];
+        internal BuildsError? Failure { get; set; }
+        public Task<IReadOnlyList<WorkflowRun>> GetRunsAsync(GitHubRepository repository, CancellationToken cancellationToken = default) =>
+            Failure is null ? Task.FromResult(Loaded().Runs) : Task.FromException<IReadOnlyList<WorkflowRun>>(new BuildsException(Failure));
+        public Task<IReadOnlyList<WorkflowRun>> GetActiveRunsAsync(GitHubRepository repository, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<WorkflowRun>>([]);
+        public Task<WorkflowRun> GetRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) => Task.FromResult(Run(runId, BuildState.Succeeded));
+        public Task<IReadOnlyList<WorkflowJob>> GetJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<WorkflowJob>>(MixedJobs());
+        public Task RerunFailedJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task CancelRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) { Canceled.Add(runId); return Task.CompletedTask; }
+        public GitHubRateLimit? RateLimit(string host) => null;
+    }
+
+    private sealed class Processes : IProcessRunner
+    {
+        internal ProcessSpec? Detached { get; private set; }
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
+        public int StartDetached(ProcessSpec spec) { Detached = spec; return 1; }
+    }
+
+    private sealed class Source : IDashboardSource
+    {
+        public DashboardMode Mode => DashboardMode.Attached;
+        public DashboardSnapshot Current => Snapshot();
+        public Task<string?> Completion { get; } = new TaskCompletionSource<string?>().Task;
+        public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            yield break;
+        }
+        public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default) => Task.FromResult(new DashboardCommandResult(true));
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class Config : IConfigStore
+    {
+        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new BuildPaneConfig { Settings = new() { Repositories = ["octo/api"] } });
+        public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private sealed class History : IRunHistoryStore
+    {
+        public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<JobExecution>>([]);
+        public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult(RunHistorySummary.Empty);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
+        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
+    }
+}

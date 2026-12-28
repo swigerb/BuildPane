@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using BuildPane.Cli.Commands;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Cli.Doctor;
 using BuildPane.Core.Models;
@@ -68,6 +69,7 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 [JsonSerializable(typeof(JsonArray))]
 [JsonSerializable(typeof(CommandMessage))]
 [JsonSerializable(typeof(CleanResult))]
+[JsonSerializable(typeof(IReadOnlyList<BuildOutput>))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;
 
 internal sealed record StatusOutput(bool DaemonRunning, IReadOnlyList<RunnerProfile> ConfiguredRunners, DashboardSnapshot? Snapshot, long? WorkBytes);
