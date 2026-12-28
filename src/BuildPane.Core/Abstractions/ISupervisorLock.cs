@@ -20,5 +20,11 @@ public interface ISupervisorLock
     /// <summary>Whether some process, including this one, holds the home lease.</summary>
     bool IsHeld();
 
+    /// <summary>
+    /// Whether the process that holds the home lease loads added runners and lets go of removed ones while it runs.
+    /// False when nothing holds it, and for BuildPane 0.2 and older, which can still be running after an update.
+    /// </summary>
+    bool FollowsConfiguration() => IsHeld();
+
     private sealed class NoopCleaningLease : IDisposable { public void Dispose() { } }
 }

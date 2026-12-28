@@ -64,7 +64,8 @@ public sealed class RunnerImportCommand(CommandOutput outputService, IRunnerImpo
             RunnerGroup = runner.RunnerGroup, Ephemeral = runner.Ephemeral,
         }, cancellationToken);
         Output.Line($"Imported {result.Profile.Name} ({result.Profile.Id}) for {result.Profile.Target}.");
-        if (supervisorLock.IsHeld()) Output.Line("BuildPane is already running and starts the runner within a few seconds.");
+        if (supervisorLock.FollowsConfiguration()) Output.Line("BuildPane is already running and starts the runner within a few seconds.");
+        else if (supervisorLock.IsHeld()) Output.Line("An older version of BuildPane is still running. Restart BuildPane to start the runner.");
         if (result.Hooks.Message is not null) Output.ErrorLine(result.Hooks.Message);
         RegistrationInput.WorkflowHint(Output, result.Profile);
         return 0;

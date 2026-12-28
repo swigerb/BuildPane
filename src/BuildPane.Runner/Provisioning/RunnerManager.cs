@@ -99,6 +99,8 @@ public sealed partial class RunnerManager(IConfigStore config, IRunnerDownloader
             if (lease is null)
             {
                 if (!supervisorLock.IsHeld()) throw new BuildPaneException("The runner is running.");
+                if (!supervisorLock.FollowsConfiguration())
+                    throw new BuildPaneException("An older version of BuildPane is still running, and it cannot let go of a runner. Restart BuildPane, then try again.");
                 // Find out that a token can't be had before stopping the runner. Waiting can outlast this one, so it isn't kept.
                 if (!localOnly && removalToken is null && registrar.IsRegistered(profile))
                     await github.CreateRunnerTokenAsync(RunnerTokenKind.Removal, profile.Scope, profile.Target, profile.GitHubUrl, cancellationToken);
