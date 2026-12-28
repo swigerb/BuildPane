@@ -63,6 +63,7 @@ public sealed class DesktopNotificationsTests
     [InlineData("No notification service\nmore", "No notification service")]
     [InlineData("", "notify-send exited with code 1.")]
     [InlineData("#< CLIXML <Objs>", "notify-send exited with code 1.")]
+    [InlineData("#< CLIXML\r\nTurned off.\r\n<Objs Version=\"1.1.0.1\"></Objs>", "Turned off.")]
     public async Task A_failed_command_gives_one_line(string error, string expected)
     {
         var processes = new FakeProcesses { Result = _ => new(1, "", error) };

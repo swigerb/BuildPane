@@ -15,6 +15,7 @@ public sealed class DesktopNotifications : IDesktopNotifications
     private const string WindowsScript = $$"""
         try {
             $ErrorActionPreference = 'Stop'
+            $ProgressPreference = 'SilentlyContinue'
             $id = 'Swigerb.BuildPane'
             $key = 'HKCU:\Software\Classes\AppUserModelId\' + $id
             if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
@@ -77,7 +78,7 @@ public sealed class DesktopNotifications : IDesktopNotifications
     {
         ProcessSpec spec = platform switch
         {
-            OSPlatformKind.Windows => new(PowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(WindowsScript))])
+            OSPlatformKind.Windows => new(PowerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(WindowsScript))])
             {
                 // PowerShell 7 puts its own modules on this path, and Windows PowerShell cannot load them. Without it, it uses its own.
                 Environment = new Dictionary<string, string?> { [TitleVariable] = title, [DetailVariable] = detail, ["PSModulePath"] = null },
@@ -88,9 +89,10 @@ public sealed class DesktopNotifications : IDesktopNotifications
         };
         (ProcessResult? result, string? problem) = await RunAsync(spec, cancellationToken);
         if (problem is not null || result!.ExitCode == 0) return problem;
-        string? error = result.StandardError.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-        // Windows PowerShell can report errors as serialized objects.
-        return string.IsNullOrEmpty(error) || error.StartsWith("#<", StringComparison.Ordinal) ? $"{Name(spec)} exited with code {result.ExitCode}." : error;
+        // Windows PowerShell can put serialized objects around the message.
+        string? error = result.StandardError.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault(line => !line.StartsWith("#<", StringComparison.Ordinal) && !line.StartsWith("<Objs", StringComparison.Ordinal));
+        return error ?? $"{Name(spec)} exited with code {result.ExitCode}.";
     }
 
     private async Task<(ProcessResult? Result, string? Problem)> RunAsync(ProcessSpec spec, CancellationToken cancellationToken)
