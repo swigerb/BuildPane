@@ -40,7 +40,7 @@ internal sealed class BridgeClientSource : IDashboardSource
             if (answer is RejectedMessage rejected)
             {
                 await stream.DisposeAsync();
-                return new BridgeConnection(RejectionStatus(rejected), Message: rejected.Reason);
+                return new BridgeConnection(RejectionStatus(rejected), Message: rejected.Reason, PeerProtocol: rejected.ProtocolVersion);
             }
             if (answer is not WelcomeMessage welcome || welcome.ProtocolVersion != BridgeProtocol.Version)
                 throw new InvalidDataException("The daemon did not send a compatible welcome.");
