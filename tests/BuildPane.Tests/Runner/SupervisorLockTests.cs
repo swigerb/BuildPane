@@ -22,10 +22,50 @@ public sealed class SupervisorLockTests
                 Assert.NotNull(lease);
                 Assert.Null(second.TryAcquire());
                 Assert.True(second.IsHeld());
+                Assert.True(second.FollowsConfiguration());
             }
+            Assert.False(second.FollowsConfiguration());
             using IDisposable? runner = first.TryAcquireRunner(profile);
             Assert.NotNull(runner);
             Assert.Null(second.TryAcquireRunner(profile));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void An_older_supervisor_does_not_follow_the_configuration()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            paths.EnsureCreated();
+            var locks = new SupervisorLock(paths, Path.Combine(root, "locks"));
+            using (new FileStream(Path.Combine(paths.StateDirectory, "supervisor.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.True(locks.IsHeld());
+                Assert.False(locks.FollowsConfiguration());
+            }
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task A_supervisor_waits_for_another_process_that_is_only_checking()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            paths.EnsureCreated();
+            var locks = new SupervisorLock(paths, Path.Combine(root, "locks"));
+            var check = new FileStream(Path.Combine(paths.StateDirectory, "supervisor.follows.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            Task<IDisposable?> starting = Task.Run(locks.TryAcquire, TestContext.Current.CancellationToken);
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+            check.Dispose();
+            using IDisposable? lease = await starting;
+            Assert.NotNull(lease);
+            Assert.True(locks.FollowsConfiguration());
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

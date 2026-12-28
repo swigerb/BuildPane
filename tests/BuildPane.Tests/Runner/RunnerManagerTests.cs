@@ -46,6 +46,30 @@ public sealed class RunnerManagerTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task Removal_does_not_wait_for_an_older_supervisor_that_never_lets_go()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var config = new JsonConfigStore(paths);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            await config.UpdateAsync(value => value with { Runners = [profile] }, TestContext.Current.CancellationToken);
+            paths.EnsureCreated();
+            var locks = new SupervisorLock(paths, Path.Combine(root, "locks"));
+            using var home = new FileStream(Path.Combine(paths.StateDirectory, "supervisor.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            using IDisposable? runner = locks.TryAcquireRunner(profile);
+            var manager = new RunnerManager(config, new Downloader(), new Registrar(), new GitHub(), new Hooks(), locks, paths);
+            var error = await Assert.ThrowsAsync<BuildPaneException>(() => manager.RemoveAsync("r", null, true, cancellationToken: TestContext.Current.CancellationToken));
+            Assert.Contains("Restart BuildPane", error.Message);
+            Assert.Null(Assert.Single((await config.LoadAsync(TestContext.Current.CancellationToken)).Runners).Removing);
+            Assert.True(Directory.Exists(profile.InstallDirectory));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

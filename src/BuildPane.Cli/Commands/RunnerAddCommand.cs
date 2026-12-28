@@ -11,7 +11,8 @@ public sealed class RunnerAddCommand(CommandOutput outputService, IRunnerManager
         var request = await RegistrationInput.RequestAsync(Output, settings, github, paths, config, false, cancellationToken);
         var result = await RegistrationInput.ProgressAsync(Output, progress => manager.AddAsync(request, progress, cancellationToken));
         Output.Line($"Added {result.Profile.Name} ({result.Profile.Id}), runner {result.RunnerVersion}.");
-        if (supervisorLock.IsHeld()) Output.Line("BuildPane is already running and starts the new runner within a few seconds.");
+        if (supervisorLock.FollowsConfiguration()) Output.Line("BuildPane is already running and starts the new runner within a few seconds.");
+        else if (supervisorLock.IsHeld()) Output.Line("An older version of BuildPane is still running. Restart BuildPane to start the new runner.");
         if (result.Hooks.Message is not null) Output.ErrorLine(result.Hooks.Message);
         RegistrationInput.WorkflowHint(Output, result.Profile);
         return 0;
