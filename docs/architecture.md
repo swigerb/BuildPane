@@ -37,7 +37,7 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 | `IAppPaths`, `IConfigStore`, `IRunHistoryStore` | Files, `config.json`, SQLite history |
 | `ISecretRedactor`, `ILogHub` | Redaction, and the single entry point for log text |
 | `IMinutesEstimator` | Minutes saved |
-| `IProcessRunner`, `IManagedProcess` | Every child process |
+| `IProcessRunner`, `IManagedProcess`, `IProcessPipe` | Every child process |
 | `IGitHubClient` | `gh` status, runner tokens, runner labels, repository visibility |
 | `IRunnerDownloader`, `IRunnerRegistrar`, `IRunnerManager` | Provisioning steps and the add/remove/update operations built on them |
 | `IRunnerImporter` | Reading and taking over a runner that was installed without BuildPane |
@@ -47,6 +47,7 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 | `IHostMetricsProvider`, `IRunnerBridge`, `IStartupManager` | Platform services |
 | `IDesktopNotifications` | Notifications of the operating system's desktop |
 | `IDashboardSource` | What user interfaces consume |
+| `IMachineConnector` | A dashboard source for the daemon of another machine |
 | `IBuildsClient` | Workflow runs and jobs on GitHub, and rerun and cancel |
 
 ## Files on disk
@@ -299,6 +300,20 @@ An unknown enum value cannot be ignored: it makes the whole frame unreadable. `h
 
 **Bad clients.** An oversized, malformed or unexpected frame closes that connection only. The server accepts up to 8 clients and 10 commands per second from each. A client treats 10 seconds without a frame as a lost connection.
 
+### Other machines
+
+`watch` can show the daemons of other machines, listed under `machines` in `config.json`. For each it starts `ssh <host> buildpane relay` or `wsl.exe -d <distribution> --exec sh -lc "exec buildpane relay"` and speaks the daemon protocol over the standard input and output of that process.
+
+**Relay.** `buildpane relay` connects to the daemon of its machine, writes one line `buildpane-relay:{"status":...,"appVersion":...}`, and then copies bytes in both directions without reading them. When either side closes, it ends. Whatever a login script prints before that line is skipped, up to 64 KiB. The daemon sees an ordinary client, so version checks and limits are the usual ones. The relay opens no port and keeps nothing.
+
+**Which daemon.** The environment of an SSH session can lack `XDG_RUNTIME_DIR`, so on Linux the relay also looks in `/run/user/<uid>/buildpane` when `BUILDPANE_HOME` is unset. On Windows, an administrator who signs in over SSH is elevated while the daemon is not, and `PipeOptions.CurrentUserOnly` then refuses the connection because it compares the pipe's owner with the owner of new objects. The relay checks instead that the pipe belongs to its user or to that owner, and lets the server identify but not impersonate it.
+
+**Never a question.** `ssh` runs with `BatchMode` and `StrictHostKeyChecking=yes`, and without agent, X11 and port forwarding. It never becomes the shared connection of other sessions (`ControlMaster=no`). A host that is unknown or needs a password is an error that says what to do. A WSL distribution that is not running is left alone. Names, hosts and paths are validated so that none can be read as an option or as shell syntax.
+
+**Independent connections.** `MachinesMonitor` runs one loop per machine. A connection attempt may take 25 seconds, and the next one follows after 5 seconds, doubling up to 5 minutes; only a connection that lasted 30 seconds resets this. A snapshot with missing parts ends the connection it came from, and if one still cannot be drawn, the dashboard hides the other machines instead of ending. The snapshot of a machine is dropped when its connection ends, so nothing old looks current. Log lines of these connections are read and thrown away. `watch --machine` shows them, and ends when the connection does.
+
+**View only.** Runners of other machines get the ID `machine/runner` in the Runners tab; a `/` cannot occur in either part, so equal IDs stay apart. The dashboard sends no command for such an ID, and `watch --machine` passes on only the request to list a job's processes. This protects from mistakes. It is not a security boundary, because whoever can use `ssh` can also run `buildpane` there.
+
 ## Security
 
 **A self-hosted runner executes whatever a workflow tells it to, with your permissions.** On a public repository, anyone who can open a pull request may get that far. BuildPane shows a warning that must be confirmed before registering a runner for a public repository, and cannot detect every such case: without `gh`, a private and a nonexistent repository look the same.
@@ -308,6 +323,7 @@ An unknown enum value cannot be ignored: it makes the whole frame unreadable. `h
 - **Tokens stay off command lines and disks.** Runner tokens are held as `SecretValue`, passed to the runner through `ACTIONS_RUNNER_INPUT_TOKEN`, and never saved. While registration runs, processes of the same user or an administrator can still read that environment. BuildPane does not store GitHub credentials; `gh` does.
 - **Credential files are never opened.** `.credentials` and `.credentials_rsaparams` belong to the runner. Registration is detected by the existence of `.runner`.
 - **Jobs do not inherit your tokens.** `GH_TOKEN`, `GITHUB_TOKEN` and `ACTIONS_RUNNER_INPUT_*` are removed from the listener's environment.
+- **Other machines are reached as you.** BuildPane stores no credentials for them and opens no port; `ssh` and WSL decide who may connect. Text from them is cleaned like job output.
 - **Hook events are untrusted input.** Jobs run as the same user and can write to the queue. Events are limited to 64 KiB, validated, and used only for display and history.
 
 ## AI assistants

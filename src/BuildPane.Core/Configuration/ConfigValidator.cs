@@ -34,6 +34,8 @@ public static class ConfigValidator
             errors.Add($"Repository '{repository}' must be owner/repo or host/owner/repo.");
         if (config.Settings.RunnersDirectory is not null && (string.IsNullOrWhiteSpace(config.Settings.RunnersDirectory) || !Path.IsPathFullyQualified(config.Settings.RunnersDirectory) || HasWhitespace(config.Settings.RunnersDirectory)))
             errors.Add("Runners directory must be an absolute path without whitespace.");
+        if (config.Machines is null) errors.Add("Machines must be a list.");
+        else ValidateMachines(config.Machines, errors);
         HashSet<string> ids = new(StringComparer.Ordinal);
         HashSet<string> directories = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (RunnerProfile runner in config.Runners)
@@ -57,6 +59,25 @@ public static class ConfigValidator
             if (runner.Labels is null || runner.Labels.Any(label => string.IsNullOrWhiteSpace(label) || label.Any(char.IsControl) || label.Contains(','))) errors.Add("Labels must be nonempty and contain no commas or control characters.");
         }
         return errors;
+    }
+
+    /// <summary>
+    /// The values end up on command lines of <c>ssh</c> and <c>wsl.exe</c>, and the command in a shell on the other machine.
+    /// None of them may be read as an option or as more than one word.
+    /// </summary>
+    private static void ValidateMachines(IReadOnlyList<MachineProfile> machines, List<string> errors)
+    {
+        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+        foreach (MachineProfile? machine in machines)
+        {
+            if (machine is null) { errors.Add("Machine cannot be null."); continue; }
+            if (machine.Name is null || !Regex.IsMatch(machine.Name, @"\A[A-Za-z0-9][A-Za-z0-9._-]{0,31}\z")) { errors.Add("Machine name must be 1 to 32 letters, digits, dots, dashes or underscores, and start with a letter or digit."); continue; }
+            if (!names.Add(machine.Name)) errors.Add($"Duplicate machine name: {machine.Name}.");
+            if (machine.Wsl is null == machine.Ssh is null) errors.Add($"Machine {machine.Name} needs either wsl or ssh.");
+            if (machine.Wsl is not null && !Regex.IsMatch(machine.Wsl, @"\A[A-Za-z0-9_][A-Za-z0-9._-]*\z")) errors.Add($"Machine {machine.Name} has an invalid WSL distribution name.");
+            if (machine.Ssh is not null && !Regex.IsMatch(machine.Ssh, @"\A(?:[A-Za-z0-9_][A-Za-z0-9._+\\-]*@)?[A-Za-z0-9_:][A-Za-z0-9._:%-]*\z")) errors.Add($"Machine {machine.Name} has an invalid SSH host. Use a host, user@host, or a name from ~/.ssh/config.");
+            if (machine.Command is not null && !Regex.IsMatch(machine.Command, @"\A[A-Za-z0-9_~./\\][A-Za-z0-9_~./\\:+-]*\z")) errors.Add($"Machine {machine.Name} has an invalid command. Use the path of buildpane without spaces or options.");
+        }
     }
 
     private static bool HasWhitespace(string value) => value.Any(char.IsWhiteSpace);

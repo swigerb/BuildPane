@@ -61,6 +61,10 @@ public sealed class DashboardSettings : WatchSettings
     [CommandOption("--skill")]
     [Description("Print a short guide for AI agents that use this command line, and exit.")]
     public bool Skill { get; init; }
+
+    [CommandOption("--machine")]
+    [Description("Show another machine that is listed under \"machines\" in config.json. View only.")]
+    public string? Machine { get; init; }
 }
 
 public sealed class StartSettings : WatchSettings

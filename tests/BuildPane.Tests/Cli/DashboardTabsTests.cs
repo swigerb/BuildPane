@@ -16,13 +16,13 @@ public sealed class DashboardTabsTests
         DashboardSnapshot snapshot = Snapshot(3);
         var view = new DashboardViewState();
         Assert.Equal(DashboardTab.Overview, view.Tab);
-        foreach (DashboardTab expected in new[] { DashboardTab.Runners, DashboardTab.Builds, DashboardTab.History, DashboardTab.Overview })
+        foreach (DashboardTab expected in new[] { DashboardTab.Runners, DashboardTab.Builds, DashboardTab.History, DashboardTab.Machines, DashboardTab.Overview })
         {
             Press(view, snapshot, ConsoleKey.Tab);
             Assert.Equal(expected, view.Tab);
         }
         Press(view, snapshot, ConsoleKey.Tab, shift: true);
-        Assert.Equal(DashboardTab.History, view.Tab);
+        Assert.Equal(DashboardTab.Machines, view.Tab);
         Press(view, snapshot, '2');
         Assert.Equal(DashboardTab.Runners, view.Tab);
         Press(view, snapshot, '1');
@@ -307,11 +307,11 @@ public sealed class DashboardTabsTests
         Assert.DoesNotContain("!", Bar(snapshot, DashboardTab.Overview, 80));
         RunnerStatus[] statuses = [RunnerStatus.Faulted, RunnerStatus.NeedsRegistration, RunnerStatus.BackingOff, RunnerStatus.Paused, RunnerStatus.Stopped];
         snapshot = snapshot with { Runners = [.. snapshot.Runners.Select((runner, index) => runner with { Status = statuses[index] })] };
-        Assert.StartsWith(" 1 Overview [2 Runners !3] 3 Builds  4 History ", Bar(snapshot, DashboardTab.Runners, 80));
+        Assert.StartsWith(" 1 Overview [2 Runners !3] 3 Builds  4 History  5 Machines ", Bar(snapshot, DashboardTab.Runners, 80));
         Assert.Contains("[Tab] next", Bar(snapshot, DashboardTab.Runners, 80));
-        Assert.StartsWith(" 1 View [2 Run !3] 3 Bld  4 Hist ", Bar(snapshot, DashboardTab.Runners, 36));
-        Assert.StartsWith(" 1 [2 Run !3] 3  4 ", Bar(snapshot, DashboardTab.Runners, 20));
-        Assert.StartsWith(" 1 [2 !3] 3  4 ", Bar(snapshot, DashboardTab.Runners, 15));
+        Assert.StartsWith(" 1 View [2 Run !3] 3 Bld  4 Hist  5 Mach ", Bar(snapshot, DashboardTab.Runners, 44));
+        Assert.StartsWith(" 1 [2 Run !3] 3  4  5 ", Bar(snapshot, DashboardTab.Runners, 24));
+        Assert.StartsWith(" 1 [2 !3] 3  4  5 ", Bar(snapshot, DashboardTab.Runners, 18));
         for (int width = 1; width <= 60; width++)
             foreach (DashboardTab tab in Enum.GetValues<DashboardTab>())
                 Assert.Equal(width, new Segment(Bar(snapshot, tab, width)).CellCount());
@@ -345,7 +345,7 @@ public sealed class DashboardTabsTests
                 }
                 if (width >= 120 && height <= 13)
                 {
-                    string content = tab switch { DashboardTab.Runners => "Faulted", DashboardTab.History => "Runs 0", DashboardTab.Builds => "not available", _ => "Runner n" };
+                    string content = tab switch { DashboardTab.Runners => "Faulted", DashboardTab.History => "Runs 0", DashboardTab.Builds => "not available", DashboardTab.Machines => "this computer", _ => "Runner n" };
                     Assert.Contains(content, string.Join('\n', lines));
                 }
                 if (width >= 80 && height >= 24 && tab == DashboardTab.Runners) Assert.Contains("[red]broken[/]", string.Join('\n', lines));

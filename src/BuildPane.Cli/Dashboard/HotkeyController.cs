@@ -1,3 +1,4 @@
+using BuildPane.Cli.Machines;
 using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Dashboard;
@@ -12,16 +13,21 @@ public sealed class HotkeyController(IKeyReader keys)
     /// <summary>Confirmed actions on builds, for the dashboard to carry out.</summary>
     public IReadOnlyList<(WorkflowRun Run, BuildAction Action)> BuildRequests => buildRequests;
     public IReadOnlyList<(long RunId, string Url)> BrowserRequests => browserRequests;
+    /// <summary>Names of machines to connect to right away.</summary>
+    public IReadOnlyList<string> MachineRetries => machineRetries;
+    private readonly List<string> machineRetries = [];
     private readonly List<(WorkflowRun, BuildAction)> buildRequests = [];
     private readonly List<(long, string)> browserRequests = [];
     private readonly List<Guid> historyRequests = [];
     private readonly List<Guid> rerunRequests = [];
     public void ResetQuit() { QuitRequested = false; }
     public void ResetBuildRequests() { buildRequests.Clear(); browserRequests.Clear(); }
+    public void ResetMachineRetries() => machineRetries.Clear();
     public void ResetHistoryRequests() { historyRequests.Clear(); rerunRequests.Clear(); }
 
-    public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
+    public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot local, DashboardViewState view)
     {
+        DashboardSnapshot snapshot = view.Visible(local);
         // An answer that arrives just after the job ended must not act as an ordinary key.
         if (view.SyncCancel(snapshot) && (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) is 'Y' or 'N')) return null;
         if (view.CancelRequest is { } request)
@@ -63,10 +69,11 @@ public sealed class HotkeyController(IKeyReader keys)
                 case ConsoleKey.DownArrow: view.MoveRunner(snapshot, 1); return null;
                 case ConsoleKey.PageUp: view.MoveRunner(snapshot, -8); return null;
                 case ConsoleKey.PageDown: view.MoveRunner(snapshot, 8); return null;
-                case ConsoleKey.Enter: view.OpenRunner(snapshot); return null;
+                case ConsoleKey.Enter: view.OpenRunner(local); return null;
             }
         }
         if (view.Tab == DashboardTab.Builds && HandleBuilds(key, snapshot, view)) return null;
+        if (view.Tab == DashboardTab.Machines && HandleMachines(key, local, view)) return null;
         if (view.HistoryOpen)
         {
             view.SyncHistory(snapshot);
@@ -110,7 +117,18 @@ public sealed class HotkeyController(IKeyReader keys)
                 view.GoLive();
                 return null;
         }
-        switch (char.ToUpperInvariant(key.KeyChar))
+        char letter = char.ToUpperInvariant(key.KeyChar);
+        if (letter is 'R' or 'D' or 'C' or 'T' && !view.HistoryOpen)
+        {
+            string? other = view.Machines.Find(view.FocusedRunner(snapshot)?.RunnerId)?.Machine.Profile.Name;
+            // The processes can be looked at when the whole dashboard shows that machine.
+            if (other is not null || letter != 'T' && view.Machine is not null)
+            {
+                view.SetNotice(ViewOnlySource.Notice(other ?? view.Machine!));
+                return null;
+            }
+        }
+        switch (letter)
         {
             case 'Q':
                 QuitRequested = true;
@@ -225,7 +243,10 @@ public sealed class HotkeyController(IKeyReader keys)
         switch (letter)
         {
             case 'T': processes.Close(); return true;
-            case 'K': processes.Ask(); return true;
+            case 'K':
+                if (view.Machine is { } machine) view.SetNotice(ViewOnlySource.Notice(machine));
+                else processes.Ask();
+                return true;
             default: return false;
         }
     }
@@ -270,6 +291,25 @@ public sealed class HotkeyController(IKeyReader keys)
             case 'R' or 'D' or 'N': return true;
             default: return false;
         }
+    }
+
+    private bool HandleMachines(ConsoleKeyInfo key, DashboardSnapshot local, DashboardViewState view)
+    {
+        MachinesViewState machines = view.Machines;
+        switch (key.Key)
+        {
+            case ConsoleKey.Escape: if (view.HelpOpen) view.ToggleHelp(); else view.SelectTab(DashboardTab.Overview); return true;
+            case ConsoleKey.UpArrow: machines.Move(-1); return true;
+            case ConsoleKey.DownArrow: machines.Move(1); return true;
+            case ConsoleKey.PageUp: machines.Move(-8); return true;
+            case ConsoleKey.PageDown: machines.Move(8); return true;
+            case ConsoleKey.Enter:
+                if (machines.Selected is { Snapshot: null } missing) machineRetries.Add(missing.Profile.Name);
+                else if (!view.ShowRunners(local, machines.Selected)) view.SetNotice("This machine has no runners.");
+                return true;
+        }
+        // These act on a runner or a build, and this tab selects neither.
+        return char.ToUpperInvariant(key.KeyChar) is 'R' or 'D' or 'N' or 'C' or 'T' or 'X' or 'O';
     }
 
     public IEnumerable<DashboardCommand> Poll(DashboardSnapshot snapshot, DashboardViewState view)

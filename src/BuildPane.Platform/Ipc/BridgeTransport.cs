@@ -2,6 +2,7 @@ using System.IO.Pipes;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 
 namespace BuildPane.Platform.Ipc;
@@ -33,10 +34,14 @@ internal static class BridgeTransport
         return error != 2 && error != 3;
     }
 
-    internal static async Task<Stream> ConnectAsync(string dataDirectory, string runtimeDirectory, CancellationToken cancellationToken)
+    /// <param name="anyElevation">
+    /// On Windows, also connect an elevated process to the daemon of the same user that is not elevated.
+    /// </param>
+    internal static async Task<Stream> ConnectAsync(string dataDirectory, string runtimeDirectory, CancellationToken cancellationToken, bool anyElevation = false)
     {
         if (OperatingSystem.IsWindows())
         {
+            if (anyElevation) return await ConnectSameUserAsync(PipeName(dataDirectory), cancellationToken);
             var pipe = new NamedPipeClientStream(".", PipeName(dataDirectory), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             try { await pipe.ConnectAsync(cancellationToken); return pipe; }
             catch { await pipe.DisposeAsync(); throw; }
@@ -52,6 +57,27 @@ internal static class BridgeTransport
             return new NetworkStream(socket, ownsSocket: true);
         }
         catch { socket.Dispose(); throw; }
+    }
+
+    /// <summary>
+    /// <see cref="PipeOptions.CurrentUserOnly"/> compares the pipe's owner with the default owner of this process. In an
+    /// elevated process, such as an administrator's SSH session, that is the Administrators group instead of the user.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    internal static async Task<Stream> ConnectSameUserAsync(string name, CancellationToken cancellationToken)
+    {
+        // Nothing is sent before the check, and an impostor must not be able to act as this user either.
+        var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+        try
+        {
+            await pipe.ConnectAsync(cancellationToken);
+            using WindowsIdentity current = WindowsIdentity.GetCurrent();
+            IdentityReference? owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier));
+            if (owner is null || !owner.Equals(current.User) && !owner.Equals(current.Owner))
+                throw new UnauthorizedAccessException("The daemon belongs to another user.");
+            return pipe;
+        }
+        catch { await pipe.DisposeAsync(); throw; }
     }
 
     internal static async Task<Stream> AcceptAsync(string dataDirectory, string runtimeDirectory, CancellationToken cancellationToken)
@@ -140,7 +166,7 @@ internal static class BridgeTransport
         return StatxLinux(-100, path, link ? 0x100 : 0, 0x0b, out linux) == 0 ? (linux.Mode, linux.Uid) : null;
     }
 
-    [DllImport("libc", EntryPoint = "geteuid", SetLastError = true)] private static extern uint GetEuid();
+    [DllImport("libc", EntryPoint = "geteuid", SetLastError = true)] internal static extern uint GetEuid();
     [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
     private static extern int StatxLinux(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, uint mask, out LinuxStat stat);
     [DllImport("libc", EntryPoint = "stat", SetLastError = true)]

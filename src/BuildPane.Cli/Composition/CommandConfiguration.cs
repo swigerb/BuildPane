@@ -47,6 +47,7 @@ public static class CommandConfiguration
         config.AddCommand<RerunCommand>("rerun").WithDescription("Rerun failed jobs in a GitHub workflow run.");
         config.AddCommand<StatsCommand>("stats").WithDescription("Show run statistics and saved minutes.");
         config.AddCommand<McpCommand>("mcp").WithDescription("Serve AI assistants over standard input and output (Model Context Protocol).");
+        config.AddCommand<RelayCommand>("relay").WithDescription("Connect a dashboard on another machine to the daemon here. Used by 'watch'; not meant to be run by hand.");
         config.AddBranch("startup", branch =>
         {
             branch.SetDescription("Manage operating-system startup.");
