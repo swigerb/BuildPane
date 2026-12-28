@@ -108,7 +108,8 @@ jobs:
           - { rid: win-arm64, os: windows-11-arm }
           - { rid: linux-x64, os: ubuntu-latest }
           - { rid: linux-arm64, os: ubuntu-24.04-arm }
-          - { rid: osx-arm64, os: macos-latest }
+          # GitHub often has no Apple silicon Mac free, and everything after this job waits for all six archives.
+          - { rid: osx-arm64, os: "${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}" }
           - { rid: osx-x64, os: macos-15-intel }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -142,6 +143,8 @@ jobs:
             tar -czf "dist/buildpane-$VERSION-$RID.tar.gz" -C publish buildpane LICENSE THIRD-PARTY-NOTICES.txt
           fi
       - name: Smoke test the archived binary natively
+        # An Intel Mac cannot run it; assets-verify does on Apple silicon.
+        if: matrix.rid != 'osx-arm64' || runner.arch == 'ARM64'
         shell: pwsh
         env:
           RID: ${{ matrix.rid }}
@@ -170,7 +173,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest, "${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-latest' }}"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
