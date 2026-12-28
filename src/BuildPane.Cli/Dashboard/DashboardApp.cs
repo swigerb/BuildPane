@@ -192,7 +192,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         {
             try
             {
-                var jobs = await Task.Run(() => history!.QueryAsync(new() { Id = selected.Id, Limit = 1, IncludeExcerpt = true }, token), token);
+                var jobs = await Task.Run(() => history!.QueryAsync(new() { Id = selected.Id, Limit = 1, IncludeExcerpt = true, IncludeSteps = true }, token), token);
                 view.SetHistoryDetail(selected.Id, jobs.Count == 0 ? null : jobs[0], jobs.Count == 0 ? "No history is available for this run." : null);
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)

@@ -6,9 +6,9 @@ namespace BuildPane.Core.Abstractions;
 public interface IRunHistoryStore
 {
     /// <summary>
-    /// Inserts or replaces by <see cref="JobExecution.Id"/>. Free text must already be redacted. Steps are not stored.
+    /// Inserts or replaces by <see cref="JobExecution.Id"/>. Free text must already be redacted.
     /// A null <see cref="JobExecution.RunUrl"/>, <see cref="JobExecution.FailingStep"/> or
-    /// <see cref="JobExecution.LogExcerpt"/> keeps the stored value, because a job is saved again when its metadata arrives.
+    /// <see cref="JobExecution.LogExcerpt"/>, or a job without steps, keeps the stored value, because a job is saved again when its metadata arrives.
     /// </summary>
     Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default);
 

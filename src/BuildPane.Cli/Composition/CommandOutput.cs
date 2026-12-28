@@ -33,7 +33,7 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 
     internal void Json<T>(T value) => Writer.WriteLine(JsonSerializer.Serialize(value, typeof(T), CliJsonContext.Default));
 
-    internal void HistoryJson(IReadOnlyList<JobExecution> jobs) => Json(JsonOutput.History(jobs));
+    internal void HistoryJson(IReadOnlyList<JobExecution> jobs, bool steps = false) => Json(JsonOutput.History(jobs, steps));
 
     internal void StatusJson(StatusOutput status) => Json(JsonOutput.Status(status));
 
@@ -49,11 +49,12 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 /// <summary>The documents behind <c>--json</c>, which the MCP server returns as well.</summary>
 internal static class JsonOutput
 {
-    /// <summary>Stored runs have no steps, so leave out the property instead of showing an empty list.</summary>
-    internal static JsonArray History(IReadOnlyList<JobExecution> jobs)
+    /// <param name="steps">Whether they were asked for. A job without the property has none on record.</param>
+    internal static JsonArray History(IReadOnlyList<JobExecution> jobs, bool steps = false)
     {
         JsonArray json = JsonSerializer.SerializeToNode(jobs, CliJsonContext.Default.IReadOnlyListJobExecution)!.AsArray();
-        foreach (JsonNode? job in json) job?.AsObject().Remove("steps");
+        for (int index = 0; index < json.Count; index++)
+            if (!steps || jobs[index].Steps.Count == 0) json[index]?.AsObject().Remove("steps");
         return json;
     }
 

@@ -62,7 +62,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
-Stored runs omit `steps` from `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns`: step lists are live-only. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
+`buildpane history <run-id>` shows the steps of a run's jobs next to their average in up to 20 earlier runs of the same job, and marks the ones that took much longer: at least half as long again, and 10 seconds more. With `--json`, a job without `steps` ran before BuildPane recorded them. The lists in `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns` leave out `steps`. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
 
 BuildPane can notify you about jobs. All of it is off initially; turn it on under `notifications` in `config.json`, without a restart of the daemon:
 

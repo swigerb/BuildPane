@@ -189,7 +189,14 @@ public sealed class RunnerRemoveSettings : RunnerIdSettings
     public bool TokenStdin { get; init; }
 }
 
-public sealed class HistorySettings : OutputSettings
+public sealed class HistoryRunSettings : HistorySettings
+{
+    [CommandArgument(0, "[run-id]")]
+    [Description("GitHub workflow run ID; shows its jobs with their steps.")]
+    public string? RunId { get; init; }
+}
+
+public class HistorySettings : OutputSettings
 {
     [CommandOption("--limit")]
     [Description("Maximum newest matching runs (history: 50; stats: all by default).")]

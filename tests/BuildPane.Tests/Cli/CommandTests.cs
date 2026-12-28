@@ -145,6 +145,37 @@ public sealed partial class CommandTests
     }
 
     [Fact]
+    public async Task History_of_one_run_shows_steps_next_to_their_average()
+    {
+        using var setup = new Setup();
+        setup.Console.Width(160);
+        DateTimeOffset now = new(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        setup.History.Jobs = [
+            new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "one", StartedAt = now, CompletedAt = now.AddSeconds(95), RunId = 42, Result = JobResult.Succeeded, Steps = [
+                new(1, "compile", StepStatus.Succeeded, now, now.AddSeconds(90)) { Average = TimeSpan.FromSeconds(30), Slower = true }, new(2, "sign [x]", StepStatus.Skipped, now, now)] },
+            new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "old", StartedAt = now, RunId = 42, Result = JobResult.Failed }];
+        Assert.Equal(0, await RunAsync(setup, "history", "42"));
+        Assert.Equal((42, true), (setup.History.Query!.RunId, setup.History.Query.IncludeSteps));
+        Assert.Contains("Slower than usual", setup.Console.Output);
+        Assert.Contains("90s", setup.Console.Output);
+        Assert.Contains("30s", setup.Console.Output);
+        Assert.Contains("sign [x]", setup.Console.Output);
+        Assert.Contains("Steps were not recorded", setup.Console.Output);
+
+        int offset = setup.Console.Output.Length;
+        Assert.Equal(0, await RunAsync(setup, "history", "42", "--json"));
+        using var json = JsonDocument.Parse(setup.Console.Output[offset..]);
+        JsonElement step = json.RootElement[0].GetProperty("steps")[0];
+        Assert.Equal(("compile", "00:00:30", true), (step.GetProperty("name").GetString(), step.GetProperty("average").GetString(), step.GetProperty("slower").GetBoolean()));
+        Assert.False(json.RootElement[1].TryGetProperty("steps", out _));
+
+        Assert.Equal(1, await RunAsync(setup, "history", "nonsense"));
+        setup.History.Jobs = [];
+        Assert.Equal(0, await RunAsync(setup, "history", "7"));
+        Assert.Contains("No matching runs found", setup.Console.Output);
+    }
+
+    [Fact]
     public async Task Status_json_omits_recent_steps_but_preserves_empty_and_populated_live_current_job_steps()
     {
         using var setup = new Setup();

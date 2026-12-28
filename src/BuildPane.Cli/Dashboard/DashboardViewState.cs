@@ -205,7 +205,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     {
         if (HistorySelection is not null)
         {
-            int count = HistoryDetail?.LogExcerpt?.Split('\n').Length ?? 0;
+            int count = HistoryDetail is null ? 0 : Panes.HistoryPane.Body(HistoryDetail).Count;
             HistoryOffset = Math.Clamp(HistoryOffset + delta, 0, Math.Max(0, count - 1));
             return;
         }

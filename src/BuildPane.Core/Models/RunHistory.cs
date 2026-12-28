@@ -14,6 +14,9 @@ public sealed record RunHistoryQuery
     /// <summary>Also read <see cref="JobExecution.LogExcerpt"/>, which is too large to load for every list.</summary>
     public bool IncludeExcerpt { get; init; }
 
+    /// <summary>Also read <see cref="JobExecution.Steps"/> and compare them with earlier runs of the same job.</summary>
+    public bool IncludeSteps { get; init; }
+
     /// <summary>Maximum number of newest matching runs to return or summarize.</summary>
     public int Limit { get; init; } = 50;
 }

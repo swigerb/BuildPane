@@ -39,6 +39,10 @@ internal static class CommandHelpers
         value is null ? fallback : Enum.TryParse(value, true, out T result) && Enum.IsDefined(result) ? result
             : throw new BuildPaneException($"Invalid value '{value}'. Expected {string.Join(", ", Enum.GetNames<T>())}.");
 
+    internal static long RunId(string text) =>
+        long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long id) && id > 0 ? id
+            : throw new BuildPaneException("Run ID must be a positive GitHub workflow run ID.");
+
     internal static string Duration(TimeSpan duration) => FormattableString.Invariant($"{duration.TotalSeconds:0.#}s");
 
     internal static string? Clean(string? value) => value is null ? null : Dashboard.Panes.PaneContent.Clean(value);

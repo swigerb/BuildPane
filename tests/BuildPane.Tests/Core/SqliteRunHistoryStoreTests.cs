@@ -37,7 +37,7 @@ public sealed class SqliteRunHistoryStoreTests
             {
                 await connection.OpenAsync(TestContext.Current.CancellationToken);
                 await using SqliteCommand command = connection.CreateCommand();
-                command.CommandText = "PRAGMA user_version=3";
+                command.CommandText = "PRAGMA user_version=4";
                 await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
             }
             using var store = new SqliteRunHistoryStore(paths);
@@ -67,7 +67,7 @@ public sealed class SqliteRunHistoryStoreTests
             await connection.OpenAsync(TestContext.Current.CancellationToken);
             await using SqliteCommand command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version";
-            Assert.Equal(2L, await command.ExecuteScalarAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(3L, await command.ExecuteScalarAsync(TestContext.Current.CancellationToken));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

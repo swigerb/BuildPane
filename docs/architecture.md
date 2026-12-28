@@ -343,10 +343,11 @@ Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in eve
 | --- | --- |
 | 1 | runs |
 | 2 | failing step, run URL and log excerpt; index on the run ID |
+| 3 | steps, in a table of their own |
 
-A job is saved several times as its metadata arrives. The columns of version 2 keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
+A job is saved several times as its metadata arrives. The columns of version 2 and the steps keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
 
-Steps are live-only and are not stored in history. CLI JSON omits `steps` from `history`, `logs` and `status`'s `snapshot.recentRuns`; it remains present for live `currentJob` and `lastJob` values, even when empty. The daemon wire format keeps its existing step field for compatibility.
+Steps are saved with the job: number, name, result, start and end. Names are redacted before that. They are read only for `RunHistoryQuery.IncludeSteps`, which the run details in the dashboard and `buildpane history <run-id>` use, and are deleted with their job. The store compares each step with the same step in up to 20 earlier runs of the job that have steps. Steps match by name, and by order among steps of the same name, because their numbers move when a workflow changes. Only successful steps count for the average. A step is marked as slower when it took at least 1.5 times the average and 10 seconds more. Lists in the CLI's JSON leave out `steps`; it remains present for live `currentJob` and `lastJob` values, even when empty.
 
 Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
 

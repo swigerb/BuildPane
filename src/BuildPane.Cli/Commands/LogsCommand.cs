@@ -14,9 +14,7 @@ public sealed class LogsCommand(CommandOutput output, IRunHistoryStore history) 
         long? run = null;
         if (settings.RunId is not null)
         {
-            if (!long.TryParse(settings.RunId, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) || parsed <= 0)
-                throw new BuildPaneException("Run ID must be a positive GitHub workflow run ID.");
-            run = parsed;
+            run = CommandHelpers.RunId(settings.RunId);
         }
         var jobs = await history.QueryAsync(settings.LastFailed
             ? new() { Result = JobResult.Failed, Limit = 1, IncludeExcerpt = true }
