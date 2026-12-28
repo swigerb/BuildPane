@@ -67,6 +67,29 @@ public sealed class RunnerFleetChangeTests
     }
 
     [Fact]
+    public async Task Resuming_or_restarting_a_paused_runner_during_a_shutdown_does_not_start_it()
+    {
+        await using var home = await Home.StartAsync("a");
+        await home.SaveAsync(home.Profile("a"), home.Profile("b") with { Paused = true });
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Paused);
+        Child busy = home.Listeners.Only("a");
+        busy.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+
+        Task stop = home.Fleet.StopAsync(StopMode.Drain, Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Draining);
+        Assert.True(await home.Fleet.SetPausedAsync("b", false, Token));
+        await home.Fleet.RestartAsync("b", Token);
+        Assert.False(stop.IsCompleted);
+
+        busy.Publish("Job build completed with result: Succeeded");
+        await stop;
+        Assert.Empty(home.Listeners.Of("b"));
+        BuildPaneConfig saved = await home.Config.LoadAsync(Token);
+        Assert.False(saved.Runners.Single(runner => runner.Id == "b").Paused);
+    }
+
+    [Fact]
     public async Task Paused_runners_can_be_added_and_removed()
     {
         await using var home = await Home.StartAsync("a");
