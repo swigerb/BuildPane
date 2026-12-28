@@ -75,7 +75,7 @@ public sealed record JobExecution
     /// </summary>
     public TimeSpan? AverageDuration { get; init; }
 
-    /// <summary>Live only; not stored in history.</summary>
+    /// <summary>History queries return them only for <see cref="RunHistoryQuery.IncludeSteps"/>; then empty means that they were not recorded.</summary>
     public IReadOnlyList<JobStep> Steps { get; init; } = [];
 
     public TimeSpan ElapsedAt(DateTimeOffset now)
@@ -102,7 +102,14 @@ public sealed record JobStep(
     string Name,
     StepStatus Status,
     DateTimeOffset StartedAt,
-    DateTimeOffset? CompletedAt = null);
+    DateTimeOffset? CompletedAt = null)
+{
+    /// <summary>From history only: how long this step took in recent earlier runs of the job, when known.</summary>
+    public TimeSpan? Average { get; init; }
+
+    /// <summary>From history only: whether the step took much longer than <see cref="Average"/>. Null when there is nothing to compare.</summary>
+    public bool? Slower { get; init; }
+}
 
 /// <summary>What a job would have used on a GitHub-hosted runner.</summary>
 /// <param name="BillableMinutes">Duration rounded up to a whole minute; 0 when nothing would have been billed.</param>

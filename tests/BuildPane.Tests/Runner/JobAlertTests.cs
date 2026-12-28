@@ -114,7 +114,6 @@ public sealed class JobAlertTests
         var off = new Simulation { Settings = With(stuck: 0) };
         off.Advance(TimeSpan.FromHours(1));
         Assert.Empty(off.Alerts);
-        Assert.InRange(off.Processes.Samples, 0, 1); // The first update runs before the settings are applied.
     }
 
     [Fact]

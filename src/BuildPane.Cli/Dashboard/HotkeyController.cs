@@ -36,6 +36,10 @@ public sealed class HotkeyController(IKeyReader keys)
                 return new DashboardCommand(DashboardCommandKind.CancelJob, request.RunnerId, JobId: request.JobId);
             }
         }
+        bool closed = view.SyncProcesses(snapshot);
+        // A key that was meant for the processes must not act on something else.
+        if (closed && (key.Key is ConsoleKey.Escape or ConsoleKey.UpArrow or ConsoleKey.DownArrow or ConsoleKey.PageUp or ConsoleKey.PageDown || char.ToUpperInvariant(key.KeyChar) is 'Y' or 'N' or 'K' or 'T')) return null;
+        if (view.Processes.Target is { } shown && HandleProcesses(key, shown, view, out DashboardCommand? end)) return end;
         if (key.Key == ConsoleKey.Tab || key.KeyChar == '\t')
         {
             view.MoveTab(key.Modifiers.HasFlag(ConsoleModifiers.Shift) ? -1 : 1);
@@ -126,6 +130,16 @@ public sealed class HotkeyController(IKeyReader keys)
             case '?':
                 view.ToggleHelp();
                 return null;
+            case 'T':
+                RunnerState? running = view.FocusedRunner(snapshot);
+                if (view.HistoryOpen || view.Tab == DashboardTab.Builds) return null;
+                if (running?.CurrentJob is not { CompletedAt: null } active) view.SetNotice("The runner has no active job.");
+                else
+                {
+                    if (view.HelpOpen) view.ToggleHelp();
+                    view.Processes.Open(running, active);
+                }
+                return null;
             case 'R':
                 RunnerState? runner = view.FocusedRunner(snapshot);
                 if (snapshot.Runners.Count > 1 && view.LogRunner(snapshot) is null)
@@ -177,6 +191,42 @@ public sealed class HotkeyController(IKeyReader keys)
                 return null;
             default:
                 return null;
+        }
+    }
+
+    private static bool HandleProcesses(ConsoleKeyInfo key, (string RunnerId, Guid JobId) target, DashboardViewState view, out DashboardCommand? command)
+    {
+        ProcessesViewState processes = view.Processes;
+        char letter = char.ToUpperInvariant(key.KeyChar);
+        command = null;
+        if (processes.Confirming is { } asked)
+        {
+            // Only Y acts. Other keys withdraw the question, then do what they always do.
+            bool visible = processes.Visible;
+            processes.ClearConfirmation();
+            if (letter == 'Y')
+            {
+                if (!visible) return true;
+                view.SetNotice($"Ending {asked.Name}.");
+                command = new(DashboardCommandKind.EndProcess, target.RunnerId, JobId: target.JobId, Process: asked.Reference);
+                return true;
+            }
+            if (key.Key == ConsoleKey.Escape || letter == 'N') return true;
+        }
+        switch (key.Key)
+        {
+            case ConsoleKey.Escape: if (view.HelpOpen) view.ToggleHelp(); else processes.Close(); return true;
+            case ConsoleKey.UpArrow: processes.Move(-1); return true;
+            case ConsoleKey.DownArrow: processes.Move(1); return true;
+            case ConsoleKey.PageUp: processes.Move(-8); return true;
+            case ConsoleKey.PageDown: processes.Move(8); return true;
+            case ConsoleKey.Enter: return true;
+        }
+        switch (letter)
+        {
+            case 'T': processes.Close(); return true;
+            case 'K': processes.Ask(); return true;
+            default: return false;
         }
     }
 

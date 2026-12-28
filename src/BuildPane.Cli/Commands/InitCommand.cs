@@ -12,7 +12,7 @@ public sealed class InitCommand(CommandOutput outputService, IRunnerManager mana
         StartupMode? mode = settings.Startup is null ? null : CommandHelpers.Parse<StartupMode>(settings.Startup, StartupMode.Background);
         if (mode is { } requested && !startup.SupportedModes.Contains(requested))
             throw new BuildPaneException($"Startup mode '{requested.ToString().ToLowerInvariant()}' is not supported on this platform. Supported modes: {string.Join(", ", startup.SupportedModes.Select(value => value.ToString().ToLowerInvariant()))}.");
-        var request = await RegistrationInput.RequestAsync(Output, settings, github, paths, config, true, cancellationToken);
+        var request = await RegistrationInput.RequestAsync(Output, settings, settings.Target, github, paths, config, true, cancellationToken);
         var result = await RegistrationInput.ProgressAsync(Output, progress => manager.AddAsync(request, progress, cancellationToken));
         Output.Line($"Added {result.Profile.Name} ({result.Profile.Id}), runner {result.RunnerVersion}.");
         if (result.Hooks.Message is not null) Output.ErrorLine(result.Hooks.Message);

@@ -13,10 +13,10 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
 
     public async Task<CleanResult> CleanAsync(CleanOptions options, CancellationToken cancellationToken = default)
     {
-        if (options.OlderThanDays < 0) throw new BuildPaneException("--older-than must be zero or greater.");
+        if (options.OlderThanDays < 0) throw new BuildPaneException("--older-than must be zero or greater.") { Code = ErrorCodes.InvalidArgument };
         var configuration = await config.LoadAsync(cancellationToken);
         var profiles = configuration.Runners.Where(profile => options.RunnerId is null || profile.Id == options.RunnerId).ToArray();
-        if (options.RunnerId is not null && profiles.Length == 0) throw new BuildPaneException("Unknown runner.");
+        if (options.RunnerId is not null && profiles.Length == 0) throw new BuildPaneException("Unknown runner.") { Code = ErrorCodes.NotFound };
         DateTimeOffset now = time.GetUtcNow();
         DateTimeOffset cutoff = options.OlderThanDays >= (now - DateTimeOffset.MinValue).Days ? DateTimeOffset.MinValue : now.AddDays(-options.OlderThanDays);
         var removed = new List<CleanItem>();

@@ -443,6 +443,37 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Steps_that_end_after_the_job_result_are_saved()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var child = new Child(0, ["Running job: build"], hold: true);
+            var tail = new ChannelTailer();
+            var redactor = new SecretRedactor();
+            redactor.AddSecret("hidden-value");
+            var services = Services(paths) with { Processes = new Processes(child), Tailer = tail, Redactor = redactor, Log = new LogHub(redactor, TimeProvider.System) };
+            await using var supervisor = new RunnerSupervisor(profile, new(), services);
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.CurrentJob is not null);
+            tail.Publish(new StepStartedSignal(null, 1, "test hidden-value"));
+            await UntilAsync(() => supervisor.State.CurrentJob?.Steps.Count == 1);
+            child.Publish("Job build completed with result: Succeeded");
+            await UntilAsync(() => supervisor.State.LastJob?.Result == JobResult.Succeeded);
+            tail.Publish(new StepCompletedSignal(null, 1, "test hidden-value", StepStatus.Succeeded));
+            await UntilAsync(async () => (await services.History.QueryAsync(new() { IncludeSteps = true }, TestContext.Current.CancellationToken)).SingleOrDefault()?.Steps.SingleOrDefault()?.Status == StepStatus.Succeeded);
+            JobExecution saved = Assert.Single(await services.History.QueryAsync(new() { IncludeSteps = true, IncludeExcerpt = true }, TestContext.Current.CancellationToken));
+            Assert.Equal("test ***", Assert.Single(saved.Steps).Name);
+            Assert.Null(saved.LogExcerpt);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Failed_job_persists_redacted_late_diagnostics_step_and_live_run_url()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));

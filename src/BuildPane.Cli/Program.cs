@@ -8,7 +8,7 @@ var services = new ServiceCollection().AddBuildPane();
 using var signals = new ShutdownSignals();
 services.AddSingleton(signals);
 var app = new CommandApp<WatchCommand>(new TypeRegistrar(services));
-app.Configure(CommandConfiguration.Configure);
+app.Configure(config => CommandConfiguration.Configure(config, args));
 
 using var cancellation = new CancellationTokenSource();
 void Terminate(PosixSignalContext context) { context.Cancel = true; try { cancellation.Cancel(); } finally { signals.Force(); } }

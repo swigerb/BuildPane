@@ -3,11 +3,31 @@ using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public class OutputSettings : CommandSettings
+/// <summary>Options that every command has.</summary>
+public class GlobalSettings : CommandSettings
+{
+    [CommandOption("--no-input")]
+    [Description("Never ask; fail and name the option that supplies the answer.")]
+    public bool NoInput { get; init; }
+}
+
+public interface IJsonSettings
+{
+    bool Json { get; }
+}
+
+public class OutputSettings : GlobalSettings, IJsonSettings
 {
     [CommandOption("--json")]
     [Description("Write clean JSON to standard output.")]
     public bool Json { get; init; }
+}
+
+public sealed class DoctorSettings : OutputSettings
+{
+    [CommandOption("--test-notification")]
+    [Description("Also send a desktop notification.")]
+    public bool TestNotification { get; init; }
 }
 
 public sealed class BuildsSettings : OutputSettings
@@ -36,6 +56,13 @@ public class WatchSettings : OutputSettings
     public bool Notify { get; init; }
 }
 
+public sealed class DashboardSettings : WatchSettings
+{
+    [CommandOption("--skill")]
+    [Description("Print a short guide for AI agents that use this command line, and exit.")]
+    public bool Skill { get; init; }
+}
+
 public sealed class StartSettings : WatchSettings
 {
     [CommandOption("--watch")]
@@ -43,7 +70,7 @@ public sealed class StartSettings : WatchSettings
     public bool Watch { get; init; }
 }
 
-public sealed class StopSettings : CommandSettings
+public sealed class StopSettings : GlobalSettings
 {
     [CommandOption("--force")]
     [Description("Cancel active jobs instead of draining them.")]
@@ -69,15 +96,11 @@ public sealed class CleanSettings : OutputSettings
     public bool DryRun { get; init; }
 }
 
-public class AddSettings : CommandSettings
+public abstract class RegistrationSettings : GlobalSettings
 {
     [CommandOption("--name")]
     [Description("Runner name.")]
     public string? Name { get; init; }
-
-    [CommandOption("--repo|--repository|--target")]
-    [Description("Repository (owner/repo) or organization.")]
-    public string? Target { get; init; }
 
     [CommandOption("--scope")]
     [Description("Repository or organization.")]
@@ -124,14 +147,44 @@ public class AddSettings : CommandSettings
     public bool TokenStdin { get; init; }
 }
 
-public sealed class InitSettings : AddSettings
+public sealed class AddSettings : RegistrationSettings, IJsonSettings
 {
+    [CommandOption("--json")]
+    [Description("Write clean JSON to standard output.")]
+    public bool Json { get; init; }
+
+    [CommandOption("--repo|--repository|--target")]
+    [Description("Repository (owner/repo) or organization. Repeat it to add a runner for each one.")]
+    public string[] Targets { get; init; } = [];
+
+    [CommandOption("--count")]
+    [Description("How many runners to add for each target, with numbered names (default: 1).")]
+    public int Count { get; init; } = 1;
+}
+
+public sealed class DiscoverSettings : OutputSettings
+{
+    [CommandOption("--limit")]
+    [Description("How many repositories to check, those with the newest pushes first (default: 200).")]
+    public int Limit { get; init; } = 200;
+
+    [CommandOption("--url|--github-url")]
+    [Description("GitHub URL (defaults to https://github.com).")]
+    public string GitHubUrl { get; init; } = "https://github.com";
+}
+
+public sealed class InitSettings : RegistrationSettings
+{
+    [CommandOption("--repo|--repository|--target")]
+    [Description("Repository (owner/repo) or organization.")]
+    public string? Target { get; init; }
+
     [CommandOption("--startup|--startup-mode")]
     [Description("Optional startup mode: background, or interactive on Windows.")]
     public string? Startup { get; init; }
 }
 
-public class RunnerIdSettings : CommandSettings
+public class RunnerIdSettings : OutputSettings
 {
     [CommandArgument(0, "<runner>")]
     [Description("Configured runner id.")]
@@ -160,7 +213,14 @@ public sealed class RunnerRemoveSettings : RunnerIdSettings
     public bool TokenStdin { get; init; }
 }
 
-public sealed class HistorySettings : OutputSettings
+public sealed class HistoryRunSettings : HistorySettings
+{
+    [CommandArgument(0, "[run-id]")]
+    [Description("GitHub workflow run ID; shows its jobs with their steps.")]
+    public string? RunId { get; init; }
+}
+
+public class HistorySettings : OutputSettings
 {
     [CommandOption("--limit")]
     [Description("Maximum newest matching runs (history: 50; stats: all by default).")]
@@ -190,14 +250,14 @@ public sealed class LogsSettings : OutputSettings
     public bool LastFailed { get; init; }
 }
 
-public sealed class RerunSettings : CommandSettings
+public sealed class RerunSettings : OutputSettings
 {
     [CommandArgument(0, "<run-id>")]
     [Description("GitHub workflow run ID.")]
     public required string RunId { get; init; }
 }
 
-public sealed class StartupEnableSettings : CommandSettings
+public sealed class StartupEnableSettings : GlobalSettings
 {
     [CommandOption("--mode")]
     [Description("interactive or background.")]

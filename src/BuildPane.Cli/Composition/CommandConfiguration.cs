@@ -1,19 +1,24 @@
 using BuildPane.Cli.Commands;
 using BuildPane.Core.Models;
+using BuildPane.Core.Redaction;
 using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Composition;
 
 public static class CommandConfiguration
 {
-    public static void Configure(IConfigurator config)
+    public static void Configure(IConfigurator config) => Configure(config, []);
+
+    /// <param name="arguments">The command line, to report a mistake in it as JSON when it asks for JSON.</param>
+    public static void Configure(IConfigurator config, IReadOnlyList<string> arguments)
     {
         config.SetApplicationName("buildpane");
         config.SetApplicationVersion(ApplicationVersion.Value);
         config.UseStrictParsing();
         config.SetExceptionHandler((error, _) =>
         {
-            try { Console.Error.WriteLine(error.Message); }
+            string message = new SecretRedactor().Redact(error.Message);
+            try { Console.Error.WriteLine(arguments.Contains("--json") ? CommandOutput.FailureJson(error is CommandAppException ? ErrorCodes.InvalidArgument : ErrorCodes.Unexpected, message) : message); }
             catch (IOException) { }
             return 1;
         });
@@ -24,6 +29,7 @@ public static class CommandConfiguration
         {
             branch.SetDescription("Manage configured runners.");
             branch.AddCommand<RunnerAddCommand>("add").WithDescription("Download and register a new GitHub Actions runner.");
+            branch.AddCommand<RunnerDiscoverCommand>("discover").WithDescription("Find repositories whose workflows use self-hosted runners.");
             branch.AddCommand<RunnerImportCommand>("import").WithDescription("Take over a runner that is already installed and registered.");
             branch.AddCommand<RunnerListCommand>("list").WithDescription("List configured runners and their registration targets.");
             branch.AddCommand<RunnerRemoveCommand>("remove").WithDescription("Unregister and remove a configured runner.");

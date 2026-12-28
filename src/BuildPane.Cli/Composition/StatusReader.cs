@@ -21,7 +21,7 @@ public sealed class StatusReader(IConfigStore config, IRunnerBridge bridge, IHos
         var configuration = await config.LoadAsync(cancellationToken);
         var connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (connection.Status is not (BridgeConnectStatus.Connected or BridgeConnectStatus.NotRunning))
-            throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.");
+            throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.") { Code = ErrorCodes.Daemon };
         await using IDashboardSource? source = connection.Source;
         var snapshot = source?.Current;
         if (snapshot?.Host is not { } currentHost || currentHost.CpuPercent is null || currentHost.Disks.Count == 0)

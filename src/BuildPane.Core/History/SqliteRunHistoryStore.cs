@@ -8,7 +8,15 @@ namespace BuildPane.Core.History;
 
 public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, IDisposable
 {
-    private const int SchemaVersion = 2;
+    private const int SchemaVersion = 3;
+
+    /// <summary>How many earlier runs a step is compared with.</summary>
+    internal const int ComparedRuns = 20;
+
+    /// <summary>A step took much longer when it is over both: half as long again as usual, and by enough seconds to matter.</summary>
+    internal const double SlowerFactor = 1.5;
+    internal static readonly TimeSpan SlowerBy = TimeSpan.FromSeconds(10);
+
     private const int SqliteBusy = 5, SqliteLocked = 6;
     private const string Columns = "id,runner,name,started,completed,result,repository,workflow,jobkey,runid,runnumber,branch,sha,actor,visibility,billable,equivalent,failingstep,runurl";
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -20,7 +28,9 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
     {
         ArgumentNullException.ThrowIfNull(job);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         await using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO runs (id, runner, name, started, completed, result, repository, workflow, jobkey, runid, runnumber, branch, sha, actor, visibility, billable, equivalent, failingstep, runurl, excerpt)
             VALUES ($id,$runner,$name,$started,$completed,$result,$repository,$workflow,$jobkey,$runid,$runnumber,$branch,$sha,$actor,$visibility,$billable,$equivalent,$failingstep,$runurl,$excerpt)
@@ -50,6 +60,30 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         command.Parameters.AddWithValue("$runurl", (object?)job.RunUrl ?? DBNull.Value);
         command.Parameters.AddWithValue("$excerpt", (object?)job.LogExcerpt ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(cancellationToken);
+        if (job.Steps.Count > 0) await SaveStepsAsync(connection, transaction, job, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static async Task SaveStepsAsync(SqliteConnection connection, SqliteTransaction transaction, JobExecution job, CancellationToken cancellationToken)
+    {
+        await using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM steps WHERE job = $job";
+        command.Parameters.AddWithValue("$job", job.Id.ToString("D"));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        command.CommandText = "INSERT OR REPLACE INTO steps (job, number, name, status, started, completed) VALUES ($job,$number,$name,$status,$started,$completed)";
+        SqliteParameter number = command.Parameters.Add("$number", SqliteType.Integer), name = command.Parameters.Add("$name", SqliteType.Text), status = command.Parameters.Add("$status", SqliteType.Integer),
+            started = command.Parameters.Add("$started", SqliteType.Integer), completed = command.Parameters.Add("$completed", SqliteType.Integer);
+        foreach (JobStep step in job.Steps)
+        {
+            number.Value = step.Number;
+            name.Value = step.Name;
+            // Nothing runs any more once the job has ended; the log just did not say how the step did.
+            status.Value = (int)(job.CompletedAt is not null && step.Status == StepStatus.Running ? StepStatus.Unknown : step.Status);
+            started.Value = step.StartedAt.UtcTicks;
+            completed.Value = (object?)step.CompletedAt?.UtcTicks ?? DBNull.Value;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     public async Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
@@ -62,7 +96,61 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         List<JobExecution> jobs = [];
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) jobs.Add(Read(reader));
+        if (query.IncludeSteps)
+            for (int index = 0; index < jobs.Count; index++) jobs[index] = jobs[index] with { Steps = await ReadStepsAsync(connection, jobs[index], cancellationToken) };
         return jobs;
+    }
+
+    private static async Task<IReadOnlyList<JobStep>> ReadStepsAsync(SqliteConnection connection, JobExecution job, CancellationToken cancellationToken)
+    {
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT number, name, status, started, completed FROM steps WHERE job = $job ORDER BY number";
+        command.Parameters.AddWithValue("$job", job.Id.ToString("D"));
+        List<JobStep> steps = [];
+        await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
+            while (await reader.ReadAsync(cancellationToken))
+                steps.Add(new(reader.GetInt32(0), reader.GetString(1), (StepStatus)reader.GetInt32(2), new(reader.GetInt64(3), TimeSpan.Zero), reader.IsDBNull(4) ? null : new DateTimeOffset(reader.GetInt64(4), TimeSpan.Zero)));
+        if (steps.Count == 0 || job.Repository is null || job.Workflow is null || job.JobKey is null) return steps;
+
+        // Matrix jobs share a key but not a name, and can take very different times.
+        command.CommandText = """
+            SELECT steps.job, steps.name, steps.status, steps.started, steps.completed FROM steps JOIN
+            (SELECT id FROM runs WHERE repository = $repository COLLATE NOCASE AND workflow = $workflow AND jobkey = $jobkey AND name = $name AND id <> $job
+             AND started <= $started AND EXISTS (SELECT 1 FROM steps WHERE job = id) ORDER BY started DESC, id DESC LIMIT $limit) AS earlier
+            ON steps.job = earlier.id ORDER BY steps.job, steps.number
+            """;
+        command.Parameters.AddWithValue("$repository", job.Repository);
+        command.Parameters.AddWithValue("$workflow", job.Workflow);
+        command.Parameters.AddWithValue("$jobkey", job.JobKey);
+        command.Parameters.AddWithValue("$name", job.JobName);
+        command.Parameters.AddWithValue("$started", job.StartedAt.UtcTicks);
+        command.Parameters.AddWithValue("$limit", ComparedRuns);
+        // The number changes when a step is added before it, so steps match by name, and by order among those of the same name.
+        Dictionary<(string Name, int Occurrence), List<long>> earlier = [];
+        await using (SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            string? current = null;
+            Dictionary<string, int> seen = new(StringComparer.Ordinal);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                if (reader.GetString(0) != current) { current = reader.GetString(0); seen.Clear(); }
+                string name = reader.GetString(1);
+                (string, int) key = (name, seen[name] = seen.GetValueOrDefault(name) + 1);
+                // A step that failed or was canceled says little about how long it takes.
+                if ((StepStatus)reader.GetInt32(2) != StepStatus.Succeeded || reader.IsDBNull(4)) continue;
+                if (!earlier.TryGetValue(key, out List<long>? times)) earlier[key] = times = [];
+                times.Add(Math.Max(0, reader.GetInt64(4) - reader.GetInt64(3)));
+            }
+        }
+        Dictionary<string, int> counts = new(StringComparer.Ordinal);
+        return [.. steps.Select(step =>
+        {
+            int occurrence = counts[step.Name] = counts.GetValueOrDefault(step.Name) + 1;
+            if (!earlier.TryGetValue((step.Name, occurrence), out List<long>? times)) return step;
+            TimeSpan average = TimeSpan.FromTicks((long)times.Average());
+            TimeSpan? took = step.Status is StepStatus.Skipped ? null : step.CompletedAt - step.StartedAt;
+            return step with { Average = average, Slower = took is null ? null : took > average * SlowerFactor && took - average >= SlowerBy };
+        })];
     }
 
     public async Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
@@ -115,10 +203,16 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
     public async Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default)
     {
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
+        await using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM runs WHERE started < $older";
+        command.Transaction = transaction;
         command.Parameters.AddWithValue("$older", olderThan.UtcTicks);
-        return await command.ExecuteNonQueryAsync(cancellationToken);
+        command.CommandText = "DELETE FROM steps WHERE job IN (SELECT id FROM runs WHERE started < $older)";
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        command.CommandText = "DELETE FROM runs WHERE started < $older";
+        int deleted = await command.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return deleted;
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
@@ -215,6 +309,15 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
                 ALTER TABLE runs ADD COLUMN excerpt TEXT;
                 CREATE INDEX runs_runid ON runs(runid);
                 PRAGMA user_version=2;
+                """;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        if (version < 3)
+        {
+            command.CommandText = """
+                CREATE TABLE steps (job TEXT NOT NULL, number INTEGER NOT NULL, name TEXT NOT NULL, status INTEGER NOT NULL,
+                started INTEGER NOT NULL, completed INTEGER, PRIMARY KEY (job, number)) WITHOUT ROWID;
+                PRAGMA user_version=3;
                 """;
             await command.ExecuteNonQueryAsync(cancellationToken);
         }

@@ -26,12 +26,12 @@ public sealed record RegistrationTarget(RunnerScope Scope, string Target, string
     {
         ArgumentNullException.ThrowIfNull(url);
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme is not ("https" or "http") || uri.UserInfo.Length != 0)
-            throw new BuildPaneException("The registration address must be a repository or organization URL, such as https://github.com/owner/repo.");
+            throw new BuildPaneException("The registration address must be a repository or organization URL, such as https://github.com/owner/repo.") { Code = ErrorCodes.InvalidArgument };
         string[] parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 2 && parts[0].Equals("enterprises", StringComparison.OrdinalIgnoreCase))
             throw new BuildPaneException("Enterprise runners are not supported; only repository and organization runners are.");
         if (parts.Length is not (1 or 2))
-            throw new BuildPaneException("The registration address must be a repository or organization URL, such as https://github.com/owner/repo.");
+            throw new BuildPaneException("The registration address must be a repository or organization URL, such as https://github.com/owner/repo.") { Code = ErrorCodes.InvalidArgument };
         return new(parts.Length == 2 ? RunnerScope.Repository : RunnerScope.Organization, string.Join('/', parts), uri.GetLeftPart(UriPartial.Authority));
     }
 }

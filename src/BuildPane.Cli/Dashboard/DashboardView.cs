@@ -17,6 +17,7 @@ public static class DashboardView
         view.SyncHistory(snapshot);
         view.SyncCancel(snapshot);
         view.SyncRunners(snapshot);
+        view.SyncProcesses(snapshot);
         int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
         view.CancelVisible = height >= 3;
         int footerHeight = height > headerHeight ? 1 : 0;
@@ -28,9 +29,10 @@ public static class DashboardView
                 : Math.Min(Math.Clamp(height / 2, 8, 17), remaining - 5)
             : remaining >= 4 ? 3 : 0;
         if (view.HelpOpen && remaining >= 9) logHeight = Math.Clamp(remaining - HelpPane.FullHeight, 3, logHeight);
-        else if (view.Tab is DashboardTab.Runners or DashboardTab.Builds && remaining >= 9) logHeight = Math.Min(logHeight, Math.Max(3, remaining / 3));
+        else if ((view.Tab is DashboardTab.Runners or DashboardTab.Builds || view.Processes.Target is not null) && remaining >= 9) logHeight = Math.Min(logHeight, Math.Max(3, remaining / 3));
         int mainHeight = remaining - logHeight;
         view.Builds.Visible = mainHeight > 0;
+        view.Processes.Visible = mainHeight >= 2 && !view.HelpOpen && view.Processes.Target is not null;
         var root = new Layout("root");
         var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width, view.VisibleNotice)).Size(headerHeight) };
         if (tabHeight > 0) rows.Add(new Layout("tabs", TabBar.Render(snapshot, view.Tab, width)).Size(tabHeight));
@@ -44,6 +46,10 @@ public static class DashboardView
             else if (view.HistoryOpen)
             {
                 main.Update(HistoryPane.Render(snapshot, view, mainHeight, width));
+            }
+            else if (view.Processes.Target is not null)
+            {
+                main.Update(ProcessesPane.Render(view.Processes, mainHeight, width, now));
             }
             else if (view.Tab == DashboardTab.Runners)
             {

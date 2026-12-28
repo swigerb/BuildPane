@@ -14,6 +14,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly IConfigStore? configStore;
     private readonly TimeProvider time;
     private readonly JobWatch? watch;
+    private readonly JobProcesses? jobProcesses;
     private readonly RunnerReleaseCache? releaseCache;
     private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DashboardSnapshot current;
@@ -33,22 +34,23 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly Dictionary<Guid, (string Repository, string Workflow, string Key, TimeSpan? Average)> jobAverages = [];
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null)
-        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes) { }
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null)
+        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes, jobProcesses) { }
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes)
-        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes) { }
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses)
+        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes, jobProcesses) { }
 
     public static LocalDashboardSource FromConfigStore(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null)
-        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes);
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null)
+        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes, jobProcesses);
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig? config, IConfigStore? configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes)
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses)
     {
         this.fleet = fleet; this.metrics = metrics; this.history = history; this.log = log;
         this.config = config; this.configStore = configStore; this.time = time;
+        this.jobProcesses = jobProcesses;
         watch = processes is null ? null : new(processes);
         if (downloader is not null && paths is not null) releaseCache = new(downloader, paths, time);
         current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
@@ -57,6 +59,19 @@ public sealed class LocalDashboardSource : IDashboardSource
     public DashboardMode Mode => DashboardMode.Local;
     public DashboardSnapshot Current => Volatile.Read(ref current);
     public Task<string?> Completion => completion.Task;
+    /// <summary>See <see cref="DashboardSnapshot.DesktopNotifications"/>.</summary>
+    public NotificationSettings? DesktopNotifications
+    {
+        set { if (Current.DesktopNotifications != value) UpdateSnapshot(snapshot => snapshot with { DesktopNotifications = value }); }
+    }
+
+    /// <summary>See <see cref="DashboardSnapshot.UndeliveredNotices"/>.</summary>
+    public IReadOnlyList<string> UndeliveredNotices
+    {
+        get => Current.UndeliveredNotices;
+        set => UpdateSnapshot(snapshot => snapshot with { UndeliveredNotices = value });
+    }
+
     public bool DrainRequested => Volatile.Read(ref drainStarted) != 0;
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -90,6 +105,15 @@ public sealed class LocalDashboardSource : IDashboardSource
         {
             if (command.RunnerId is null) return new(false, "A runner id is required.");
             return await fleet.CancelJobAsync(command.RunnerId, command.JobId, cancellationToken);
+        }
+        if (command.Kind is DashboardCommandKind.ListProcesses or DashboardCommandKind.EndProcess)
+        {
+            if (jobProcesses is null) return new(false, "Processes are unavailable.");
+            RunnerState? runner = fleet.States.FirstOrDefault(state => state.RunnerId == command.RunnerId);
+            if (command.Kind == DashboardCommandKind.ListProcesses) return await Task.Run(() => jobProcesses.List(runner, command.JobId), cancellationToken);
+            DashboardCommandResult ended = await Task.Run(() => jobProcesses.End(runner, command.JobId, command.Process), cancellationToken);
+            if (ended.Accepted) log.Publish(command.RunnerId, LogSource.BuildPane, LogSeverity.Warning, $"Ended process {command.Process!.Id} of the job, and everything below it, on request.");
+            return ended;
         }
         if (command.Kind != DashboardCommandKind.Shutdown) return new(false, "Unknown command.");
         TaskCompletionSource<DashboardCommandResult> request;
@@ -226,6 +250,7 @@ public sealed class LocalDashboardSource : IDashboardSource
                     return runner with { CurrentJob = job with { AverageDuration = average } };
                 }).ToArray();
                 IReadOnlyList<JobAlert> alerts = watch?.Update(withAverages, config.Settings, time.GetUtcNow()) ?? [];
+                if (watch is not null) withAverages = [.. withAverages.Select(watch.WithUsage)];
                 UpdateSnapshot(snapshot => snapshot with { CapturedAt = time.GetUtcNow(), Runners = fleetStopped ? snapshot.Runners : withAverages, Alerts = fleetStopped ? [] : alerts, Host = host, RecentRuns = runs, Totals = totals });
                 if (!await timer.WaitForNextTickAsync(token)) break;
             }

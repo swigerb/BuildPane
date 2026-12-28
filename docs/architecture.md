@@ -8,7 +8,7 @@ BuildPane installs, supervises and visualizes GitHub's official [`actions/runner
 | --- | --- | --- |
 | `BuildPane.Core` | Records, interfaces, IPC messages, configuration, history, redaction | nothing in this repository |
 | `BuildPane.Runner` | Download, registration, hooks, log parsing, process supervision | Core |
-| `BuildPane.Platform` | Host metrics, daemon IPC, OS startup | Core |
+| `BuildPane.Platform` | Host metrics, daemon IPC, OS startup, desktop notifications | Core |
 | `BuildPane.Cli` | Commands, dashboard, composition root (`buildpane`) | all |
 
 Runner and Platform never reference each other. They meet through interfaces in `BuildPane.Core.Abstractions`, and only the CLI creates concrete types. Operating system calls sit behind those interfaces and `OperatingSystem.Is*()` guards.
@@ -45,6 +45,7 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 | `IDiagnosticsParser`, `IDiagnosticsTailer` | Runner output and `_diag` files |
 | `IRunnerSupervisor`, `IRunnerFleet`, `ISupervisorLock` | One runner, all runners, and exclusivity |
 | `IHostMetricsProvider`, `IRunnerBridge`, `IStartupManager` | Platform services |
+| `IDesktopNotifications` | Notifications of the operating system's desktop |
 | `IDashboardSource` | What user interfaces consume |
 | `IBuildsClient` | Workflow runs and jobs on GitHub, and rerun and cancel |
 
@@ -85,6 +86,10 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 On Unix, registration runs `config.sh`, which also prepares the runner's `.env` and `.path` files. On Windows it runs `bin\Runner.Listener.exe configure` directly, as `config.cmd` does, because passing user input through a batch file is not safe. Names, labels and targets are validated in both cases.
 
 Removal unregisters before uninstalling hooks. If getting a removal token or unregistering fails, the configured runner keeps its hooks.
+
+### Several runners
+
+`RunnerBatch` calls `IRunnerManager.AddAsync` once per runner, one after the other, so each runner is complete or rolled back by itself. Questions and warnings for all targets come before the first download. `RepositoryDiscovery` behind `buildpane runner discover` reads the workflow folders of 25 repositories per GraphQL request, because code search leaves out forks and allows few searches a minute. `WorkflowRunners` looks at `runs-on` line by line instead of parsing YAML. Labels from workflow files are only offered when they consist of letters, digits, `-`, `_` and `.`.
 
 ### Importing a runner
 
@@ -280,13 +285,13 @@ On Windows, a missing named pipe is briefly checked again; a pipe that exists bu
 | `welcome`, `rejected` | server → client | accepted, or refused with a reason |
 | `snapshot` | server → client | full state, first right after `welcome`, then on change and at least every 2 seconds |
 | `logs` | server → client | batch of entries plus the number dropped |
-| `command` | client → server | restart, pause or resume a runner, cancel its job, or shut down |
+| `command` | client → server | restart, pause or resume a runner, cancel its job, list or end the job's processes, or shut down |
 | `commandResult` | server → client | outcome, matched to its command by `id` |
 | `goodbye` | server → client | planned shutdown |
 
 **Versioning.** The protocol version must match exactly. Within a version, properties may be added and unknown ones are ignored. After an update that changes the version, clients are told to restart the daemon.
 
-An unknown enum value cannot be ignored: it makes the whole frame unreadable. `hello` and `welcome` therefore also carry a `revision`, which is raised whenever an enum on the wire gains a value; peers that send none count as 0. A new version must not use such a value with an older peer. Since revision 1 there is `Paused`, which older clients receive as `Stopped`, and pause and resume, which a client refuses to send to an older daemon. Revision 2 adds canceling one job, with the same refusal. The protocol version stays the same, so `buildpane stop` can still stop an older daemon after an update.
+An unknown enum value cannot be ignored: it makes the whole frame unreadable. `hello` and `welcome` therefore also carry a `revision`, which is raised whenever an enum on the wire gains a value; peers that send none count as 0. A new version must not use such a value with an older peer. Since revision 1 there is `Paused`, which older clients receive as `Stopped`, and pause and resume, which a client refuses to send to an older daemon. Revision 2 adds canceling one job and revision 3 the processes of a job, with the same refusal. The protocol version stays the same, so `buildpane stop` can still stop an older daemon after an update.
 
 **Backpressure.** Each client has its own writer. Only the newest unsent snapshot is kept, and at most 1,000 log entries, dropping the oldest and counting them. A write that takes longer than 5 seconds disconnects the client. Supervision never waits for a client.
 
@@ -338,10 +343,11 @@ Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in eve
 | --- | --- |
 | 1 | runs |
 | 2 | failing step, run URL and log excerpt; index on the run ID |
+| 3 | steps, in a table of their own |
 
-A job is saved several times as its metadata arrives. The columns of version 2 keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
+A job is saved several times as its metadata arrives. The columns of version 2 and the steps keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
 
-Steps are live-only and are not stored in history. CLI JSON omits `steps` from `history`, `logs` and `status`'s `snapshot.recentRuns`; it remains present for live `currentJob` and `lastJob` values, even when empty. The daemon wire format keeps its existing step field for compatibility.
+Steps are saved with the job: number, name, result, start and end. Names are redacted before that. They are read only for `RunHistoryQuery.IncludeSteps`, which the run details in the dashboard and `buildpane history <run-id>` use, and are deleted with their job. The store compares each step with the same step in up to 20 earlier runs of the job that have steps. Steps match by name, and by order among steps of the same name, because their numbers move when a workflow changes. Only successful steps count for the average. A step is marked as slower when it took at least 1.5 times the average and 10 seconds more. Lists in the CLI's JSON leave out `steps`; it remains present for live `currentJob` and `lastJob` values, even when empty.
 
 Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
 
@@ -368,13 +374,30 @@ A `JobAlert` has a kind, a reason and a command to try. Alerts are worked out ag
 | Slow, possibly stuck | `JobWatch`, in the process that supervises the runners; part of `DashboardSnapshot.Alerts`, so the daemon sends them to every client | Job history, runner output and `IProcessSampler` |
 | Waiting, no matching runner | `QueueWatch`, in the process that shows them, because the daemon has no GitHub access | `BuildsMonitor` and the runner states |
 
-`IProcessSampler` reads the CPU time of all processes every 10 seconds while a job runs: `/proc` on Linux, `NtQuerySystemInformation` on Windows and `proc_pidinfo` on macOS. `JobWatch` adds up what the listener and everything below it used. Below 2% of one core counts as idle. Without a measurement, or after a gap such as sleep, a job counts as busy, so a missing value never raises an alert. Work outside that process tree, such as in a container that the Docker daemon runs, is not seen, and neither are processes of other users on macOS, for example under `sudo`; such a job is only called stuck if no output arrives either. The runner hands over output in blocks of a few kilobytes, so a job that prints very little can look silent for a while.
+`IProcessSampler` reads the CPU time and memory of all processes every 10 seconds while a job runs: `/proc` on Linux, `NtQuerySystemInformation` on Windows and `proc_pidinfo` on macOS. `JobWatch` adds up what the listener and everything below it used. Below 2% of one core counts as idle. Without a measurement, or after a gap such as sleep, a job counts as busy, so a missing value never raises an alert. Work outside that process tree, such as in a container that the Docker daemon runs, is not seen, and neither are processes of other users on macOS, for example under `sudo`; such a job is only called stuck if no output arrives either. The runner hands over output in blocks of a few kilobytes, so a job that prints very little can look silent for a while.
 
 A slow job also has to be at least a minute over its usual time. A queued job matches a runner that serves its repository and has all its labels, including the ones GitHub assigns. Jobs without labels (runner groups only) and jobs with a GitHub-hosted label are skipped, and so are jobs that a concurrency group holds back. `buildpane status` and the `get_status` tool ask GitHub once, for at most 10 seconds, and leave the queue alerts out when `gh` is missing or signed out. When it could not check everything for another reason, `status` says so on standard error and `get_status` in a note.
 
+### Job processes
+
+`JobWatch` also puts the CPU and memory of each busy runner in its `RunnerState`. The process list itself is only read on request: `T` sends `ListProcesses` every 2 seconds to the process that supervises the runners, and the answer is in the command result. It is never in a snapshot, so command lines don't reach `status --json`, logs or AI assistants. `JobProcesses` redacts them, removes control characters and only then shortens them.
+
+The list starts below `Runner.Worker`, the listener's child that runs the job, so the runner's own processes cannot be selected. `EndProcess` names a process by id and start time, and `JobProcesses` looks it up in a fresh tree of the same job before `IProcessControl` ends it and its children. A reused id, another job or a process outside the job is refused.
+
 `H` opens the History tab, with recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner and `C` cancels its job after asking. With several runners, `R`, `D` and `C` require an explicit selection.
 
-Terminal notifications are opt-in: `buildpane watch --notify` enables all job completions for that dashboard; `notifications.onFailure` or `notifications.onComplete` in `config.json` enables them by default. Notifications are never emitted in plain text, JSON or redirected output.
+### Notifications
+
+Notifications are opt-in: `notifications.onFailure`, `onComplete` and `onAlert` in `config.json`. `buildpane watch --notify` adds all job completions for that dashboard. `JobNotifier` decides what is new, for both of these senders:
+
+| Sender | How | When |
+| --- | --- | --- |
+| `DesktopNotifier`, in the daemon | `IDesktopNotifications`: a toast through Windows PowerShell, `osascript` on macOS, `notify-send` on Linux | Whenever the daemon runs in a desktop session |
+| An open dashboard | The terminal sequence OSC 9 | For everything that the daemon does not send |
+
+The daemon puts the settings it acts on in `DashboardSnapshot.DesktopNotifications`, and attached dashboards leave those jobs to it. While it cannot send, because there is no desktop session or a notification failed, that value is empty, so dashboards take over. A notification that failed is named in `UndeliveredNotices`, and a dashboard that had left it to the daemon shows it then. A dashboard from before this feature doesn't know the value and also notifies. It logs the reason once and tries again every five minutes. Alerts about queued jobs come only from a dashboard, because the daemon has no GitHub access for them. When the daemon stops, it still reports the jobs that ended with it.
+
+Titles and details are cleaned, redacted and shortened. They reach the system as arguments or environment variables, never as part of a script. On Windows, toasts need an application ID, so the first one registers `Swigerb.BuildPane` under `HKCU\Software\Classes\AppUserModelId`. Terminal notifications are never emitted in plain text, JSON or redirected output.
 
 ## Distribution
 
