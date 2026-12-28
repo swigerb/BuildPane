@@ -150,7 +150,7 @@ buildpane runner add --repo you/api --count 3
 
 Several runners get numbered names such as `api-1`. Numbers that are taken are skipped, so repeating the command adds more. If one runner cannot be added, the others are kept, the error says why, and the command returns `1`. Each public repository shows the security warning and needs its own confirmation, or `--allow-public` for all of them.
 
-`buildpane runner discover` lists your repositories whose workflows ask for a self-hosted runner, with the labels they use and the runners here that serve them. In a terminal, you can then pick repositories and add a runner for each. It needs a signed-in `gh`, and checks the workflow files on the default branch of the 200 repositories with the newest pushes; `--limit` checks more. `Possible` means that an expression or a runner group decides. Reusable workflows from other repositories are not followed.
+`buildpane runner discover` lists your repositories whose workflows ask for a self-hosted runner, with the labels they use and the runners here that serve them. In a terminal, you can then pick repositories and add a runner for each. It needs a signed-in `gh`, and checks the workflow files on the default branch of 200 repositories, your own first and then those with the newest pushes; `--limit` checks more. `Possible` means that an expression or a runner group decides. Reusable workflows from other repositories are not followed.
 
 ### Take over an existing runner
 

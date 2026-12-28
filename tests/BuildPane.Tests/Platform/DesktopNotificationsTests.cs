@@ -37,12 +37,13 @@ public sealed class DesktopNotificationsTests
     }
 
     [Theory]
-    [InlineData(1, null)]
-    [InlineData(0, "desktop session")]
-    public async Task Windows_needs_a_session_with_a_desktop(int session, string? problem)
+    [InlineData(1, false, null)]
+    [InlineData(0, false, "desktop session")]
+    [InlineData(1, true, "turned off")]
+    public async Task Windows_needs_a_session_with_a_desktop_and_notifications(int session, bool turnedOff, string? problem)
     {
         const string shell = @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
-        AssertProblem(problem, await Create(OSPlatformKind.Windows, new(), [shell], session: session).CheckAsync(Token));
+        AssertProblem(problem, await Create(OSPlatformKind.Windows, new(), [shell], session: session, turnedOff: turnedOff).CheckAsync(Token));
     }
 
     [Fact]
@@ -89,8 +90,8 @@ public sealed class DesktopNotificationsTests
         Assert.Null(await desktop.SendAsync("BuildPane test", Hostile, Token));
     }
 
-    private static DesktopNotifications Create(OSPlatformKind platform, FakeProcesses processes, List<string>? files = null, Dictionary<string, string?>? environment = null, int session = 1) =>
-        new(processes, platform, name => environment?.GetValueOrDefault(name), path => files?.Contains(path) == true, () => session);
+    private static DesktopNotifications Create(OSPlatformKind platform, FakeProcesses processes, List<string>? files = null, Dictionary<string, string?>? environment = null, int session = 1, bool turnedOff = false) =>
+        new(processes, platform, name => environment?.GetValueOrDefault(name), path => files?.Contains(path) == true, () => session, () => turnedOff);
 
     private static void AssertProblem(string? expected, string? actual)
     {

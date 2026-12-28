@@ -57,7 +57,7 @@ public sealed class RepositoryDiscoveryTests
     {
         var gh = new Gh(
             Page("c1", Node("me/plain", null), Node("me/hosted", "runs-on: ubuntu-latest"), Node("me/api", "runs-on: [self-hosted, gpu]", visibility: "PUBLIC")),
-            Page(null, Node("org/web", "runs-on: ${{ vars.R }}", admin: false), Node("me/off", "runs-on: self-hosted", disabled: true), "null"));
+            Page(null, Node("org/web", "runs-on: ${{ vars.R }}", admin: false), Node("me/off", "runs-on: self-hosted", disabled: true), "null"), Page(null));
         DiscoveryResult result = await gh.FindAsync(200);
         Assert.Equal(["me/api", "org/web"], result.Repositories.Select(item => item.Repository.ToString()));
         Assert.Equal((RepositoryVisibility.Public, true, SelfHostedUse.Yes, "gpu,self-hosted"),
@@ -67,6 +67,20 @@ public sealed class RepositoryDiscoveryTests
         Assert.DoesNotContain(gh.Commands[0], argument => argument.StartsWith("after=", StringComparison.Ordinal));
         Assert.Contains("after=c1", gh.Commands[1]);
         Assert.All(gh.Commands.SelectMany(command => command), argument => Assert.DoesNotContain(argument, character => character is '"' or '\n'));
+    }
+
+    [Fact]
+    public async Task Own_repositories_are_checked_before_those_of_others()
+    {
+        var gh = new Gh(Page("c1", Node("me/a", "runs-on: self-hosted")), Page(null, Node("me/old", "runs-on: self-hosted")), Page("c2", Node("org/b", "runs-on: self-hosted", admin: false)));
+        DiscoveryResult result = await gh.FindAsync(3);
+        Assert.Equal(["me/a", "me/old", "org/b"], result.Repositories.Select(item => item.Repository.ToString()));
+        Assert.Equal((3, true, null), (result.Checked, result.More, result.Problem));
+        Assert.All(gh.Commands.Take(2), command => Assert.Equal(["relations[]=OWNER"], command.Where(IsRelation)));
+        Assert.Equal(["relations[]=COLLABORATOR", "relations[]=ORGANIZATION_MEMBER"], gh.Commands[2].Where(IsRelation));
+        Assert.DoesNotContain(gh.Commands[2], argument => argument.StartsWith("after=", StringComparison.Ordinal));
+
+        static bool IsRelation(string argument) => argument.StartsWith("relations", StringComparison.Ordinal);
     }
 
     [Fact]
@@ -92,7 +106,7 @@ public sealed class RepositoryDiscoveryTests
     [Fact]
     public async Task A_page_that_is_too_much_for_GitHub_is_asked_for_in_smaller_parts()
     {
-        var gh = new Gh(new ProcessResult(1, "<html>", "gh: HTTP 502"), Page(null, Node("me/a", "runs-on: self-hosted")));
+        var gh = new Gh(new ProcessResult(1, "<html>", "gh: HTTP 502"), Page(null, Node("me/a", "runs-on: self-hosted")), Page(null));
         Assert.Single((await gh.FindAsync(200)).Repositories);
         Assert.Contains("first=" + RepositoryDiscovery.SmallPageSize, gh.Commands[1]);
 
@@ -105,7 +119,7 @@ public sealed class RepositoryDiscoveryTests
     public async Task Partial_answers_are_used_and_reported()
     {
         ProcessResult page = Page(null, Node("me/a", "runs-on: self-hosted"), "null");
-        var gh = new Gh(page with { ExitCode = 1, StandardOutput = page.StandardOutput[..^1] + ""","errors":[{"message":"Resource protected by organization SAML enforcement."}]}""" });
+        var gh = new Gh(page with { ExitCode = 1, StandardOutput = page.StandardOutput[..^1] + ""","errors":[{"message":"Resource protected by organization SAML enforcement."}]}""" }, Page(null));
         DiscoveryResult result = await gh.FindAsync(200);
         Assert.Single(result.Repositories);
         Assert.Contains("SAML", result.Problem);
