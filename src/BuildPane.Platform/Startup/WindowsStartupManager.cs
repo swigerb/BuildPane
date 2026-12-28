@@ -254,10 +254,12 @@ public sealed class WindowsStartupManager : IStartupManager
         script.Append("# BuildPane launch:").Append(launch.FileName.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal)).Append('\n');
         script.Append("$ErrorActionPreference='Stop';");
         string file = StartupHelpers.QuotePowerShell(sessionFile ?? "");
-        // A daemon that the user has stopped stays stopped.
+        // A daemon that the user has stopped stays stopped. Windows can use the ID of a session again after a restart, so a mark
+        // counts only for a little longer than the task repeats.
         if (sessionFile is not null)
             script.Append("$session = & \"$env:SystemRoot\\System32\\whoami.exe\" /logonid; if ($session -and (Test-Path -LiteralPath ").Append(file)
-                .Append(") -and (Get-Content -LiteralPath ").Append(file).Append(" -TotalCount 1) -eq $session) { exit 0 }; $global:LASTEXITCODE = $null;");
+                .Append(") -and (Get-Content -LiteralPath ").Append(file).Append(" -TotalCount 1) -eq $session -and (Get-Item -LiteralPath ").Append(file)
+                .Append(").LastWriteTimeUtc -gt [DateTime]::UtcNow.AddMinutes(-10)) { exit 0 }; $global:LASTEXITCODE = $null;");
         foreach (var (key, value) in StartupHelpers.EnvironmentValues())
             script.Append("$env:").Append(key).Append(" = ").Append(StartupHelpers.QuotePowerShell(value)).Append(';');
         script.Append("& ").AppendJoin(" ", command.Select(StartupHelpers.QuotePowerShell));

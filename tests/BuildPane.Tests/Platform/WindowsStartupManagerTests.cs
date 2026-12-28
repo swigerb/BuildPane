@@ -261,13 +261,15 @@ public sealed class WindowsStartupManagerTests
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
             Assert.True((await manager.GetStatusAsync(TestContext.Current.CancellationToken)).IsHealthy);
             string starts = Path.Combine(Path.GetDirectoryName(executable)!, "starts.txt"), session = Path.Combine(startupPaths.StateDirectory, "startup.session");
-            for (int run = 0; run < 2; run++)
+            for (int run = 0; run < 3; run++)
             {
+                // The mark of an earlier Windows session that had the same ID does not count.
+                if (run == 2) File.SetLastWriteTimeUtc(session, DateTime.UtcNow.AddMinutes(-11));
                 await processes.RunAsync(new("schtasks.exe", ["/Run", "/TN", name]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
                 for (int i = 0; i < 100 && !(File.Exists(starts) && File.Exists(session)); i++) await Task.Delay(100, TestContext.Current.CancellationToken);
                 // The second run must not start anything, which only shows after it had the time to.
                 await Task.Delay(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken);
-                Assert.Single(await File.ReadAllLinesAsync(starts, TestContext.Current.CancellationToken));
+                Assert.Equal(run == 2 ? 2 : 1, (await File.ReadAllLinesAsync(starts, TestContext.Current.CancellationToken)).Length);
             }
             await manager.DisableAsync(TestContext.Current.CancellationToken);
             Assert.False((await manager.GetStatusAsync(TestContext.Current.CancellationToken)).IsEnabled);
