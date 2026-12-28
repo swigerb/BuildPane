@@ -66,6 +66,8 @@ public static class ServiceRegistration
         services.AddSingleton<RunnerCleaner>();
         services.AddSingleton<IHostMetricsProvider, HostMetricsProvider>();
         services.AddSingleton<IProcessSampler, ProcessSampler>();
+        services.AddSingleton<IProcessControl, ProcessControl>();
+        services.AddSingleton<JobProcesses>();
         services.AddSingleton<IRunnerBridge>(sp => new RunnerBridge(sp.GetRequiredService<IAppPaths>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<LaunchCommand>(_ => ApplicationVersion.Launch());
         services.AddSingleton<IStartupManager>(sp => StartupManagerFactory.Create(sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<IAppPaths>(),
@@ -73,7 +75,7 @@ public static class ServiceRegistration
         services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
             sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>()));
+            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>()));
         services.AddSingleton<IDesktopNotifications>(sp => new DesktopNotifications(sp.GetRequiredService<IProcessRunner>()));
         services.AddSingleton<DesktopNotifier>();
         services.AddSingleton<SupervisionHost>();

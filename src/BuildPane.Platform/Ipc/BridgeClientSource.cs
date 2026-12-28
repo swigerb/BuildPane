@@ -72,6 +72,8 @@ internal sealed class BridgeClientSource : IDashboardSource
             return new DashboardCommandResult(false, "The running daemon is too old to pause or resume runners. Restart the daemon and try again.");
         if (command.Kind == DashboardCommandKind.CancelJob && daemonRevision < BridgeProtocol.CancelRevision)
             return new DashboardCommandResult(false, "The running daemon is too old to cancel one job. Restart the daemon and try again.");
+        if (command.Kind is DashboardCommandKind.ListProcesses or DashboardCommandKind.EndProcess && daemonRevision < BridgeProtocol.ProcessRevision)
+            return new DashboardCommandResult(false, "The running daemon is too old to show processes. Restart the daemon and try again.");
         int id = Interlocked.Increment(ref nextId);
         var result = new TaskCompletionSource<DashboardCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         commands[id] = result;

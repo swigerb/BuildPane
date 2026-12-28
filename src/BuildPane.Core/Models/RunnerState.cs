@@ -60,4 +60,9 @@ public sealed record RunnerState
 
     /// <summary>When the current or last job last wrote something.</summary>
     public DateTimeOffset? LastOutputAt { get; init; }
+
+    /// <summary>What the runner and its job use while it is busy: 0-100 across all cores. Null when it was not measured.</summary>
+    public double? CpuPercent { get; init; }
+
+    public long? MemoryBytes { get; init; }
 }

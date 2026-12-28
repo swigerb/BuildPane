@@ -22,18 +22,21 @@ public sealed class ProcessSampler : IProcessSampler
     private static List<ProcessUsage> Linux()
     {
         var found = new List<ProcessUsage>();
+        DateTimeOffset? boot = null;
+        if (double.TryParse(File.ReadAllText("/proc/uptime").Split(' ')[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double uptime))
+            boot = DateTimeOffset.UtcNow.AddSeconds(-uptime);
         foreach (string directory in Directory.EnumerateDirectories("/proc"))
         {
             if (!int.TryParse(Path.GetFileName(directory), NumberStyles.None, CultureInfo.InvariantCulture, out int id)) continue;
             // A process can end between the listing and the read.
-            try { if (ParseLinux(id, File.ReadAllText(directory + "/stat")) is { } usage) found.Add(usage); }
+            try { if (ParseLinux(id, File.ReadAllText(directory + "/stat"), boot) is { } usage) found.Add(usage); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
         return found;
     }
 
     /// <summary>Includes the time of ended children, so that work done by short-lived processes counts.</summary>
-    internal static ProcessUsage? ParseLinux(int id, string stat)
+    internal static ProcessUsage? ParseLinux(int id, string stat, DateTimeOffset? boot = null)
     {
         // The name is in parentheses and can contain spaces and parentheses itself.
         int name = stat.LastIndexOf(')');
@@ -48,7 +51,8 @@ public sealed class ProcessSampler : IProcessSampler
             ticks += Math.Max(0, value);
         }
         // The kernel reports these in units of 1/100 s on every platform .NET supports.
-        return new(id, parent, started, TimeSpan.FromMilliseconds(ticks * 10));
+        long pages = fields.Length > 21 && long.TryParse(fields[21], NumberStyles.None, CultureInfo.InvariantCulture, out long resident) ? resident : 0;
+        return new(id, parent, started, TimeSpan.FromMilliseconds(ticks * 10), pages * Environment.SystemPageSize, boot?.AddMilliseconds(started * 10));
     }
 
     private static List<ProcessUsage>? Windows()
@@ -76,7 +80,8 @@ public sealed class ProcessSampler : IProcessSampler
         {
             long started = BinaryPrimitives.ReadInt64LittleEndian(data[32..]);
             long cpu = BinaryPrimitives.ReadInt64LittleEndian(data[40..]) + BinaryPrimitives.ReadInt64LittleEndian(data[48..]);
-            found.Add(new((int)BinaryPrimitives.ReadInt64LittleEndian(data[80..]), (int)BinaryPrimitives.ReadInt64LittleEndian(data[88..]), started, TimeSpan.FromTicks(cpu)));
+            found.Add(new((int)BinaryPrimitives.ReadInt64LittleEndian(data[80..]), (int)BinaryPrimitives.ReadInt64LittleEndian(data[88..]), started, TimeSpan.FromTicks(cpu),
+                BinaryPrimitives.ReadInt64LittleEndian(data[8..]), started > 0 ? DateTimeOffset.FromFileTime(started).ToUniversalTime() : null));
             int next = BinaryPrimitives.ReadInt32LittleEndian(data);
             if (next <= 0 || next > data.Length) break;
             data = data[next..];
@@ -111,7 +116,7 @@ public sealed class ProcessSampler : IProcessSampler
         ulong units = BinaryPrimitives.ReadUInt64LittleEndian(info[152..]) + BinaryPrimitives.ReadUInt64LittleEndian(info[160..]);
         long started = (long)BinaryPrimitives.ReadUInt64LittleEndian(info[120..]) * 1_000_000 + (long)BinaryPrimitives.ReadUInt64LittleEndian(info[128..]);
         return new((int)BinaryPrimitives.ReadUInt32LittleEndian(info[12..]), (int)BinaryPrimitives.ReadUInt32LittleEndian(info[16..]), started,
-            TimeSpan.FromTicks((long)((double)units * numerator / denominator / 100)));
+            TimeSpan.FromTicks((long)((double)units * numerator / denominator / 100)), BinaryPrimitives.ReadInt64LittleEndian(info[144..]), DateTimeOffset.UnixEpoch.AddMicroseconds(started));
     }
 
     [StructLayout(LayoutKind.Sequential)]

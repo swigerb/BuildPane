@@ -251,6 +251,8 @@ public sealed class RunnerBridgeTests
     [InlineData(DashboardCommandKind.ResumeRunner, 0)]
     [InlineData(DashboardCommandKind.CancelJob, 0)]
     [InlineData(DashboardCommandKind.CancelJob, BridgeProtocol.PauseRevision)]
+    [InlineData(DashboardCommandKind.ListProcesses, BridgeProtocol.CancelRevision)]
+    [InlineData(DashboardCommandKind.EndProcess, BridgeProtocol.CancelRevision)]
     public async Task Newer_commands_are_not_sent_to_a_daemon_that_cannot_read_them(DashboardCommandKind kind, int revision)
     {
         string name = "bp-" + Guid.NewGuid().ToString("N")[..10];
