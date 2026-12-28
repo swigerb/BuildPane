@@ -100,6 +100,10 @@ BuildPane points out jobs that may need you, in the header, the runner lists, `b
 
 `0` turns an alert off, and a changed setting applies without a restart. The runner passes on output in blocks, so a job that prints very little can look silent; raise `stuckMinutes` if that happens. The last two need a signed-in `gh`. Jobs for GitHub-hosted runners, such as `ubuntu-latest`, are left out; a larger hosted runner with a name of your own cannot be told apart from a self-hosted one.
 
+### Paused runners that become too old
+
+GitHub gives jobs to a runner version only until 63 days after a newer version came out. A runner that listens updates itself, but a paused or stopped one doesn't. From a week before that date, the dashboard, `buildpane status` and `buildpane doctor` name the runner, the date and the command to run: `buildpane runner update <runner>`. BuildPane asks GitHub for the date once a day with `gh`, and shows nothing when GitHub gives none.
+
 ### Dashboard keys
 
 In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.

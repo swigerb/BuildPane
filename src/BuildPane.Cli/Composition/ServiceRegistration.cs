@@ -55,6 +55,7 @@ public static class ServiceRegistration
         services.AddSingleton<StatusReader>();
         services.AddSingleton<McpTools>();
         services.AddSingleton<IRunnerDownloader, RunnerDownloader>();
+        services.AddSingleton<RunnerSupportReader>();
         services.AddSingleton<IRunnerRegistrar, RunnerRegistrar>();
         services.AddSingleton<IHookManager, HookManager>();
         services.AddSingleton<IHookEventReader, HookEventReader>();
@@ -77,7 +78,7 @@ public static class ServiceRegistration
         services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
             sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>()));
+            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>()));
         services.AddSingleton<IDesktopNotifications>(sp => new DesktopNotifications(sp.GetRequiredService<IProcessRunner>()));
         services.AddSingleton<DesktopNotifier>();
         services.AddSingleton<SupervisionHost>();
@@ -87,6 +88,7 @@ public static class ServiceRegistration
         services.AddSingleton<CommandOutput>();
         services.AddSingleton<DoctorRunner>();
         services.AddSingleton<IDoctorCheck, RunnerChecks>();
+        services.AddSingleton<IDoctorCheck, RunnerSupportChecks>();
         services.AddSingleton<IDoctorCheck, GitHubChecks>();
         services.AddSingleton<IDoctorCheck, HookChecks>();
         services.AddSingleton<IDoctorCheck, DiskChecks>();

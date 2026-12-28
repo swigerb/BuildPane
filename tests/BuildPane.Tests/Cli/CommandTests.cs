@@ -500,6 +500,27 @@ public sealed partial class CommandTests
     }
 
     [Fact]
+    public async Task Status_warns_about_a_paused_runner_that_becomes_too_old()
+    {
+        using var setup = new Setup();
+        RunnerProfile runner = setup.Config.Configuration.Runners[0] with { Paused = true, InstallDirectory = Path.Combine(setup.Paths.DataDirectory, "runner") };
+        setup.Config.Configuration = setup.Config.Configuration with { Runners = [runner] };
+        Directory.CreateDirectory(Path.Combine(runner.InstallDirectory, "bin"));
+        // Any library has a version.
+        File.Copy(typeof(CommandTests).Assembly.Location, Path.Combine(runner.InstallDirectory, "bin", "Runner.Listener.dll"));
+        string version = typeof(CommandTests).Assembly.GetName().Version!.ToString(3);
+        setup.GitHub.Support = new(DateTimeOffset.UnixEpoch);
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var status = JsonDocument.Parse(setup.Console.Output);
+        JsonElement support = Assert.Single(status.RootElement.GetProperty("snapshot").GetProperty("runnerSupport").EnumerateArray());
+        Assert.Equal((runner.Id, version), (support.GetProperty("runnerId").GetString(), support.GetProperty("version").GetString()));
+        Assert.Equal(DateTimeOffset.UnixEpoch, support.GetProperty("endsAt").GetDateTimeOffset());
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains($"! Run 'buildpane runner update {runner.Id}'", setup.Console.Output[start..]);
+    }
+
+    [Fact]
     public async Task Status_history_and_stats_json_is_clean()
     {
         using var setup = new Setup();
@@ -1049,6 +1070,8 @@ public sealed partial class CommandTests
         internal RepositoryVisibility Visibility { get; set; } = RepositoryVisibility.Unknown;
         internal int VisibilityCalls { get; private set; }
         internal GitHubCliStatus Status { get; set; } = GitHubCliStatus.Authenticated;
+        internal RunnerVersionSupport? Support { get; set; }
+        public Task<RunnerVersionSupport?> GetRunnerVersionSupportAsync(RunnerScope scope, string target, string gitHubUrl, string version, CancellationToken cancellationToken = default) => Task.FromResult(Support);
         public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(Status);
         public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(new SecretValue("fake"));
         public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default)

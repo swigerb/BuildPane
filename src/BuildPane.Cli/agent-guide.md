@@ -1,6 +1,6 @@
 ---
 name: buildpane
-description: Manage self-hosted GitHub Actions runners on this computer with the buildpane command line. Use it to see runners, jobs, builds and failures, and to add, pause, restart or remove runners.
+description: Manage self-hosted GitHub Actions runners on this computer with the buildpane command line. Use it to see runners, jobs, builds and failures, and to add, pause or remove runners.
 ---
 
 # BuildPane {version}

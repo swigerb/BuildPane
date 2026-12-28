@@ -183,6 +183,28 @@ public sealed class DashboardTests
     }
 
     [Theory]
+    [InlineData(10, 4)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void A_paused_runner_that_becomes_too_old_is_in_the_header_and_on_its_details(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState paused = snapshot.Runners[0] with { Status = RunnerStatus.Paused, CurrentJob = null };
+        snapshot = snapshot with { Runners = [paused, .. snapshot.Runners.Skip(1)], Alerts = [], RunnerSupport = [new(paused.RunnerId, "2.329.0", Now.AddDays(2))] };
+        foreach (DashboardTab tab in new[] { DashboardTab.Overview, DashboardTab.Runners })
+        {
+            var view = new DashboardViewState();
+            view.SelectTab(tab);
+            string[] lines = Frame(snapshot, view, width, height).Split('\n');
+            Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+            if (width < 80) continue;
+            Assert.Contains($"Run 'buildpane runner update {paused.RunnerId}' before", lines[2]);
+            if (tab == DashboardTab.Runners) Assert.Equal(2, lines.Count(line => line.Contains("buildpane runner update", StringComparison.Ordinal)));
+            Assert.DoesNotContain("runner update", Frame(snapshot with { RunnerSupport = [new(paused.RunnerId, "2.329.0", Now.AddDays(8))] }, view, width, height));
+        }
+    }
+
+    [Theory]
     [InlineData(60, 20)]
     [InlineData(80, 24)]
     [InlineData(160, 45)]

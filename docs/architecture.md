@@ -116,6 +116,8 @@ BuildPane starts `bin/Runner.Listener run` directly, not `run.cmd` or `run.sh`. 
 | 7 | Version too old | `Faulted`, suggesting `buildpane runner update` |
 | other | Crash | `BackingOff` |
 
+A runner that is paused or stopped cannot update itself, so BuildPane warns before code 7 happens. `RunnerSupportReader` reads the version from `Runner.Listener.dll` and asks GitHub when that version stops getting jobs (`GET /repos/{owner}/{repo}/actions/runners/deprecations/{version}`, or the same below `/orgs/{org}`), at most once a day for each version, or once an hour while it gets no answer. Answers are kept in `state/runner-support.json`. The process that supervises puts the dates of paused and stopped runners in `DashboardSnapshot.RunnerSupport`; from 7 days before the date, the dashboard, `status` and `doctor` show a warning. Without an answer nothing is shown.
+
 Code 7 is only reported when `ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1`, which BuildPane sets. Exit code 0 from a persistent runner without a requested stop is a crash, unless the registration is gone. Backoff starts at 1 second, doubles up to 5 minutes with jitter, and resets after 5 minutes of healthy connection.
 
 A deleted registration is recognized by its message, because the exit code depends on when the runner notices:
