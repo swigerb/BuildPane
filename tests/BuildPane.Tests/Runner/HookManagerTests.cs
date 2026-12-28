@@ -153,7 +153,15 @@ public sealed class HookManagerTests
             Assert.Equal(9, direct.ExitCode);
             Assert.Equal(direct.ExitCode, chained.ExitCode);
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        finally
+        {
+            // Windows can hold on to an executable for a moment after its process has exited.
+            for (int attempt = 1; Directory.Exists(root); attempt++)
+            {
+                try { Directory.Delete(root, true); }
+                catch (Exception error) when (attempt < 50 && (error is IOException or UnauthorizedAccessException)) { await Task.Delay(100, CancellationToken.None); }
+            }
+        }
     }
 
     [Fact]

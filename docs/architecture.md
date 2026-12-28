@@ -46,6 +46,7 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 | `IRunnerSupervisor`, `IRunnerFleet`, `ISupervisorLock` | One runner, all runners, and exclusivity |
 | `IHostMetricsProvider`, `IRunnerBridge`, `IStartupManager` | Platform services |
 | `IDashboardSource` | What user interfaces consume |
+| `IBuildsClient` | Workflow runs and jobs on GitHub, and rerun and cancel |
 
 ## Files on disk
 
@@ -334,7 +335,19 @@ Steps are live-only and are not stored in history. CLI JSON omits `steps` from `
 
 Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
 
-The dashboard is organized into tabs, listed in `DashboardTabs`: **Overview**, **Runners** and **History**. `Tab` and `Shift+Tab` move between them and number keys jump to one. Each tab keeps its own selection and log scroll position, and leaving a tab cancels a pending confirmation. The bar shortens its names on narrow terminals, never wraps, and disappears when there are too few rows. A tab can show the number of things that need attention; on Runners these are runners that are retrying, unregistered or faulted. The Runners tab has its own selection, which its output pane, `R`, `D` and `C` follow; `Enter` focuses that runner on Overview.
+The dashboard is organized into tabs, listed in `DashboardTabs`: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them and number keys jump to one. Each tab keeps its own selection and log scroll position, and leaving a tab cancels a pending confirmation. The bar shortens its names on narrow terminals, never wraps, and disappears when there are too few rows. A tab can show the number of things that need attention; on Runners these are runners that are retrying, unregistered or faulted. The Runners tab has its own selection, which its output pane, `R`, `D` and `C` follow; `Enter` focuses that runner on Overview.
+
+The Builds tab shows what GitHub reports, not what BuildPane supervises. `BuildsMonitor` polls in the dashboard's own process, attached or local, so the daemon needs no GitHub access for it and the daemon protocol does not carry it. `GitHubBuildsClient` makes every request with `gh api --include`:
+
+| | |
+| --- | --- |
+| Repositories | Those of enabled runners and `settings.repositories`; for an organization runner, the ten it built most often according to history |
+| Runs | The newest 30 per repository, every 15 seconds while one is active and every minute otherwise. If there are more, older runs that are still active are looked up once a minute |
+| Jobs | Only for the opened run, every 10 seconds until it finishes |
+| Rate limit | Unchanged answers use ETags and are free. Polling uses at most about a quarter of the hourly limit, so it slows down with many repositories, and pauses until the reset when a tenth is left. A pause that GitHub asks for is respected |
+| Failures | Shown per cause. Known runs stay visible, except for a repository the account can no longer read |
+
+A job counts as local when its runner name matches a configured runner that serves the repository. GitHub offers no live output for other jobs, so their logs open in the browser. Addresses are built from the validated repository and numeric IDs, never taken from an answer. `buildpane builds` prints the same list; it exits with 1 when any repository could not be read, and prints the reasons to standard error.
 
 `H` opens the History tab, with recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner and `C` cancels its job after asking. With several runners, `R`, `D` and `C` require an explicit selection.
 
