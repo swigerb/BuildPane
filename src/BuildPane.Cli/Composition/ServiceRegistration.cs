@@ -72,6 +72,7 @@ public static class ServiceRegistration
         services.AddSingleton<IProcessControl, ProcessControl>();
         services.AddSingleton<JobProcesses>();
         services.AddSingleton<IRunnerBridge>(sp => new RunnerBridge(sp.GetRequiredService<IAppPaths>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<IMachineConnector>(sp => new MachineConnector(sp.GetRequiredService<IProcessRunner>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<LaunchCommand>(_ => ApplicationVersion.Launch());
         services.AddSingleton<IStartupManager>(sp => StartupManagerFactory.Create(sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<IAppPaths>(),
             sp.GetRequiredService<LaunchCommand>(), sp.GetRequiredService<ISupervisorLock>()));

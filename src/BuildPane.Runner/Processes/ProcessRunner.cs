@@ -32,6 +32,8 @@ public sealed class ProcessRunner : IProcessRunner
 
     public IManagedProcess Start(ProcessSpec spec) => new ManagedProcess(spec);
 
+    public IProcessPipe StartPipe(ProcessSpec spec) => new ProcessPipe(spec);
+
     public int StartDetached(ProcessSpec spec)
     {
         ProcessStartInfo info = Info(spec);

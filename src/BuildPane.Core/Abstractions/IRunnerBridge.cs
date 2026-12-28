@@ -13,6 +13,12 @@ public interface IRunnerBridge
 
     /// <summary>On success the first snapshot has already been received.</summary>
     Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Writes a <see cref="Ipc.RelayGreeting"/>, then passes the daemon's protocol through until either side closes.
+    /// </summary>
+    /// <returns>False when there is no daemon to talk to.</returns>
+    Task<bool> RelayAsync(Stream input, Stream output, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 }
 
 public enum BridgeConnectStatus
@@ -30,4 +36,5 @@ public enum BridgeConnectStatus
 }
 
 /// <param name="Source">Set only when connected; the caller disposes it, which detaches.</param>
-public sealed record BridgeConnection(BridgeConnectStatus Status, IDashboardSource? Source = null, string? Message = null);
+/// <param name="PeerProtocol">The daemon's protocol version, when that is why it refused.</param>
+public sealed record BridgeConnection(BridgeConnectStatus Status, IDashboardSource? Source = null, string? Message = null, int? PeerProtocol = null);

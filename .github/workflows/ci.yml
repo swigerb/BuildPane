@@ -61,3 +61,6 @@ jobs:
           if (($status.content[0].text | ConvertFrom-Json).daemonRunning -ne $false) { throw "mcp did not return the status" }
           $mcp.StandardInput.Close()
           if (-not $mcp.WaitForExit(15000) -or $mcp.ExitCode -ne 0) { throw "mcp did not exit cleanly" }
+      - name: Watch this machine through SSH
+        if: runner.os == 'Linux'
+        run: tests/relay/ssh-loopback.sh publish/buildpane

@@ -12,7 +12,7 @@ internal static class HelpPane
     private static readonly PaneLine[] Lines =
     [
         PaneLine.Text(" Q  Quit (or Detach from a daemon)", Color.White),
-        PaneLine.Text(" Tab/Shift+Tab  Next / previous tab; 1-4 jump to a tab"),
+        PaneLine.Text(" Tab/Shift+Tab  Next / previous tab; 1-5 jump to a tab"),
         PaneLine.Text(" P  Pause / Resume log scrolling"),
         PaneLine.Text(" Overview, paused: ↑/↓ 1 line; PgUp/PgDn 1 page"),
         PaneLine.Text(" End  Live tail; [PAUSED X/Y] = X back / Y matching"),
@@ -21,6 +21,7 @@ internal static class HelpPane
         PaneLine.Text(" History: ↑/↓ select, Enter details, Esc back, X rerun"),
         PaneLine.Text(" Runners: ↑/↓ PgUp/PgDn select, Enter show on Overview, Esc back"),
         PaneLine.Text(" Builds: ↑/↓ select, Enter open, O browser, X rerun, C cancel, Esc back"),
+        PaneLine.Text(" Machines: ↑/↓ select, Enter its runners or try again, Esc back"),
         PaneLine.Text(" R  Restart idle (select with N); D  Drain/Pause or Resume focused runner"),
         PaneLine.Text(" C  Cancel the focused runner's job; T  Its processes, K ends one (asks first)"),
         PaneLine.Text(" ?  Toggle this help"),

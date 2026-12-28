@@ -16,7 +16,7 @@ public sealed partial class CommandTests
     {
         using var setup = new Setup();
         Dictionary<string, HashSet<string>> commands = await CommandsAsync(setup);
-        Assert.Equal(26, commands.Count);
+        Assert.Equal(27, commands.Count);
         Assert.All(commands, command => Assert.Contains("--no-input", command.Value));
 
         string page = await File.ReadAllTextAsync(Path.Combine(RepositoryRoot(), "docs", "cli.md"), TestContext.Current.CancellationToken);

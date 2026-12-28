@@ -15,9 +15,10 @@ public static class DashboardView
         view.StampNotice(now);
         view.ExpireNotice(now);
         view.SyncHistory(snapshot);
-        view.SyncCancel(snapshot);
-        view.SyncRunners(snapshot);
-        view.SyncProcesses(snapshot);
+        DashboardSnapshot shown = view.Visible(snapshot);
+        view.SyncCancel(shown);
+        view.SyncRunners(shown);
+        view.SyncProcesses(shown);
         int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
         view.CancelVisible = height >= 3;
         int footerHeight = height > headerHeight ? 1 : 0;
@@ -29,13 +30,13 @@ public static class DashboardView
                 : Math.Min(Math.Clamp(height / 2, 8, 17), remaining - 5)
             : remaining >= 4 ? 3 : 0;
         if (view.HelpOpen && remaining >= 9) logHeight = Math.Clamp(remaining - HelpPane.FullHeight, 3, logHeight);
-        else if ((view.Tab is DashboardTab.Runners or DashboardTab.Builds || view.Processes.Target is not null) && remaining >= 9) logHeight = Math.Min(logHeight, Math.Max(3, remaining / 3));
+        else if ((view.Tab is DashboardTab.Runners or DashboardTab.Builds or DashboardTab.Machines || view.Processes.Target is not null) && remaining >= 9) logHeight = Math.Min(logHeight, Math.Max(3, remaining / 3));
         int mainHeight = remaining - logHeight;
         view.Builds.Visible = mainHeight > 0;
         view.Processes.Visible = mainHeight >= 2 && !view.HelpOpen && view.Processes.Target is not null;
         var root = new Layout("root");
-        var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width, view.VisibleNotice)).Size(headerHeight) };
-        if (tabHeight > 0) rows.Add(new Layout("tabs", TabBar.Render(snapshot, view.Tab, width)).Size(tabHeight));
+        var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width, view.VisibleNotice, view.Machine)).Size(headerHeight) };
+        if (tabHeight > 0) rows.Add(new Layout("tabs", TabBar.Render(snapshot, view.Tab, width, view.Machines)).Size(tabHeight));
         if (mainHeight > 0)
         {
             var main = new Layout("main");
@@ -53,11 +54,15 @@ public static class DashboardView
             }
             else if (view.Tab == DashboardTab.Runners)
             {
-                main.Update(RunnersPane.Render(snapshot, view, mainHeight, width));
+                main.Update(RunnersPane.Render(shown, view, mainHeight, width));
             }
             else if (view.Tab == DashboardTab.Builds)
             {
                 main.Update(BuildsPane.Render(view.Builds, mainHeight, width, now, snapshot.Alerts));
+            }
+            else if (view.Tab == DashboardTab.Machines)
+            {
+                main.Update(MachinesPane.Render(snapshot, view, mainHeight, width, now));
             }
             else if (width >= 100)
             {
@@ -74,11 +79,11 @@ public static class DashboardView
         }
         if (logHeight > 0)
         {
-            rows.Add(new Layout("logs", LogPane.Render(view, logHeight, view.LogRunner(snapshot), width)).Size(logHeight));
+            rows.Add(new Layout("logs", LogPane.Render(view, logHeight, view.LogRunner(shown), width)).Size(logHeight));
         }
         if (footerHeight > 0)
         {
-            rows.Add(new Layout("footer", FooterPane.Render(view.Mode, width)).Size(footerHeight));
+            rows.Add(new Layout("footer", FooterPane.Render(view.Mode, width, view.Machine is not null)).Size(footerHeight));
         }
         root.SplitRows(rows.ToArray());
         return new DashboardFrame(root, width, height);

@@ -61,6 +61,10 @@ public sealed class DashboardSettings : WatchSettings
     [CommandOption("--skill")]
     [Description("Print a short guide for AI agents that use this command line, and exit.")]
     public bool Skill { get; init; }
+
+    [CommandOption("--machine")]
+    [Description("Show another machine that is listed under \"machines\" in config.json. View only.")]
+    public string? Machine { get; init; }
 }
 
 public sealed class StartSettings : WatchSettings
@@ -165,7 +169,7 @@ public sealed class AddSettings : RegistrationSettings, IJsonSettings
 public sealed class DiscoverSettings : OutputSettings
 {
     [CommandOption("--limit")]
-    [Description("How many repositories to check, those with the newest pushes first (default: 200).")]
+    [Description("How many repositories to check, your own first, then those with the newest pushes (default: 200).")]
     public int Limit { get; init; } = 200;
 
     [CommandOption("--url|--github-url")]

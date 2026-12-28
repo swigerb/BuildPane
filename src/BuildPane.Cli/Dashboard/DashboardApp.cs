@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using BuildPane.Cli.Commands;
+using BuildPane.Cli.Machines;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using BuildPane.Runner.Builds;
@@ -11,13 +12,19 @@ namespace BuildPane.Cli.Dashboard;
 /// <summary>What the Builds tab needs. The monitor runs for as long as the dashboard is open.</summary>
 public sealed record BuildsAccess(BuildsMonitor Monitor, IBuildsClient Client, BrowserLauncher Browser);
 
+/// <param name="Monitor">Runs for as long as the dashboard is open. Null when no machines are configured.</param>
+/// <param name="Problem">Why the configured machines could not be read.</param>
+/// <param name="Name">Set when the source itself is another machine.</param>
+public sealed record MachinesAccess(MachinesMonitor? Monitor = null, string? Problem = null, string? Name = null);
+
 public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000,
     MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null, IRunHistoryStore? history = null, RerunService? rerun = null,
-    BuildsAccess? builds = null, Palette? palette = null)
+    BuildsAccess? builds = null, Palette? palette = null, MachinesAccess? machines = null)
 {
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
-        var view = new DashboardViewState(logBufferLines) { Mode = source.Mode, MinuteMultipliers = multipliers ?? new() };
+        var view = new DashboardViewState(logBufferLines) { Mode = source.Mode, MinuteMultipliers = multipliers ?? new(), Machine = machines?.Name };
+        view.Machines.Problem = machines?.Problem;
         var notifier = new JobNotifier(source.Current, time.GetUtcNow(), notifications ?? new());
         var hotkeys = new HotkeyController(keys);
         using var frameTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(200), time);
@@ -30,17 +37,31 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         Task<((string, Guid) Target, DashboardCommandResult Result)?>? processTask = null;
         var buildTasks = new List<Task>();
         Task monitor = builds is null ? Task.CompletedTask : Task.Run(() => builds.Monitor.RunAsync(linked.Token), CancellationToken.None);
+        Task others = machines?.Monitor is { } following ? Task.Run(() => following.RunAsync(linked.Token), CancellationToken.None) : Task.CompletedTask;
         bool quitSent = false;
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
-        IRenderable Render() => (palette ?? Palette.Dark).Apply(DashboardView.Render(WithQueueAlerts(source.Current), view, console.Profile.Width, console.Profile.Height, time.GetUtcNow()));
+        bool machinesFailed = false;
+        IRenderable Render()
+        {
+            try { return Draw(); }
+            catch (Exception exception) when (view.Machines.Items.Any(item => item.Snapshot is not null))
+            {
+                // Runners may live in this process, so nothing another machine sends may end the dashboard.
+                machinesFailed = true;
+                view.Machines.Items = [];
+                view.Machines.Problem = "The other machines are hidden, because one of them sent something that cannot be shown: " + exception.Message;
+                return Draw();
+            }
+        }
+        IRenderable Draw() => (palette ?? Palette.Dark).Apply(DashboardView.Render(WithQueueAlerts(source.Current), view, console.Profile.Width, console.Profile.Height, time.GetUtcNow()));
         // The daemon has no GitHub access, so whoever shows the alerts about queued jobs works them out.
         DashboardSnapshot WithQueueAlerts(DashboardSnapshot snapshot) =>
             builds?.Monitor.QueueAlerts(snapshot.Runners) is { Count: > 0 } queue ? snapshot with { Alerts = [.. snapshot.Alerts, .. queue] } : snapshot;
         void Notify()
         {
             DashboardSnapshot snapshot = WithQueueAlerts(source.Current);
-            foreach (JobNotice notice in notifier.Poll(snapshot, time.GetUtcNow(), elsewhere: snapshot.DesktopNotifications))
+            foreach (JobNotice notice in notifier.Poll(snapshot, time.GetUtcNow(), elsewhere: machines?.Name is null ? snapshot.DesktopNotifications : null))
                 console.Profile.Out.Writer.Write($"\e]9;{notice.TerminalText}\a");
         }
         try
@@ -53,6 +74,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     view.ExpireNotice(time.GetUtcNow());
                     view.SyncHistory(source.Current);
                     view.Builds.Update(builds?.Monitor.Current, time.GetUtcNow());
+                    if (!machinesFailed && machines?.Monitor is { } monitored) view.Machines.Items = monitored.Current;
                     Notify();
                     foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                     {
@@ -101,6 +123,8 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                         buildTasks.Add(ActAsync(run, action, linked.Token));
                     }
                     hotkeys.ResetBuildRequests();
+                    foreach (string name in hotkeys.MachineRetries) machines?.Monitor?.Retry(name);
+                    hotkeys.ResetMachineRetries();
                     foreach (Task done in buildTasks.Where(task => task.IsCompleted).ToArray()) { buildTasks.Remove(done); await done; }
                     if (monitor.IsFaulted) { view.SetNotice("Builds stopped updating: " + monitor.Exception.GetBaseException().Message); monitor = Task.CompletedTask; }
                     if (historyTask is { IsCompleted: true }) { await historyTask; historyTask = null; }
@@ -182,6 +206,8 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             try { await monitor; }
             catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
             catch (Exception) when (monitor.IsFaulted) { }
+            try { await others; }
+            catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
             try { await reader; }
             catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
             catch (Exception) when (reader.IsFaulted) { }

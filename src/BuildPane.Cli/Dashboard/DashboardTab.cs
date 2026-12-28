@@ -6,6 +6,7 @@ public enum DashboardTab
     Runners,
     Builds,
     History,
+    Machines,
 }
 
 internal sealed record DashboardTabInfo(DashboardTab Tab, string Name, string ShortName);
@@ -19,6 +20,7 @@ internal static class DashboardTabs
         new(DashboardTab.Runners, "Runners", "Run"),
         new(DashboardTab.Builds, "Builds", "Bld"),
         new(DashboardTab.History, "History", "Hist"),
+        new(DashboardTab.Machines, "Machines", "Mach"),
     ];
 
     public static DashboardTab? ForKey(char key)

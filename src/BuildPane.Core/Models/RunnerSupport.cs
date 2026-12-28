@@ -14,7 +14,7 @@ public sealed record RunnerSupport(string RunnerId, string Version, DateTimeOffs
     /// <summary>One sentence without its final period, or null while there is nothing to do.</summary>
     public string? Warning(DateTimeOffset now)
     {
-        if (now < EndsAt - WarnBefore) return null;
+        if (EndsAt - now > WarnBefore) return null;
         string date = EndsAt.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), command = $"Run 'buildpane runner update {RunnerId}'";
         return now < EndsAt ? $"{command} before {date}: then GitHub gives no more jobs to its version {Version}"
             : $"{command}: GitHub gives no jobs to its version {Version} since {date}";

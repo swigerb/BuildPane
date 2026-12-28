@@ -27,6 +27,7 @@ public sealed partial class DocumentJsonContext : JsonSerializerContext;
     RespectNullableAnnotations = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(BridgeMessage))]
+[JsonSerializable(typeof(RelayGreeting))]
 [JsonSerializable(typeof(HookEvent))]
 [JsonSerializable(typeof(LogEntry))]
 public sealed partial class WireJsonContext : JsonSerializerContext;

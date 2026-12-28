@@ -6,6 +6,9 @@ public sealed record BuildPaneConfig
 
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public IReadOnlyList<RunnerProfile> Runners { get; init; } = [];
+
+    /// <summary>Other machines to show next to this one.</summary>
+    public IReadOnlyList<MachineProfile> Machines { get; init; } = [];
     public BuildPaneSettings Settings { get; init; } = new();
     public HookSettings Hooks { get; init; } = new();
     public NotificationSettings Notifications { get; init; } = new();

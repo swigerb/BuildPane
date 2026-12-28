@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 
 namespace BuildPane.Core.Ipc;
@@ -28,6 +29,15 @@ public static class BridgeProtocol
     public const int MaxServerFrameBytes = 4 * 1024 * 1024;
     public const string ShutdownReason = "The daemon is shutting down.";
     public const string FailureReason = "The daemon stopped unexpectedly.";
+}
+
+/// <summary>
+/// First line that <c>buildpane relay</c> writes, after <see cref="Prefix"/>. Login scripts can print something before it.
+/// The bytes after a line with <see cref="BridgeConnectStatus.Connected"/> are the daemon's.
+/// </summary>
+public sealed record RelayGreeting(BridgeConnectStatus Status, string AppVersion, string? Message = null)
+{
+    public const string Prefix = "buildpane-relay:";
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]

@@ -16,6 +16,10 @@ public interface IProcessRunner
     /// </summary>
     IManagedProcess Start(ProcessSpec spec);
 
+    /// <summary>Starts a long-running child to exchange bytes with over its standard input and output.</summary>
+    /// <exception cref="System.ComponentModel.Win32Exception">The executable is missing or cannot be started.</exception>
+    IProcessPipe StartPipe(ProcessSpec spec) => throw new NotSupportedException();
+
     /// <summary>
     /// Starts a windowless process that outlives this one, and returns its id. On Windows it gets a hidden console of
     /// its own, which it needs in order to interrupt its own children.
@@ -44,6 +48,16 @@ public sealed record ProcessResult(int ExitCode, string StandardOutput, string S
 }
 
 public readonly record struct ProcessOutputLine(string Text, bool IsError);
+
+/// <summary>Disposing kills the process tree if it is still running.</summary>
+public interface IProcessPipe : IAsyncDisposable
+{
+    Stream Input { get; }
+    Stream Output { get; }
+
+    /// <summary>Completes with the exit code and the end of standard error, which is raw.</summary>
+    Task<(int ExitCode, string Error)> Completion { get; }
+}
 
 /// <summary>Disposing kills the process tree if it is still running.</summary>
 public interface IManagedProcess : IAsyncDisposable

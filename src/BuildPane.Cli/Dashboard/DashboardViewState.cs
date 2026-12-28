@@ -1,3 +1,4 @@
+using BuildPane.Cli.Machines;
 using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Dashboard;
@@ -7,6 +8,10 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public DashboardMode Mode { get; set; }
     public MinuteMultipliers MinuteMultipliers { get; set; } = new();
     public BuildsViewState Builds { get; } = new();
+    public MachinesViewState Machines { get; } = new();
+
+    /// <summary>Set when the whole dashboard shows another machine, which can only be looked at.</summary>
+    public string? Machine { get; set; }
     public ProcessesViewState Processes { get; } = new();
     public DashboardTab Tab { get; private set; }
 
@@ -37,6 +42,9 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     private readonly Dictionary<Guid, string> historyActions = [];
     public void ExpireNotice(DateTimeOffset now) { if (noticeUntil is not null && now >= noticeUntil) { Notice = null; noticeUntil = null; } }
     public LogBuffer Logs { get; } = new(logBufferLines);
+
+    /// <summary>The runners the current tab is about: those of all machines in the Runners tab, elsewhere only its own.</summary>
+    public DashboardSnapshot Visible(DashboardSnapshot local) => Tab == DashboardTab.Runners ? Machines.Combine(local) : local;
 
     public RunnerState? LogRunner(DashboardSnapshot snapshot)
     {
@@ -178,10 +186,25 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         return true;
     }
 
-    /// <summary>Shows the runner selected in the Runners tab on the Overview tab.</summary>
-    public void OpenRunner(DashboardSnapshot snapshot)
+    /// <summary>Shows the runner selected in the Runners tab on the Overview tab, which has the live output of this computer only.</summary>
+    public void OpenRunner(DashboardSnapshot local)
     {
-        if (snapshot.Runners.Count > 0) ShowRunner(snapshot, snapshot.Runners[RunnerIndexFor(snapshot)].RunnerId);
+        DashboardSnapshot shown = Visible(local);
+        if (shown.Runners.Count == 0) return;
+        string id = shown.Runners[RunnerIndexFor(shown)].RunnerId;
+        if (Machines.Find(id) is var (machine, _)) SetNotice($"For live output run: buildpane watch --machine {machine.Profile.Name}");
+        else ShowRunner(local, id);
+    }
+
+    /// <summary>Selects the first runner of a machine in the Runners tab.</summary>
+    /// <param name="machine">Null for this computer.</param>
+    /// <returns>False when it has none.</returns>
+    public bool ShowRunners(DashboardSnapshot local, MachineState? machine)
+    {
+        if ((machine is null ? local : machine.Snapshot)?.Runners is not { Count: > 0 } runners) return false;
+        runnerSelection = machine is null ? runners[0].RunnerId : MachinesViewState.RunnerId(machine.Profile.Name, runners[0].RunnerId);
+        SelectTab(DashboardTab.Runners);
+        return true;
     }
 
     public int HistoryIndexFor(DashboardSnapshot snapshot)

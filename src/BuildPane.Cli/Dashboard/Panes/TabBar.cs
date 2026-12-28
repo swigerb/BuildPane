@@ -9,12 +9,12 @@ internal static class TabBar
 {
     private enum NameLength { Full, Short, ActiveOnly, None }
 
-    public static IRenderable Render(DashboardSnapshot snapshot, DashboardTab active, int width)
+    public static IRenderable Render(DashboardSnapshot snapshot, DashboardTab active, int width, MachinesViewState? machines = null)
     {
         List<Fragment> parts = [];
         foreach (NameLength length in Enum.GetValues<NameLength>())
         {
-            parts = Parts(snapshot, active, length);
+            parts = Parts(snapshot, active, length, machines);
             if (Cells(parts) <= width) break;
         }
         const string hint = "[Tab] next ";
@@ -23,17 +23,18 @@ internal static class TabBar
     }
 
     /// <summary>How many things in a tab need the user, shown as a badge on it.</summary>
-    internal static int Attention(DashboardSnapshot snapshot, DashboardTab tab) => tab switch
+    internal static int Attention(DashboardSnapshot snapshot, DashboardTab tab, MachinesViewState? machines = null) => tab switch
     {
         DashboardTab.Runners => snapshot.Runners.Count(runner => NeedsAttention(runner) || snapshot.Alerts.Any(alert => alert.RunnerId == runner.RunnerId)),
         DashboardTab.Builds => snapshot.Alerts.Count(BuildsPane.IsQueued),
+        DashboardTab.Machines => machines is null ? 0 : machines.Items.Count(MachinesPane.NeedsAttention) + (machines.Problem is null ? 0 : 1),
         _ => 0,
     };
 
     internal static bool NeedsAttention(RunnerState runner) =>
         runner.Status is RunnerStatus.BackingOff or RunnerStatus.NeedsRegistration or RunnerStatus.Faulted;
 
-    private static List<Fragment> Parts(DashboardSnapshot snapshot, DashboardTab active, NameLength length)
+    private static List<Fragment> Parts(DashboardSnapshot snapshot, DashboardTab active, NameLength length, MachinesViewState? machines)
     {
         var parts = new List<Fragment>();
         for (int index = 0; index < DashboardTabs.All.Count; index++)
@@ -50,7 +51,7 @@ internal static class TabBar
             };
             // The brackets mark the active tab for terminals without color.
             parts.Add(new Fragment((selected ? "[" : " ") + (index + 1).ToString(CultureInfo.InvariantCulture) + name, color, selected));
-            int attention = Attention(snapshot, tab.Tab);
+            int attention = Attention(snapshot, tab.Tab, machines);
             if (attention > 0) parts.Add(new Fragment($" !{attention.ToString(CultureInfo.InvariantCulture)}", Color.Yellow, true));
             parts.Add(new Fragment(selected ? "]" : " ", color, selected));
         }

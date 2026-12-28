@@ -6,7 +6,7 @@ using Spectre.Console.Cli;
 namespace BuildPane.Cli.Commands;
 
 public sealed class StartCommand(CommandOutput outputService, DaemonLauncher launcher, IKeyReader keys, TimeProvider time, IConfigStore? config = null,
-    IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null) : BuildPaneCommand<StartSettings>(outputService)
+    IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null, IMachineConnector? connector = null) : BuildPaneCommand<StartSettings>(outputService)
 {
     protected override async Task<int> RunAsync(StartSettings settings, CancellationToken cancellationToken)
     {
@@ -15,7 +15,7 @@ public sealed class StartCommand(CommandOutput outputService, DaemonLauncher lau
         string message = source.Current.Runners.Any(runner => runner.Status == Core.Models.RunnerStatus.Draining)
             ? "Daemon is running and draining; waiting for active jobs to finish." : "Daemon is running.";
         if (settings.Watch)
-            await WatchCommand.DisplayAsync(Output, source, settings, keys, time, cancellationToken, config, history, rerun, builds);
+            await WatchCommand.DisplayAsync(Output, source, settings, keys, time, cancellationToken, config, history, rerun, builds, connector);
         else if (settings.Json)
             Output.Json(new CommandMessage(message));
         else
