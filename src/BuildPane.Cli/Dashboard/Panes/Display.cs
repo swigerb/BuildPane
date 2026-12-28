@@ -66,6 +66,29 @@ internal static class Display
         return "https://github.com" + path;
     }
 
+    public static string Alert(JobAlertKind kind) => kind switch
+    {
+        JobAlertKind.Slow => "Slow",
+        JobAlertKind.Stuck => "Possibly stuck",
+        JobAlertKind.Waiting => "Waiting",
+        JobAlertKind.NoMatchingRunner => "No matching runner",
+        _ => "Alert",
+    };
+
+    /// <summary>A whole alert on one line, with what to do about it.</summary>
+    public static string Alert(JobAlert alert) => Alert(alert, int.MaxValue);
+
+    /// <summary>Shortens the reason first, because the command is what the user needs.</summary>
+    public static string Alert(JobAlert alert, int width) =>
+        AlertText($"{Alert(alert.Kind)}: {alert.Job}{(alert.RunnerId is null ? "" : $" on {alert.RunnerId}")}. {alert.Reason}", alert, width);
+
+    public static string AlertText(string text, JobAlert alert, int width)
+    {
+        string command = $". Try: {alert.Command}";
+        int room = width - PaneContent.Cells(command);
+        return room < 12 ? PaneContent.Shorten(text + command, width) : PaneContent.Shorten(text, room) + command;
+    }
+
     public static TimeSpan? JobAverage(JobExecution job, IReadOnlyList<JobExecution> history)
     {
         if (job.AverageDuration is { } average) return average;

@@ -18,23 +18,33 @@ internal static class FleetPane
                 lines.Add(PaneLine.Text(" Fleet", Color.White, true));
                 int limit = Math.Clamp(available - 7, 1, 6);
                 int shown = snapshot.Runners.Count > limit ? Math.Max(1, limit - 1) : snapshot.Runners.Count;
+                // A runner with an alert must not be among the hidden ones while there is room for it.
+                RunnerState[] runners = snapshot.Runners.OrderBy(runner => HasAlert(snapshot, runner) ? 0 : 1).ToArray();
                 int selected = -1;
                 for (int index = 0; index < snapshot.Runners.Count; index++)
-                    if (snapshot.Runners[index].RunnerId == view.FocusedRunnerId) { selected = index; break; }
+                    if (runners[index].RunnerId == view.FocusedRunnerId) { selected = index; break; }
                 int first = selected >= shown ? selected - shown + 1 : 0;
-                foreach (RunnerState runner in snapshot.Runners.Skip(first).Take(shown))
+                foreach (RunnerState runner in runners.Skip(first).Take(shown))
                 {
                     bool focused = runner.RunnerId == view.FocusedRunnerId || snapshot.Runners.Count == 1;
                     string id = PaneContent.Shorten(runner.RunnerId, 18);
                     string marker = focused ? " > " : "   ";
-                    string icon = $" {Display.StatusIcon(runner.Status)} ";
+                    JobAlert? alert = snapshot.Alerts.FirstOrDefault(item => item.RunnerId == runner.RunnerId);
+                    string icon = alert is null ? $" {Display.StatusIcon(runner.Status)} " : $" ! {Display.Alert(alert.Kind)} ";
                     int budget = Math.Max(0, contentWidth - PaneContent.Cells(marker + id + icon));
                     string detail = runner.CurrentJob is { } job ? Detail(job.Repository ?? runner.Target, job.JobName, budget) : PaneContent.Shorten("idle", budget);
                     lines.Add(new(new Fragment(marker, Color.Cyan1),
-                        new Fragment(id), new Fragment(icon, Display.StatusColor(runner.Status)),
+                        new Fragment(id), new Fragment(icon, alert is null ? Display.StatusColor(runner.Status) : Color.Yellow, alert is not null),
                         new Fragment(detail, Color.Grey, Right: true)));
                 }
-                if (snapshot.Runners.Count > shown) lines.Add(PaneLine.Text($"  +{snapshot.Runners.Count - shown} more", Color.Grey));
+                if (snapshot.Runners.Count > shown)
+                {
+                    int hidden = runners.Where((runner, index) => (index < first || index >= first + shown) && HasAlert(snapshot, runner)).Count();
+                    lines.Add(new(new Fragment($"  +{snapshot.Runners.Count - shown} more", Color.Grey), new Fragment(hidden == 0 ? "" : $"  ! {hidden} with an alert", Color.Yellow, true)));
+                }
+                JobAlert[] unmatched = snapshot.Alerts.Where(alert => alert.RunnerId is null).ToArray();
+                if (unmatched.Length > 0 && lines.Count + 4 < available)
+                    lines.Add(PaneLine.Text(PaneContent.Shorten($"   ! {Display.Alert(unmatched[0].Kind)}: {(unmatched.Length == 1 ? unmatched[0].Job : $"{unmatched.Length} jobs")}", contentWidth), Color.Yellow, true));
             }
         }
 
@@ -83,6 +93,8 @@ internal static class FleetPane
         }
         return new PaneContent("Fleet / Host / Recent Runs", lines, height, joinLeft: true);
     }
+
+    private static bool HasAlert(DashboardSnapshot snapshot, RunnerState runner) => snapshot.Alerts.Any(alert => alert.RunnerId == runner.RunnerId);
 
     private static string Detail(string repository, string job, int width)
     {

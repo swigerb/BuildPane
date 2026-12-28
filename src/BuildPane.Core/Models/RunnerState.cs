@@ -57,4 +57,7 @@ public sealed record RunnerState
     public int ConsecutiveFailures { get; init; }
     public JobExecution? CurrentJob { get; init; }
     public JobExecution? LastJob { get; init; }
+
+    /// <summary>When the current or last job last wrote something.</summary>
+    public DateTimeOffset? LastOutputAt { get; init; }
 }

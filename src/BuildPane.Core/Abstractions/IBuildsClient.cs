@@ -27,4 +27,7 @@ public interface IBuildsClient
 
     /// <summary>What the last answer from this host said, or null before the first one.</summary>
     GitHubRateLimit? RateLimit(string host);
+
+    /// <summary>When this host accepts requests again after it refused one for asking too much, or null if it never did.</summary>
+    DateTimeOffset? RetryAt(string host);
 }

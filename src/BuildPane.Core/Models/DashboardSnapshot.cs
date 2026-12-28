@@ -22,6 +22,11 @@ public sealed record DashboardSnapshot
     /// <summary>Newest first.</summary>
     public IReadOnlyList<JobExecution> RecentRuns { get; init; } = [];
 
+    /// <summary>
+    /// Slow and possibly stuck jobs. Alerts about queued jobs need GitHub and are added by the process that shows them.
+    /// </summary>
+    public IReadOnlyList<JobAlert> Alerts { get; init; } = [];
+
     public RunHistorySummary Totals { get; init; } = RunHistorySummary.Empty;
 
     /// <summary>

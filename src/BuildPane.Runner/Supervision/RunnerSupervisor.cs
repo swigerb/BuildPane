@@ -377,7 +377,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             await foreach (ProcessOutputLine line in child.ReadOutputAsync(cancellationToken))
             {
                 services.Log.Publish(profile.Id, line.IsError ? LogSource.Stderr : LogSource.Stdout, line.IsError ? LogSeverity.Warning : LogSeverity.Info, line.Text);
-                lock (gate) if (state.CurrentJob is not null) capture?.Add(line.Text, line.IsError ? LogSeverity.Warning : LogSeverity.Info, services.Redactor);
+                lock (gate) if (state.CurrentJob is not null)
+                {
+                    state = state with { LastOutputAt = services.Time.GetUtcNow() };
+                    capture?.Add(line.Text, line.IsError ? LogSeverity.Warning : LogSeverity.Info, services.Redactor);
+                }
                 RunnerSignal? signal = services.Parser.ParseOutput(line.Text);
                 if (signal is null) continue;
                 Apply(signal);
@@ -403,7 +407,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 workerResult = null;
                 JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = profile.Id, JobName = services.Redactor.Redact(started.JobName), StartedAt = signal.Timestamp ?? services.Time.GetUtcNow() };
                 capture = new();
-                state = state with { CurrentJob = job }; Set(cancelingJob is null ? RunnerStatus.Busy : RunnerStatus.Stopping);
+                state = state with { CurrentJob = job, LastOutputAt = services.Time.GetUtcNow() }; Set(cancelingJob is null ? RunnerStatus.Busy : RunnerStatus.Stopping);
                 jobCancellation = new();
                 diagnostics = ObserveDiagnosticsAsync(job, capture, jobCancellation.Token);
                 hookEvents = ObserveHooksAsync(job, capture, jobCancellation.Token);
@@ -539,6 +543,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     bool live = state.CurrentJob?.Id == job.Id;
                     bool last = state.LastJob?.Id == job.Id;
                     if (!live && !last) continue;
+                    if (live && signal is (StepOutputSignal or StepStartedSignal or StepCompletedSignal)) state = state with { LastOutputAt = services.Time.GetUtcNow() };
                     if (live && signal is WorkerJobResultSignal result) workerResult = result.Result;
                     JobExecution current = live ? state.CurrentJob! : state.LastJob!;
                     if (signal is StepStartedSignal start)

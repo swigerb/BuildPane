@@ -4,6 +4,7 @@ using System.Text.Json;
 using BuildPane.Cli.Commands;
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using BuildPane.Runner.Builds;
@@ -218,6 +219,86 @@ public sealed class BuildsTabTests
             }
     }
 
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Alerts_show_in_the_header_the_tabs_and_the_runner_lists(int width, int height)
+    {
+        DashboardSnapshot snapshot = Alerting();
+        DashboardViewState view = View();
+        view.SelectTab(DashboardTab.Overview);
+        string overview = Frame(view, width, height, snapshot);
+        Assert.Contains("! 2 alerts", overview);
+        Assert.Contains("Runners !1", overview);
+        Assert.Contains("Builds !1", overview);
+        Assert.Contains(width == 80 ? "! 1/2 Possibly stuck: build on pc. No new output" : "for 16m. Try: buildpane watch", overview);
+        if (width == 160)
+        {
+            Assert.Contains("! Possibly stuck", overview);
+            Assert.Contains("! No matching runner: gpu job", overview);
+        }
+        Assert.Contains("Try: buildpane watch", overview);
+        string next = Frame(view, width, height, snapshot, Now.AddSeconds(5));
+        Assert.Contains("! 2/2 No matching runner: gpu job", next);
+        Assert.Contains("Try: buildpane runner add", next);
+        view.Builds.Update(Loaded());
+        view.SelectTab(DashboardTab.Builds);
+        string builds = Frame(view, width, height, snapshot);
+        Assert.Contains(" ! No matching runner: gpu job. Queued for 12m", builds);
+        Assert.Equal(1, builds.Split("Try: buildpane runner add").Length - 1);
+        view.SelectTab(DashboardTab.Runners);
+        string runners = Frame(view, width, height, snapshot);
+        Assert.Contains("! Possibly stuck", runners);
+        Assert.Contains("almost no CPU use for 16m. Try: buildpane watch", runners);
+        Assert.DoesNotContain("alert", Frame(view, width, height, Snapshot()));
+    }
+
+    [Fact]
+    public void Alerts_fit_every_terminal_size()
+    {
+        foreach (DashboardTab tab in Enum.GetValues<DashboardTab>())
+            foreach (int width in new[] { 1, 5, 20, 40, 74, 80, 99, 100, 120, 160 })
+                for (int height = 1; height <= 45; height += height < 12 ? 1 : 11)
+                {
+                    DashboardViewState view = View();
+                    view.SelectTab(tab);
+                    string[] lines = Frame(view, width, height, Alerting()).TrimEnd('\n').Split('\n');
+                    Assert.True(lines.Length <= height, $"{tab} {width}x{height}: {lines.Length} lines");
+                    Assert.All(lines, line => Assert.True(PaneContent.Cells(line) <= width, $"{tab} {width}x{height}: {line}"));
+                }
+    }
+
+    [Fact]
+    public void A_runner_with_an_alert_is_listed_first_and_hidden_alerts_are_counted()
+    {
+        DashboardSnapshot snapshot = Alerting();
+        RunnerState[] runners = Enumerable.Range(0, 9).Select(index => snapshot.Runners[1] with { RunnerId = "r" + index, Name = "r" + index }).ToArray();
+        JobAlert alert = snapshot.Alerts[0];
+        snapshot = snapshot with { Runners = runners, Alerts = [alert with { RunnerId = "r7" }] };
+        DashboardViewState view = View();
+        view.SelectTab(DashboardTab.Overview);
+        string frame = Frame(view, 160, 45, snapshot);
+        Assert.Matches("r7 +! Possibly stuck", frame);
+        Assert.DoesNotContain("with an alert", frame);
+        snapshot = snapshot with { Alerts = [.. runners.Select(runner => alert with { RunnerId = runner.RunnerId })] };
+        Assert.Contains("+4 more  ! 4 with an alert", Frame(view, 160, 45, snapshot));
+    }
+
+    private static DashboardSnapshot Alerting()
+    {
+        DashboardSnapshot snapshot = Snapshot();
+        var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "pc", JobName = "build", Repository = "octo/api", StartedAt = Now.AddMinutes(-16) };
+        return snapshot with
+        {
+            Runners = [snapshot.Runners[0] with { Status = RunnerStatus.Busy, CurrentJob = job }, snapshot.Runners[1]],
+            Alerts =
+            [
+                new(JobAlertKind.Stuck, "build", "octo/api", "pc", Now.AddMinutes(-16), "No new output and almost no CPU use for 16m", "buildpane watch"),
+                new(JobAlertKind.NoMatchingRunner, "gpu job", "octo/api", null, Now.AddMinutes(-12), "Queued for 12m; no runner here serves octo/api with the labels gpu", "buildpane runner add"),
+            ],
+        };
+    }
+
     [Fact]
     public void Messages_go_away_after_a_while()
     {
@@ -330,10 +411,10 @@ public sealed class BuildsTabTests
         return controller;
     }
 
-    private static string Frame(DashboardViewState view, int width, int height)
+    private static string Frame(DashboardViewState view, int width, int height, DashboardSnapshot? snapshot = null, DateTimeOffset? now = null)
     {
         var console = new TestConsole().Width(width).Height(height).SupportsUnicode(true);
-        console.Write(DashboardView.Render(Snapshot(), view, width, height, Now));
+        console.Write(DashboardView.Render(snapshot ?? Snapshot(), view, width, height, now ?? Now));
         return console.Output.Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
@@ -387,6 +468,7 @@ public sealed class BuildsTabTests
         public Task RerunFailedJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task CancelRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) { Canceled.Add(runId); return Task.CompletedTask; }
         public GitHubRateLimit? RateLimit(string host) => null;
+        public DateTimeOffset? RetryAt(string host) => null;
     }
 
     private sealed class Processes : IProcessRunner
