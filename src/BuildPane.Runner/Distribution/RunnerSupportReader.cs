@@ -24,12 +24,12 @@ public sealed class RunnerSupportReader(IGitHubClient github, IAppPaths paths, T
     public async Task<IReadOnlyList<RunnerSupport>> ReadAsync(IEnumerable<RunnerProfile> runners, CancellationToken cancellationToken = default)
     {
         await gate.WaitAsync(cancellationToken);
+        bool changed = false;
         try
         {
             foreach ((string key, Entry entry) in await LoadAsync(cancellationToken))
                 if (!memory.TryGetValue(key, out Entry? known) || known.CheckedAt < entry.CheckedAt) memory[key] = entry;
             List<RunnerSupport> found = [];
-            bool changed = false;
             foreach (var group in runners.Select(runner => (Runner: runner, Version: InstalledVersion(runner.InstallDirectory))).Where(item => item.Version is not null)
                 .GroupBy(item => new Uri(item.Runner.GitHubUrl).Host.ToLowerInvariant() + "/" + item.Version))
             {
@@ -38,7 +38,7 @@ public sealed class RunnerSupportReader(IGitHubClient github, IAppPaths paths, T
                 {
                     RunnerVersionSupport? support = null;
                     // The end is the same everywhere, but the account may be allowed to ask for only some of them.
-                    foreach (var (runner, version) in group.DistinctBy(item => item.Runner.Target, StringComparer.OrdinalIgnoreCase).Take(3))
+                    foreach (var (runner, version) in group.DistinctBy(item => item.Runner.Target, StringComparer.OrdinalIgnoreCase).Take(2))
                         if ((support = await github.GetRunnerVersionSupportAsync(runner.Scope, runner.Target, runner.GitHubUrl, version!, cancellationToken)) is not null) break;
                     // An earlier answer is better than none.
                     memory[group.Key] = entry = new(now, support is null ? entry?.EndsAt : support.EndsAt, support is not null);
@@ -46,10 +46,14 @@ public sealed class RunnerSupportReader(IGitHubClient github, IAppPaths paths, T
                 }
                 if (entry.EndsAt is { } end) found.AddRange(group.Select(item => new RunnerSupport(item.Runner.Id, item.Version!, end)));
             }
-            if (changed) await SaveAsync(cancellationToken);
             return found;
         }
-        finally { gate.Release(); }
+        finally
+        {
+            // Also when time ran out, or the next call would wait for the same answers again.
+            try { if (changed) await SaveAsync(); }
+            finally { gate.Release(); }
+        }
     }
 
     internal static string? InstalledVersion(string directory)
@@ -69,7 +73,7 @@ public sealed class RunnerSupportReader(IGitHubClient github, IAppPaths paths, T
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) { return []; }
     }
 
-    private async Task SaveAsync(CancellationToken cancellationToken)
+    private async Task SaveAsync()
     {
         // Versions that are no longer installed anywhere drop out after a while.
         memory = memory.Where(item => time.GetUtcNow() - item.Value.CheckedAt < TimeSpan.FromDays(30)).ToDictionary();
@@ -78,7 +82,7 @@ public sealed class RunnerSupportReader(IGitHubClient github, IAppPaths paths, T
         {
             Directory.CreateDirectory(paths.StateDirectory);
             await using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                await JsonSerializer.SerializeAsync(stream, memory, RunnerSupportJsonContext.Default.DictionaryStringEntry, cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, memory, RunnerSupportJsonContext.Default.DictionaryStringEntry);
             File.Move(temporary, file, true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }

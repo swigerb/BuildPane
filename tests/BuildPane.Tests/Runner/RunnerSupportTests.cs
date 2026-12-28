@@ -78,6 +78,23 @@ public sealed class RunnerSupportTests : IDisposable
     }
 
     [Fact]
+    public async Task An_answer_that_arrived_before_time_ran_out_is_kept()
+    {
+        github.Answer = new(Now.AddDays(3));
+        using var canceled = new CancellationTokenSource();
+        RunnerProfile first = Install("a");
+        // Another host has an answer of its own.
+        RunnerProfile second = Install("b") with { GitHubUrl = "https://github.example.com" };
+        github.Asking = target => { if (target == "o/b") { canceled.Cancel(); canceled.Token.ThrowIfCancellationRequested(); } };
+        using (var reader = Reader())
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reader.ReadAsync([first, second], canceled.Token));
+        github.Asking = null;
+        using var next = Reader();
+        Assert.Single(await next.ReadAsync([first], Token));
+        Assert.Equal(["o/a " + Version, "o/b " + Version], github.Asked);
+    }
+
+    [Fact]
     public async Task Without_an_answer_or_with_a_broken_cache_nothing_is_reported()
     {
         Directory.CreateDirectory(new AppPaths(root).StateDirectory);
@@ -155,10 +172,12 @@ public sealed class RunnerSupportTests : IDisposable
     private sealed class GitHub : IGitHubClient
     {
         internal RunnerVersionSupport? Answer;
+        internal Action<string>? Asking;
         internal ConcurrentQueue<string> Asked { get; } = [];
         public Task<RunnerVersionSupport?> GetRunnerVersionSupportAsync(RunnerScope scope, string target, string gitHubUrl, string version, CancellationToken cancellationToken = default)
         {
             Asked.Enqueue(target + " " + version);
+            Asking?.Invoke(target);
             return Task.FromResult(Answer);
         }
         public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => throw new NotSupportedException();

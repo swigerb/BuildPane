@@ -24,7 +24,9 @@ internal static class LogPane
             {
                 LogSeverity.Error => "[ERR]",
                 LogSeverity.Warning => "[WARN]",
-                _ => entry.Source == LogSource.Step ? "[step]" : "",
+                _ when entry.Source == LogSource.Step => "[step]",
+                LogSeverity.Notice => "[note]",
+                _ => "",
             }).PadRight(6) + " ";
             lines.Add(new(new Fragment($" {entry.Timestamp:HH:mm:ss} ", Color.Grey),
                 new Fragment(marker, Color.Grey), new Fragment(entry.Text, color)));

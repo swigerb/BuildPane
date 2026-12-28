@@ -7,7 +7,7 @@ using Spectre.Console;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore history, IConfigStore? config = null, IKeyReader? keys = null) : BuildPaneCommand<HistorySettings>(outputService)
+public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore history, IConfigStore? config = null) : BuildPaneCommand<HistorySettings>(outputService)
 {
     protected override async Task<int> RunAsync(HistorySettings settings, CancellationToken cancellationToken)
     {
@@ -31,9 +31,7 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
             if (summary.UnpricedRuns > 0) Output.Line($"{summary.UnpricedRuns} older {(summary.UnpricedRuns == 1 ? "run has" : "runs have")} no price and {(summary.UnpricedRuns == 1 ? "is" : "are")} not in the dollar amounts.");
             Output.Line("Estimates: rounded up per job; saved minutes use the OS multiplier, dollars the price when the job ran.");
             Output.Line("Public and skipped jobs count as 0.");
-            Palette palette = Palette.Dark;
-            if (keys is not null && summary.TotalRuns > 0)
-                (palette, _) = await TerminalBackground.PaletteAsync(Output, keys, configured?.Theme ?? ColorTheme.Auto, cancellationToken);
+            Palette palette = TerminalBackground.EnvironmentPalette(configured?.Theme ?? ColorTheme.Auto);
             if (summary.TotalRuns > 0)
             {
                 Output.Line(settings.Limit is null ? "Run results (percent of all runs):" : "Run results (percent of selected runs):");

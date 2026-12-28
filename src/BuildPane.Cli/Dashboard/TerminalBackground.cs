@@ -18,73 +18,120 @@ internal sealed partial class TerminalBackground(IKeyReader keys, TextWriter ter
     internal const string Question = "\e]11;?\e\\\e[c";
     internal static readonly TimeSpan Limit = TimeSpan.FromMilliseconds(500);
 
-    private readonly Queue<ConsoleKeyInfo> waiting = [];
+    /// <summary>How long an answer can still arrive.</summary>
+    private static readonly TimeSpan Expected = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long the next piece of an answer can take on a slow connection.</summary>
+    internal static readonly TimeSpan Gap = TimeSpan.FromSeconds(3);
+
+    /// <summary>The same for the rest of what may be just the Escape key, which should not feel slow.</summary>
+    internal static readonly TimeSpan EscapeGap = TimeSpan.FromMilliseconds(300);
+
+    private readonly Queue<ConsoleKeyInfo> typed = [];
+    // Keys that are the beginning of an answer, or are only typed: Escape, a bracket.
+    private readonly List<ConsoleKeyInfo> held = [];
     private readonly StringBuilder answer = new();
     private bool answerExpected;
     private bool inAnswer;
+    private long asked;
+    private long lastPiece;
 
-    /// <summary>The palette for a theme, and the reader to use for keys from then on.</summary>
+    /// <summary>The palette for the dashboard, and the reader to use for keys from then on.</summary>
     internal static async Task<(Palette Palette, IKeyReader Keys)> PaletteAsync(CommandOutput output, IKeyReader keys, ColorTheme theme, CancellationToken cancellationToken)
     {
-        if (!Palette.NeedsBackground(theme) || output.Console.Profile.Capabilities.ColorSystem == ColorSystem.NoColors)
-            return (Palette.For(theme, null), keys);
-        bool? light = null;
         // The Linux console prints questions that it does not know.
-        if (CommandHelpers.Interactive(output) && output.Console.Profile.Capabilities.Ansi && !output.OutputRedirected && !output.InputRedirected
-            && Environment.GetEnvironmentVariable("TERM") is not "linux")
-        {
-            var background = new TerminalBackground(keys, output.Writer, TimeProvider.System);
-            light = await background.IsLightAsync(cancellationToken);
-            keys = background;
-        }
-        return (Palette.For(theme, light ?? FromEnvironment(Environment.GetEnvironmentVariable("COLORFGBG"))), keys);
+        if (!Palette.NeedsBackground(theme) || !CommandHelpers.Interactive(output) || !output.Console.Profile.Capabilities.Ansi
+            || output.Console.Profile.Capabilities.ColorSystem == ColorSystem.NoColors || output.OutputRedirected || output.InputRedirected
+            || Environment.GetEnvironmentVariable("TERM") is "linux")
+            return (EnvironmentPalette(theme), keys);
+        var background = new TerminalBackground(keys, output.Writer, TimeProvider.System);
+        try { return (await background.IsLightAsync(cancellationToken) is { } light ? Palette.For(theme, light) : EnvironmentPalette(theme), background); }
+        catch (IOException) { return (EnvironmentPalette(theme), background); }
     }
+
+    /// <summary>
+    /// The palette without asking the terminal, for commands that only print something: reading the answer would take
+    /// away what the user already typed for the shell.
+    /// </summary>
+    internal static Palette EnvironmentPalette(ColorTheme theme) => Palette.For(theme, FromEnvironment(Environment.GetEnvironmentVariable("COLORFGBG")));
 
     /// <returns>Null when the terminal does not say.</returns>
     internal async Task<bool?> IsLightAsync(CancellationToken cancellationToken)
     {
         // Reading first also turns off the echo, which would print the answer.
-        if (keys.TryReadKey(out ConsoleKeyInfo typed)) waiting.Enqueue(typed);
+        ReadAvailable();
         await terminal.WriteAsync(Question.AsMemory(), CancellationToken.None);
         await terminal.FlushAsync(CancellationToken.None);
         answerExpected = true;
-        long started = time.GetTimestamp();
-        while (time.GetElapsedTime(started) < Limit && !cancellationToken.IsCancellationRequested)
+        asked = time.GetTimestamp();
+        while (time.GetElapsedTime(asked) < Limit && !cancellationToken.IsCancellationRequested)
         {
-            while (keys.TryReadKey(out ConsoleKeyInfo key))
-            {
-                Read(key);
-                if (!answerExpected) return Parse(answer.ToString());
-            }
+            ReadAvailable();
+            if (!answerExpected) break;
             await Task.Delay(TimeSpan.FromMilliseconds(10), time, CancellationToken.None);
         }
-        inAnswer = answer.Length > 0;
         return Parse(answer.ToString());
-    }
-
-    private void Read(ConsoleKeyInfo key)
-    {
-        answer.Append(key.KeyChar);
-        if (Features().IsMatch(answer.ToString())) answerExpected = inAnswer = false;
     }
 
     public bool TryReadKey(out ConsoleKeyInfo key)
     {
-        if (waiting.TryDequeue(out key)) return true;
-        while (keys.TryReadKey(out key))
+        ReadAvailable();
+        return typed.TryDequeue(out key);
+    }
+
+    private void ReadAvailable()
+    {
+        while (keys.TryReadKey(out ConsoleKeyInfo key))
         {
-            if (inAnswer) { Read(key); continue; }
-            if (!answerExpected) return true;
-            // Escape and the next character can arrive as one key with Alt.
-            if (key.KeyChar is ']' or '[' && key.Modifiers.HasFlag(ConsoleModifiers.Alt)) { inAnswer = true; Read(key); continue; }
-            if (key.Key != ConsoleKey.Escape && key.KeyChar != '\e' || !keys.TryReadKey(out ConsoleKeyInfo next)) return true;
-            if (next.KeyChar is ']' or '[') { inAnswer = true; Read(next); continue; }
-            waiting.Enqueue(next);
-            return true;
+            Sort(key);
+            lastPiece = time.GetTimestamp();
         }
-        // An answer comes in one piece; do not wait for the rest of a broken one.
-        inAnswer = false;
-        return false;
+        TimeSpan waited = time.GetElapsedTime(lastPiece);
+        if (held.Count > 0 && waited >= (held[^1].KeyChar == '\e' ? EscapeGap : Gap)) Release();
+        if (inAnswer && waited >= Gap) inAnswer = false;
+        if (answerExpected && !inAnswer && held.Count == 0 && time.GetElapsedTime(asked) >= Expected) answerExpected = false;
+    }
+
+    /// <summary>Tells the answers <c>ESC ]11;color ESC \</c> and <c>ESC [?numbers c</c> from typed keys, one key at a time.</summary>
+    private void Sort(ConsoleKeyInfo key)
+    {
+        char character = key.KeyChar;
+        if (inAnswer)
+        {
+            // The color comes in its own answer, before the one about features.
+            bool features = answer.ToString().Contains('?');
+            if (features ? char.IsAsciiDigit(character) || character is ';' or 'c' : char.IsAsciiLetterOrDigit(character) || character is ';' or ':' or '/' or '#' or '\a')
+            {
+                answer.Append(character);
+                if (features && character == 'c') inAnswer = answerExpected = false;
+                else if (character == '\a') inAnswer = false;
+                return;
+            }
+            inAnswer = false;
+        }
+        if (!answerExpected) { typed.Enqueue(key); return; }
+        switch (held.Count == 0 ? '\0' : held[^1].KeyChar)
+        {
+            case '\e' when character == '\\' && answer.Length > 0: held.Clear(); return;
+            case '\e' when character is ']' or '[': held.Add(key); return;
+            case ']' when character == '1':
+            case '[' when character == '?':
+                answer.Append(held[^1].KeyChar).Append(character);
+                held.Clear();
+                inAnswer = true;
+                return;
+        }
+        Release();
+        // Escape and the next character can arrive as one key with Alt.
+        if (key.Modifiers.HasFlag(ConsoleModifiers.Alt) && character == '\\' && answer.Length > 0) return;
+        if (character is '\e' or ']' or '[') held.Add(key);
+        else typed.Enqueue(key);
+    }
+
+    private void Release()
+    {
+        foreach (ConsoleKeyInfo key in held) typed.Enqueue(key);
+        held.Clear();
     }
 
     internal static bool? Parse(string answer)
@@ -105,7 +152,4 @@ internal sealed partial class TerminalBackground(IKeyReader keys, TextWriter ter
 
     [GeneratedRegex(@"11;rgba?:(?<r>[0-9a-fA-F]{1,4})/(?<g>[0-9a-fA-F]{1,4})/(?<b>[0-9a-fA-F]{1,4})", RegexOptions.CultureInvariant)]
     private static partial Regex Background();
-
-    [GeneratedRegex(@"\[\?[0-9;]*c", RegexOptions.CultureInvariant)]
-    private static partial Regex Features();
 }

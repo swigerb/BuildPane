@@ -107,7 +107,7 @@ public sealed class LocalDashboardSource : IDashboardSource
                     BackgroundRecovered("support");
                 }
                 catch (ConfigException) { }
-                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("support", "Runner version check unavailable", e); }
+                catch (Exception e) when (e is not OutOfMemoryException && !token.IsCancellationRequested) { BackgroundError("support", "Runner version check unavailable", e); }
             }
             while (await timer.WaitForNextTickAsync(token));
         }

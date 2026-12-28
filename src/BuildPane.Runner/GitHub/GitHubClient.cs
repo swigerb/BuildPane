@@ -50,7 +50,7 @@ public sealed class GitHubClient(IProcessRunner processes, HttpClient http, ISec
         try
         {
             string path = $"{(scope == RunnerScope.Repository ? "repos" : "orgs")}/{target}/actions/runners/deprecations/{version}";
-            ProcessResult result = await processes.RunAsync(new("gh", ["api", "--hostname", new Uri(gitHubUrl).Host, path]), TimeSpan.FromSeconds(10), cancellationToken);
+            ProcessResult result = await processes.RunAsync(new("gh", ["api", "--hostname", new Uri(gitHubUrl).Host, path]), TimeSpan.FromSeconds(4), cancellationToken);
             if (result.ExitCode != 0) return null;
             using JsonDocument document = JsonDocument.Parse(result.StandardOutput);
             // Null means that no end is scheduled. A missing value would be an answer of another kind.

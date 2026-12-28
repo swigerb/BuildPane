@@ -120,36 +120,58 @@ public sealed class ColorThemeTests
     }
 
     [Fact]
-    public async Task A_terminal_that_does_not_answer_is_not_waited_for_and_a_late_answer_is_not_a_key()
+    public async Task Typed_keys_are_kept_before_during_and_after_the_question()
     {
         var time = new FakeTimeProvider();
-        var terminal = new Terminal("");
-        terminal.Type("n");
+        var terminal = new Terminal("3" + LightAnswer + "d" + Features);
+        terminal.Type("xy");
         var background = new TerminalBackground(terminal, terminal.Output, time);
-        Task<bool?> asking = background.IsLightAsync(TestContext.Current.CancellationToken);
-        while (!asking.IsCompleted) { time.Advance(TimeSpan.FromMilliseconds(50)); await Task.Delay(1, TestContext.Current.CancellationToken); }
-        Assert.Null(await asking);
+        Assert.True(await background.IsLightAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("xy3d", Keys(background));
+
+        terminal = new Terminal("");
+        background = new TerminalBackground(terminal, terminal.Output, time);
+        Assert.Null(await TimeOutAsync(background, time));
+        // Without an answer, Escape and the brackets are only held for a moment.
+        terminal.Type("r\e");
+        Assert.Equal("r", Keys(background));
+        time.Advance(TerminalBackground.EscapeGap);
+        Assert.Equal("\e", Keys(background));
+        terminal.Type("\e[d");
+        Assert.Equal("\e[d", Keys(background));
+        time.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal("", Keys(background));
         terminal.Type("\e");
-        Assert.Equal("n\e", Keys(background));
-        terminal.Type("q" + LightAnswer);
-        Assert.Equal("q", Keys(background));
-        terminal.Type("\e[?62;22cd");
-        Assert.Equal("d", Keys(background));
-        terminal.Type("\e[");
-        Assert.Equal("\e[", Keys(background));
+        Assert.Equal("\e", Keys(background));
     }
 
     [Fact]
-    public async Task The_rest_of_an_interrupted_answer_is_not_a_key()
+    public async Task A_late_answer_is_never_a_key_wherever_it_is_split()
     {
-        var time = new FakeTimeProvider();
-        var terminal = new Terminal(LightAnswer + "\e[?6");
-        var background = new TerminalBackground(terminal, terminal.Output, time);
+        string answer = LightAnswer + Features;
+        for (int split = 0; split <= answer.Length; split++)
+        {
+            var time = new FakeTimeProvider();
+            var terminal = new Terminal(answer[..split]);
+            var background = new TerminalBackground(terminal, terminal.Output, time);
+            Task<bool?> asking = split == answer.Length ? background.IsLightAsync(TestContext.Current.CancellationToken) : TimeOutAsync(background, time);
+            await asking;
+            for (int poll = 0; poll < 3; poll++)
+            {
+                Assert.True(Keys(background) is "" or "\e", $"Split at {split}.");
+                time.Advance(TimeSpan.FromMilliseconds(200));
+            }
+            terminal.Type(answer[split..] + "q");
+            // The end of an answer without its beginning can leave a backslash, which does nothing.
+            Assert.Equal("q", Keys(background).TrimStart('\\'));
+        }
+    }
+
+    private static async Task<bool?> TimeOutAsync(TerminalBackground background, FakeTimeProvider time)
+    {
         Task<bool?> asking = background.IsLightAsync(TestContext.Current.CancellationToken);
         while (!asking.IsCompleted) { time.Advance(TimeSpan.FromMilliseconds(50)); await Task.Delay(1, TestContext.Current.CancellationToken); }
-        Assert.True(await asking);
-        terminal.Type("2;22cq");
-        Assert.Equal("q", Keys(background));
+        return await asking;
     }
 
     [Theory]
