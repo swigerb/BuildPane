@@ -228,3 +228,7 @@ All below `src/BuildPane.Platform/`.
 ### 2026-12-27: Brian is the only contributor
 **By:** swigerb (recorded by Claude)
 **What:** GitHub must show only `swigerb` as a contributor. AI clients commit with the owner's identity and add no co-author, session, or "Generated with" lines. The rule is in `.github/copilot-instructions.md`, and `attribution` in `.claude/settings.json` turns off Claude Code's defaults. A Squad upgrade can bring back the Copilot co-author lines in `.squad/templates/issue-lifecycle.md` and `.squad/templates/skills/pr-review-response/SKILL.md`; remove them again, then run `squad client sync`.
+
+### 2026-12-28: macOS checks don't block merges when no Mac is free
+**By:** swigerb (recorded by Claude)
+**What:** macOS checks still run, but one that GitHub leaves queued or cancels because no Mac is free doesn't block a merge into `dev` or `main`. One that runs and fails is a real bug and is fixed first. The `main` ruleset requires only the Linux and Windows builds and `independent-review`. This narrows "once checks pass" in the 2026-12-27 decisions.
