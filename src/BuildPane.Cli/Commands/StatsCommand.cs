@@ -1,5 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Core.Abstractions;
@@ -16,12 +14,7 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
         MinuteMultipliers? multipliers = null;
         try { multipliers = config is null ? new() : (await config.LoadAsync(cancellationToken)).Settings.MinuteMultipliers; }
         catch (ConfigException) { multipliers = null; }
-        if (settings.Json)
-        {
-            JsonObject json = JsonSerializer.SerializeToNode(summary, CliJsonContext.Default.RunHistorySummary)!.AsObject();
-            json["minuteMultipliers"] = multipliers is null ? null : JsonSerializer.SerializeToNode(multipliers, CliJsonContext.Default.MinuteMultipliers);
-            Output.Json(json);
-        }
+        if (settings.Json) Output.Json(JsonOutput.Statistics(summary, multipliers));
         else
         {
             Output.Table(["Runs", "Succeeded", "Failed", "Other", "Average"], [new string?[] {

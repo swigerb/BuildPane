@@ -33,20 +33,9 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 
     internal void Json<T>(T value) => Writer.WriteLine(JsonSerializer.Serialize(value, typeof(T), CliJsonContext.Default));
 
-    internal void HistoryJson(IReadOnlyList<JobExecution> jobs)
-    {
-        JsonArray json = JsonSerializer.SerializeToNode(jobs, CliJsonContext.Default.IReadOnlyListJobExecution)!.AsArray();
-        foreach (JsonNode? job in json) job?.AsObject().Remove("steps");
-        Json(json);
-    }
+    internal void HistoryJson(IReadOnlyList<JobExecution> jobs) => Json(JsonOutput.History(jobs));
 
-    internal void StatusJson(StatusOutput status)
-    {
-        JsonObject json = JsonSerializer.SerializeToNode(status, CliJsonContext.Default.StatusOutput)!.AsObject();
-        if (json["snapshot"]?["recentRuns"] is JsonArray recent)
-            foreach (JsonNode? job in recent) job?.AsObject().Remove("steps");
-        Json(json);
-    }
+    internal void StatusJson(StatusOutput status) => Json(JsonOutput.Status(status));
 
     internal void Table(string[] headers, IEnumerable<string?[]> rows)
     {
@@ -54,6 +43,34 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
         foreach (string header in headers) table.AddColumn(header);
         foreach (string?[] row in rows) table.AddRow(row.Select(value => Markup.Escape(PaneContent.Clean(value ?? ""))).ToArray());
         console.Write(table);
+    }
+}
+
+/// <summary>The documents behind <c>--json</c>, which the MCP server returns as well.</summary>
+internal static class JsonOutput
+{
+    /// <summary>Stored runs have no steps, so leave out the property instead of showing an empty list.</summary>
+    internal static JsonArray History(IReadOnlyList<JobExecution> jobs)
+    {
+        JsonArray json = JsonSerializer.SerializeToNode(jobs, CliJsonContext.Default.IReadOnlyListJobExecution)!.AsArray();
+        foreach (JsonNode? job in json) job?.AsObject().Remove("steps");
+        return json;
+    }
+
+    internal static JsonObject Status(StatusOutput status)
+    {
+        JsonObject json = JsonSerializer.SerializeToNode(status, CliJsonContext.Default.StatusOutput)!.AsObject();
+        if (json["snapshot"]?["recentRuns"] is JsonArray recent)
+            foreach (JsonNode? job in recent) job?.AsObject().Remove("steps");
+        return json;
+    }
+
+    /// <param name="multipliers">Null when the configuration could not be read.</param>
+    internal static JsonObject Statistics(RunHistorySummary summary, MinuteMultipliers? multipliers)
+    {
+        JsonObject json = JsonSerializer.SerializeToNode(summary, CliJsonContext.Default.RunHistorySummary)!.AsObject();
+        json["minuteMultipliers"] = multipliers is null ? null : JsonSerializer.SerializeToNode(multipliers, CliJsonContext.Default.MinuteMultipliers);
+        return json;
     }
 }
 

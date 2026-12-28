@@ -20,7 +20,7 @@ using Spectre.Console.Testing;
 
 namespace BuildPane.Tests.Cli;
 
-public sealed class CommandTests
+public sealed partial class CommandTests
 {
     [Fact]
     public async Task Runner_pause_and_resume_persist_before_contacting_the_daemon()
@@ -912,6 +912,7 @@ public sealed class CommandTests
         internal FakeLock Lock { get; } = new();
         internal AppPaths Paths { get; }
         internal CommandAppTester Tester { get; }
+        internal IServiceCollection Services { get; }
         private readonly string? ownedRoot;
 
         internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false, IConfigStore? config = null, bool inputRedirected = true)
@@ -940,6 +941,7 @@ public sealed class CommandTests
             Lock.Available = realBridge;
             services.AddSingleton<ISupervisorLock>(Lock);
             services.AddSingleton(new DoctorRunner([Check]));
+            Services = services;
             Tester = new CommandAppTester(new TypeRegistrar(services), console: Console);
             Tester.SetDefaultCommand<WatchCommand>();
             Tester.Configure(config => { CommandConfiguration.Configure(config); config.PropagateExceptions(); });
@@ -994,12 +996,13 @@ public sealed class CommandTests
     {
         internal FakeSource Source { get; } = new();
         internal bool Connected { get; set; } = true;
+        internal BridgeConnection? Refusal { get; set; }
         internal int UnresponsiveAttempts { get; set; }
         internal int Attempts { get; private set; }
         public Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default) =>
             Task.FromResult(++Attempts <= UnresponsiveAttempts ? new BridgeConnection(BridgeConnectStatus.Unresponsive) :
-                Connected ? new BridgeConnection(BridgeConnectStatus.Connected, Source) : new BridgeConnection(BridgeConnectStatus.NotRunning));
+                Refusal ?? (Connected ? new BridgeConnection(BridgeConnectStatus.Connected, Source) : new BridgeConnection(BridgeConnectStatus.NotRunning)));
     }
 
     private sealed class FakeSource : IDashboardSource
@@ -1011,6 +1014,7 @@ public sealed class CommandTests
         public DashboardMode Mode => DashboardMode.Attached;
         public DashboardSnapshot Current { get; internal set; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, Version = "1", ProcessId = 1 };
         public Task<string?> Completion => completion.Task;
+        internal void Publish(LogEntry entry) => logs.Writer.TryWrite(entry);
         internal void Complete() { completion.TrySetResult(null); logs.Writer.TryComplete(); }
         public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
         { await foreach (var entry in logs.Reader.ReadAllAsync(cancellationToken)) yield return entry; }

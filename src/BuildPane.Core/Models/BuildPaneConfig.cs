@@ -9,6 +9,7 @@ public sealed record BuildPaneConfig
     public BuildPaneSettings Settings { get; init; } = new();
     public HookSettings Hooks { get; init; } = new();
     public NotificationSettings Notifications { get; init; } = new();
+    public McpSettings Mcp { get; init; } = new();
 }
 
 public sealed record HookSettings
@@ -24,6 +25,13 @@ public sealed record NotificationSettings
 
     /// <summary>Notify when any job finishes, whatever its result.</summary>
     public bool OnComplete { get; init; }
+}
+
+/// <summary>The server that AI assistants use, <c>buildpane mcp</c>.</summary>
+public sealed record McpSettings
+{
+    /// <summary>Offer the tools that change something, such as pausing a runner or canceling a job. Off unless asked for.</summary>
+    public bool AllowActions { get; init; }
 }
 
 public sealed record BuildPaneSettings
