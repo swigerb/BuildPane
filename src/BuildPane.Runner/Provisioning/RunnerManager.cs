@@ -4,7 +4,7 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Runner.Provisioning;
 
-public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloader, IRunnerRegistrar registrar, IGitHubClient github, IHookManager hooks, ISupervisorLock supervisorLock, IAppPaths paths) : IRunnerManager
+public sealed partial class RunnerManager(IConfigStore config, IRunnerDownloader downloader, IRunnerRegistrar registrar, IGitHubClient github, IHookManager hooks, ISupervisorLock supervisorLock, IAppPaths paths) : IRunnerManager
 {
     public async Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
     {
@@ -15,7 +15,8 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         if (directory.Any(char.IsWhiteSpace)) throw new BuildPaneException("Runner installation paths cannot contain whitespace: " + directory);
         RunnerProfile profile = new() { Id = id, Name = request.Name, Scope = request.Scope, Target = request.Target, InstallDirectory = directory, WorkDirectory = request.WorkDirectory ?? "_work", GitHubUrl = request.GitHubUrl, Labels = request.Labels, RunnerGroup = request.RunnerGroup, Ephemeral = request.Ephemeral };
         if (Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any()) throw new BuildPaneException("Runner installation directory is not empty.");
-        bool extracted = false, registered = false, registrationAttempted = false;
+        bool extracted = false, registered = false, registrationAttempted = false, ownedWritten = false;
+        string owned = Path.Combine(paths.StateDirectory, id + ".owned");
         try
         {
             progress?.Report(new(ProvisioningStage.ResolvingRelease));
@@ -34,13 +35,24 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             progress?.Report(new(ProvisioningStage.InstallingHooks));
             HookStatus hook = await hooks.InstallAsync(profile, cancellationToken);
             progress?.Report(new(ProvisioningStage.SavingConfiguration));
+            // A running supervisor starts the runner as soon as it is saved, so saving comes last.
+            if (request.InstallDirectory is null)
+            {
+                paths.EnsureCreated();
+                File.WriteAllText(owned, directory);
+                ownedWritten = true;
+            }
             await config.UpdateAsync(value => value with { Runners = [.. value.Runners, profile] }, cancellationToken);
-            if (request.InstallDirectory is null) File.WriteAllText(Path.Combine(paths.StateDirectory, id + ".owned"), directory);
             return new(profile, release.Version, hook);
         }
         catch (Exception error)
         {
             List<string> failures = [];
+            if (ownedWritten)
+            {
+                try { File.Delete(owned); }
+                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { failures.Add($"Could not remove '{owned}': {failure.Message}"); }
+            }
             if (registered || registrationAttempted && registrar.IsRegistered(profile))
             {
                 SecretValue? removalToken = null;
@@ -76,11 +88,79 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         }
     }
 
-    public async Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, CancellationToken cancellationToken = default)
+    public async Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, StopMode mode = StopMode.Drain, Action? waiting = null, CancellationToken cancellationToken = default)
     {
         BuildPaneConfig current = await config.LoadAsync(cancellationToken);
         RunnerProfile profile = current.Runners.FirstOrDefault(runner => runner.Id == runnerId) ?? throw new BuildPaneException("Unknown runner.");
-        using IDisposable lease = supervisorLock.TryAcquireRunner(profile) ?? throw new BuildPaneException("The runner is running.");
+        IDisposable? lease = supervisorLock.TryAcquireRunner(profile);
+        bool requested = profile.Removing is not null, unregistered = false;
+        try
+        {
+            if (lease is null)
+            {
+                if (!supervisorLock.IsHeld()) throw new BuildPaneException("The runner is running.");
+                if (!supervisorLock.FollowsConfiguration())
+                    throw new BuildPaneException("An older version of BuildPane is still running, and it cannot let go of a runner. Restart BuildPane, then try again.");
+                // Find out that a token can't be had before stopping the runner. Waiting can outlast this one, so it isn't kept.
+                if (!localOnly && removalToken is null && registrar.IsRegistered(profile))
+                    await github.CreateRunnerTokenAsync(RunnerTokenKind.Removal, profile.Scope, profile.Target, profile.GitHubUrl, cancellationToken);
+                requested = true;
+                await config.UpdateAsync(value => WithRemoval(value, runnerId, old => old == StopMode.CancelJobs ? old : mode), cancellationToken);
+                waiting?.Invoke();
+                lease = await WaitForSupervisorAsync(profile, cancellationToken);
+                if (lease is null) return;
+            }
+            await RemoveStoppedAsync(profile, removalToken, localOnly, () => unregistered = true, cancellationToken);
+        }
+        catch (Exception error) when (requested && !unregistered)
+        {
+            // The supervisor starts the runner again once the request is gone, so let go of the lease first.
+            lease?.Dispose();
+            lease = null;
+            try { await config.UpdateAsync(value => WithRemoval(value, runnerId, _ => null), CancellationToken.None); }
+            catch (Exception failure) when (failure is BuildPaneException or IOException or UnauthorizedAccessException)
+            {
+                string message = $"{error.Message} The runner stays stopped because the configuration could not be restored: {failure.Message}";
+                if (error is OperationCanceledException canceled) throw new OperationCanceledException(message, canceled, canceled.CancellationToken);
+                throw new BuildPaneException(message, error);
+            }
+            throw;
+        }
+        finally { lease?.Dispose(); }
+    }
+
+    private static BuildPaneConfig WithRemoval(BuildPaneConfig value, string runnerId, Func<StopMode?, StopMode?> change) =>
+        value with { Runners = value.Runners.Select(runner => runner.Id == runnerId ? runner with { Removing = change(runner.Removing) } : runner).ToArray() };
+
+    /// <returns>The runner's lease, or null when another command has removed the runner meanwhile.</returns>
+    private async Task<IDisposable?> WaitForSupervisorAsync(RunnerProfile profile, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            // A supervisor releases its runners before its own lock, so look at its lock first.
+            bool supervised = supervisorLock.IsHeld();
+            IDisposable? lease = supervisorLock.TryAcquireRunner(profile);
+            try
+            {
+                RunnerProfile? current = (await config.LoadAsync(cancellationToken)).Runners.FirstOrDefault(runner => runner.Id == profile.Id);
+                if (current is null) return null;
+                if (current.Removing is null) throw new BuildPaneException("Another command called off the removal.");
+                if (lease is not null)
+                {
+                    IDisposable acquired = lease;
+                    lease = null;
+                    return acquired;
+                }
+            }
+            finally { lease?.Dispose(); }
+            if (!supervised) throw new BuildPaneException("The runner is running.");
+            await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
+        }
+    }
+
+    private async Task RemoveStoppedAsync(RunnerProfile profile, SecretValue? removalToken, bool localOnly, Action unregistered, CancellationToken cancellationToken)
+    {
+        string runnerId = profile.Id;
         if (registrar.IsRegistered(profile) && (!localOnly || Directory.Exists(profile.InstallDirectory)))
         {
             try
@@ -95,13 +175,11 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
                 throw new BuildPaneException($"Could not run the runner configuration executable for '{runnerId}'. Check that the runner files are present and accessible; use --local-only if the runner is already gone from GitHub.", error);
             }
         }
+        unregistered();
         await hooks.UninstallAsync(profile, cancellationToken);
         string owned = Path.Combine(paths.StateDirectory, runnerId + ".owned");
-        if (File.Exists(owned))
-        {
-            await DeleteAsync(profile.InstallDirectory);
-            File.Delete(owned);
-        }
+        if (Owns(profile)) await DeleteAsync(profile.InstallDirectory);
+        if (File.Exists(owned)) File.Delete(owned);
         await config.UpdateAsync(value => value with { Runners = value.Runners.Where(runner => runner.Id != runnerId).ToArray() }, cancellationToken);
     }
 
@@ -126,11 +204,12 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
         {
             await downloader.ExtractAsync(archive, temporary, cancellationToken);
             await MoveAsync(profile.InstallDirectory, backup, cancellationToken);
-            foreach (string name in new[] { ".runner", ".credentials", ".credentials_rsaparams", ".env", ".path" })
+            foreach (string name in new[] { ".runner", ".runner_migrated", ".credentials", ".credentials_migrated", ".credentials_rsaparams", ".env", ".path" })
             {
                 string source = Path.Combine(backup, name);
                 if (File.Exists(source)) File.Copy(source, Path.Combine(temporary, name), true);
             }
+            HashSet<string> replaced = new(Directory.EnumerateFileSystemEntries(temporary).Select(entry => Path.GetFileName(entry)), StringComparer.OrdinalIgnoreCase);
             string originalWork = Path.GetFullPath(Path.Combine(profile.InstallDirectory, profile.WorkDirectory));
             string relative = Path.GetRelativePath(profile.InstallDirectory, originalWork);
             if (relative != "." && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathRooted(relative))
@@ -144,6 +223,14 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
                     workMoved = true;
                 }
             }
+            // The rest of a folder that BuildPane created belongs to the runner. Any other folder can contain the user's files.
+            if (!Owns(profile))
+                foreach (string entry in Directory.EnumerateFileSystemEntries(backup))
+                {
+                    string name = Path.GetFileName(entry);
+                    if (!replaced.Contains(name) && !VersionedRunnerFolder().IsMatch(name))
+                        CopyMissing(entry, Path.Combine(temporary, name), cancellationToken);
+                }
             await MoveAsync(temporary, profile.InstallDirectory, cancellationToken);
             installed = true;
             if (workMoved && workDestination is not null)
@@ -190,6 +277,41 @@ public sealed class RunnerManager(IConfigStore config, IRunnerDownloader downloa
             }
             if (cleanup.Count > 0) ThrowCleanup(failure, cleanup);
         }
+    }
+
+    /// <summary>Whether BuildPane created the folder. The marker names it, because an id can be used again for another folder.</summary>
+    private bool Owns(RunnerProfile profile)
+    {
+        try { return RunnerPaths.Same(File.ReadAllText(Path.Combine(paths.StateDirectory, profile.Id + ".owned")).Trim(), profile.InstallDirectory); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
+    }
+
+    /// <summary>The folders that a runner keeps after updating itself, such as <c>bin.2.330.0</c>.</summary>
+    [GeneratedRegex(@"^(bin|externals)\.\d+(\.\d+)+$")]
+    private static partial Regex VersionedRunnerFolder();
+
+    /// <summary>Copies what is missing in <paramref name="destination"/>, following no links.</summary>
+    private static void CopyMissing(string source, string destination, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        FileAttributes attributes = File.GetAttributes(source);
+        bool directory = (attributes & FileAttributes.Directory) != 0;
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            if (Path.Exists(destination)) return;
+            FileSystemInfo link = directory ? new DirectoryInfo(source) : new FileInfo(source);
+            if (link.LinkTarget is not { } target) throw new BuildPaneException($"Cannot copy the link '{source}'.");
+            if (directory) Directory.CreateSymbolicLink(destination, target);
+            else File.CreateSymbolicLink(destination, target);
+        }
+        else if (directory)
+        {
+            Directory.CreateDirectory(destination);
+            foreach (string child in Directory.EnumerateFileSystemEntries(source)) CopyMissing(child, Path.Combine(destination, Path.GetFileName(child)), cancellationToken);
+            // Last, because the folder can be read-only.
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(destination, File.GetUnixFileMode(source));
+        }
+        else if (!File.Exists(destination)) File.Copy(source, destination);
     }
 
     private static void ThrowCleanup(Exception? failure, List<string> cleanup)

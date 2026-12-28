@@ -6,10 +6,14 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
 {
     public DashboardMode Mode { get; set; }
     public MinuteMultipliers MinuteMultipliers { get; set; } = new();
-    public string? FocusedRunnerId { get; private set; }
+    public BuildsViewState Builds { get; } = new();
+    public DashboardTab Tab { get; private set; }
+
+    /// <summary>The runner that the log pane and runner hotkeys use. The Runners tab has its own selection.</summary>
+    public string? FocusedRunnerId => Tab == DashboardTab.Runners ? runnerSelection : overviewFocus;
     public bool Paused { get; private set; }
     public bool WarningsOnly { get; private set; }
-    public bool HistoryOpen { get; private set; }
+    public bool HistoryOpen => Tab == DashboardTab.History;
     public int HistoryIndex { get; private set; }
     public Guid? HistorySelection { get; private set; }
     public JobExecution? HistoryDetail { get; private set; }
@@ -23,6 +27,10 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public string? PersistentNotice { get; private set; }
     private DateTimeOffset? noticeUntil;
     private DateTimeOffset? noticeStarted;
+    private string? overviewFocus;
+    private string? runnerSelection;
+    private int runnerIndex;
+    private readonly Dictionary<DashboardTab, int> logOffsets = [];
     private Guid? historyAnchor;
     private readonly Dictionary<Guid, JobExecution> historyJobs = [];
     private readonly Dictionary<Guid, string> historyActions = [];
@@ -46,18 +54,40 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
 
     public void SetNotice(string? notice) { Notice = notice; noticeStarted = notice is null ? null : DateTimeOffset.UtcNow; noticeUntil = null; }
     public void SetPersistentNotice(string? notice) => PersistentNotice = notice;
-    public string? VisibleNotice => Notice ?? PersistentNotice;
+    /// <summary>The job a pending cancel question is about.</summary>
+    public (string RunnerId, Guid JobId)? CancelRequest { get; private set; }
+    /// <summary>False when the terminal has too few rows to show the question. Nothing is asked or confirmed then.</summary>
+    public bool CancelVisible { get; set; } = true;
+    private string? cancelQuestion;
+    public void AskCancel(RunnerState runner, JobExecution job)
+    {
+        CancelRequest = (runner.RunnerId, job.Id);
+        cancelQuestion = $"Cancel this job? [Y] Yes  [N] No: {job.JobName} on {runner.Name}";
+    }
+    public void ClearCancel() { CancelRequest = null; cancelQuestion = null; }
+    /// <summary>Withdraws the question when its job ends, so that a late answer cannot hit the next job.</summary>
+    /// <returns>True when it was withdrawn just now.</returns>
+    public bool SyncCancel(DashboardSnapshot snapshot)
+    {
+        if (CancelRequest is not { } request || snapshot.Runners.Any(runner => runner.RunnerId == request.RunnerId && runner.CurrentJob is { CompletedAt: null } job && job.Id == request.JobId)) return false;
+        ClearCancel();
+        SetNotice("That job has already finished.");
+        return true;
+    }
+    public string? VisibleNotice => cancelQuestion ?? Notice ?? PersistentNotice;
     public void StampNotice(DateTimeOffset now) { if (noticeStarted is not null && noticeUntil is null) noticeUntil = now.AddSeconds(5); }
 
     public void TogglePause()
     {
         Paused = !Paused;
+        logOffsets.Clear();
         Logs.SetPaused(Paused);
     }
 
     public void GoLive()
     {
         Paused = false;
+        logOffsets.Clear();
         Logs.GoLive();
     }
 
@@ -67,11 +97,78 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         Logs.SetWarningsOnly(WarningsOnly);
     }
 
-    public void ToggleHistory()
+    public void SelectTab(DashboardTab tab)
     {
-        HistoryOpen = !HistoryOpen;
-        if (HistoryOpen) { HistoryIndex = 0; historyAnchor = null; }
-        else { ClearHistory(); historyAnchor = null; HistoryIndex = 0; }
+        HelpOpen = false;
+        if (tab == Tab) return;
+        HistoryConfirm = false;
+        Builds.ClearConfirmation();
+        logOffsets[Tab] = Logs.Offset;
+        Tab = tab;
+        if (tab == DashboardTab.Runners) runnerSelection ??= overviewFocus;
+        Logs.SetRunner(FocusedRunnerId);
+        Logs.SetOffset(logOffsets.GetValueOrDefault(tab));
+    }
+
+    public void MoveTab(int delta)
+    {
+        int count = DashboardTabs.All.Count;
+        SelectTab(DashboardTabs.All[(((int)Tab + delta) % count + count) % count].Tab);
+    }
+
+    public void ToggleHistory() => SelectTab(HistoryOpen ? DashboardTab.Overview : DashboardTab.History);
+
+    public int RunnerIndexFor(DashboardSnapshot snapshot)
+    {
+        for (int index = 0; index < snapshot.Runners.Count; index++)
+            if (snapshot.Runners[index].RunnerId == runnerSelection) return index;
+        return Math.Clamp(runnerIndex, 0, Math.Max(0, snapshot.Runners.Count - 1));
+    }
+
+    /// <summary>
+    /// Keeps the selection on the same runner, or on its neighbor once that runner is gone.
+    /// Overview shows all runners again when its focused runner is gone.
+    /// </summary>
+    public void SyncRunners(DashboardSnapshot snapshot)
+    {
+        if (overviewFocus is not null && snapshot.Runners.All(runner => runner.RunnerId != overviewFocus))
+        {
+            overviewFocus = null;
+            logOffsets.Remove(DashboardTab.Overview);
+            if (Tab != DashboardTab.Runners) Logs.SetRunner(null);
+        }
+        if (Tab != DashboardTab.Runners || snapshot.Runners.Count == 0) return;
+        runnerIndex = RunnerIndexFor(snapshot);
+        runnerSelection = snapshot.Runners[runnerIndex].RunnerId;
+        Logs.SetRunner(runnerSelection);
+    }
+
+    public bool SelectedRunnerRemoved(DashboardSnapshot snapshot) =>
+        FocusedRunnerId is not null && snapshot.Runners.All(runner => runner.RunnerId != FocusedRunnerId);
+
+    public void MoveRunner(DashboardSnapshot snapshot, int delta)
+    {
+        if (snapshot.Runners.Count == 0) return;
+        runnerIndex = Math.Clamp(RunnerIndexFor(snapshot) + delta, 0, snapshot.Runners.Count - 1);
+        runnerSelection = snapshot.Runners[runnerIndex].RunnerId;
+        Logs.SetRunner(runnerSelection);
+    }
+
+    /// <summary>Shows a runner's live output on the Overview tab.</summary>
+    /// <returns>False when the runner is not in this dashboard.</returns>
+    public bool ShowRunner(DashboardSnapshot snapshot, string runnerId)
+    {
+        if (snapshot.Runners.All(runner => runner.RunnerId != runnerId)) return false;
+        overviewFocus = snapshot.Runners.Count == 1 ? null : runnerId;
+        logOffsets.Remove(DashboardTab.Overview);
+        SelectTab(DashboardTab.Overview);
+        return true;
+    }
+
+    /// <summary>Shows the runner selected in the Runners tab on the Overview tab.</summary>
+    public void OpenRunner(DashboardSnapshot snapshot)
+    {
+        if (snapshot.Runners.Count > 0) ShowRunner(snapshot, snapshot.Runners[RunnerIndexFor(snapshot)].RunnerId);
     }
 
     public int HistoryIndexFor(DashboardSnapshot snapshot)
@@ -164,30 +261,36 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
 
     public void CycleRunner(DashboardSnapshot snapshot)
     {
+        if (Tab == DashboardTab.Runners)
+        {
+            if (snapshot.Runners.Count > 0)
+                MoveRunner(snapshot, RunnerIndexFor(snapshot) + 1 == snapshot.Runners.Count ? -snapshot.Runners.Count : 1);
+            return;
+        }
         if (snapshot.Runners.Count <= 1)
         {
-            FocusedRunnerId = null;
+            overviewFocus = null;
             Logs.SetRunner(null);
             return;
         }
 
-        if (FocusedRunnerId is null)
+        if (overviewFocus is null)
         {
-            FocusedRunnerId = snapshot.Runners[0].RunnerId;
+            overviewFocus = snapshot.Runners[0].RunnerId;
             Logs.SetRunner(FocusedRunnerId);
             return;
         }
         int index = -1;
         for (int i = 0; i < snapshot.Runners.Count; i++)
         {
-            if (snapshot.Runners[i].RunnerId == FocusedRunnerId)
+            if (snapshot.Runners[i].RunnerId == overviewFocus)
             {
                 index = i;
                 break;
             }
         }
 
-        FocusedRunnerId = index < 0 ? snapshot.Runners[0].RunnerId
+        overviewFocus = index < 0 ? snapshot.Runners[0].RunnerId
             : index + 1 == snapshot.Runners.Count ? null : snapshot.Runners[index + 1].RunnerId;
         Logs.SetRunner(FocusedRunnerId);
     }

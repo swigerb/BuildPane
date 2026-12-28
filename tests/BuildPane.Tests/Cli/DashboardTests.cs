@@ -148,7 +148,8 @@ public sealed class DashboardTests
             Assert.Contains(mode == DashboardMode.Local ? "Local" : "Attached to Daemon", lines[0]);
             if (width < 100) Assert.Contains("CPU 91%", lines[1]);
             else Assert.Contains("Runners: 3", lines[1]);
-            Assert.Contains("Active Job", lines[2]);
+            Assert.Contains("[1 Overview]", lines[2]);
+            Assert.Contains("Active Job", lines[3]);
             Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
         }
     }
@@ -445,6 +446,19 @@ public sealed class DashboardTests
         Assert.Contains(" > runner-01", output);
     }
 
+    [Fact]
+    public void Focus_returns_to_all_runners_when_the_focused_runner_is_removed()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        var view = new DashboardViewState();
+        view.CycleRunner(snapshot);
+        string focused = view.FocusedRunnerId!;
+        view.SyncRunners(snapshot);
+        Assert.Equal(focused, view.FocusedRunnerId);
+        view.SyncRunners(snapshot with { Runners = snapshot.Runners.Where(runner => runner.RunnerId != focused).ToArray() });
+        Assert.Null(view.FocusedRunnerId);
+    }
+
     [Theory]
     [InlineData(100, 30)]
     [InlineData(120, 30)]
@@ -719,6 +733,9 @@ public sealed class DashboardTests
         view.CycleRunner(snapshot);
         DashboardSnapshot replaced = snapshot with { Runners = [snapshot.Runners[0], snapshot.Runners[1] with { RunnerId = "third" }] };
         Assert.Empty(new HotkeyController(new FakeKeys('d')).Poll(replaced, view));
+        Assert.Null(view.FocusedRunnerId);
+        view.CycleRunner(snapshot);
+        view.CycleRunner(snapshot);
         DashboardCommand pause = Assert.Single(new HotkeyController(new FakeKeys('d')).Poll(snapshot, view));
         Assert.Equal(DashboardCommandKind.PauseRunner, pause.Kind);
         Assert.Equal("second", pause.RunnerId);
@@ -739,6 +756,81 @@ public sealed class DashboardTests
             string[] lines = Frame(snapshot, new(), width, width == 80 ? 24 : 45).Split('\n');
             Assert.Contains("1 draining", lines[1]);
             Assert.Contains("1 paused", lines[1]);
+        }
+    }
+
+    [Fact]
+    public void C_asks_first_and_cancels_only_the_job_it_asked_about()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        JobExecution job = snapshot.Runners[0].CurrentJob!;
+        var view = new DashboardViewState();
+        DashboardCommand? Press(char key) => new HotkeyController(new FakeKeys(key)).Poll(snapshot, view).SingleOrDefault();
+
+        Assert.Null(Press('c'));
+        Assert.Contains("Select a runner", view.VisibleNotice);
+        view.CycleRunner(snapshot);
+        Assert.Null(Press('c'));
+        Assert.Contains("Cancel this job? [Y] Yes  [N] No: build [red]safe[/] on first", view.VisibleNotice);
+        Assert.Null(Press('n'));
+        Assert.Null(view.CancelRequest);
+        Assert.Equal("first", view.FocusedRunnerId);
+        Assert.Null(Press('y'));
+
+        Press('c');
+        Assert.Null(Press('p'));
+        Assert.True(view.Paused);
+        Assert.Null(Press('y'));
+
+        Press('c');
+        DashboardCommand cancel = Press('y')!;
+        Assert.Equal(new DashboardCommand(DashboardCommandKind.CancelJob, "first", JobId: job.Id), cancel);
+        Assert.Null(Press('y'));
+
+        Press('c');
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { CurrentJob = job with { Id = Guid.NewGuid() } }, .. snapshot.Runners.Skip(1)] };
+        Assert.Null(Press('y'));
+        Assert.Contains("already finished", view.VisibleNotice);
+
+        Press('c');
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { CurrentJob = null }, .. snapshot.Runners.Skip(1)] };
+        Assert.Null(Press('n'));
+        Assert.Equal("first", view.FocusedRunnerId);
+
+        view.CycleRunner(snapshot);
+        Assert.Null(Press('c'));
+        Assert.Contains("no active job", view.VisibleNotice);
+        Assert.Null(view.CancelRequest);
+
+        view.ToggleHistory();
+        Assert.Null(Press('c'));
+        Assert.Contains("Close history", view.VisibleNotice);
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Cancel_key_question_and_help_are_visible_and_fit(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("long");
+        var view = new DashboardViewState { Mode = DashboardMode.Attached };
+        view.AskCancel(snapshot.Runners[0], snapshot.Runners[0].CurrentJob!);
+        string frame = Frame(snapshot, view, width, height);
+        Assert.Contains("Cancel this job? [Y] Yes  [N] No: xxx", frame);
+        Assert.Contains("Cancel", frame.Split('\n')[^1]);
+        Assert.All(frame.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+        view.ClearCancel();
+        view.ToggleHelp();
+        frame = Frame(snapshot, view, width, height);
+        Assert.Contains("C  Cancel the focused runner's job", frame);
+        Assert.DoesNotContain("~", string.Join('\n', frame.Split('\n').Skip(2).Take(10)));
+        foreach (var (w, h) in new[] { (1, 1), (5, 3), (20, 4), (40, 8), (75, 12), (86, 12) })
+        {
+            var tiny = new DashboardViewState();
+            tiny.AskCancel(snapshot.Runners[0], snapshot.Runners[0].CurrentJob!);
+            string[] lines = Frame(snapshot, tiny, w, h).Split('\n');
+            Assert.Equal(h, lines.Length);
+            Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= w));
         }
     }
 
@@ -987,26 +1079,26 @@ public sealed class DashboardTests
         Assert.Empty(keys.Poll(snapshot, view));
         Assert.Equal(1, view.Logs.Offset);
         keys.Handle(Key(ConsoleKey.PageUp), snapshot, view);
-        Assert.Equal(10, view.Logs.Offset);
+        Assert.Equal(9, view.Logs.Offset);
         keys.Handle(Key(ConsoleKey.PageUp), snapshot, view);
-        Assert.Equal(15, view.Logs.Offset);
+        Assert.Equal(16, view.Logs.Offset);
         keys.Handle(Key(ConsoleKey.DownArrow), snapshot, view);
-        Assert.Equal(14, view.Logs.Offset);
+        Assert.Equal(15, view.Logs.Offset);
         view.Logs.Add(new(25, Now, "first", LogSource.Stdout, LogSeverity.Info, "new while paused"));
         Assert.DoesNotContain(view.Logs.Visible(), entry => entry.Text == "new while paused");
         string narrow = Frame(snapshot, view, 80, 24);
-        Assert.Contains("[PAUSED 14/24]", narrow);
+        Assert.Contains("[PAUSED 15/24]", narrow);
         WriteFrame(80, 24, "scrollback", narrow);
         view.ToggleFilter();
         Assert.Equal(0, view.Logs.Offset);
         Assert.Contains("[PAUSED 0/8]", Frame(snapshot, view, 80, 24));
         view.ToggleFilter();
         keys.Handle(Key(ConsoleKey.PageUp), snapshot, view);
-        Assert.Equal(9, view.Logs.Offset);
+        Assert.Equal(8, view.Logs.Offset);
         view.CycleRunner(snapshot);
         Frame(snapshot, view, 80, 24);
-        Assert.Equal(3, view.Logs.Offset);
-        Assert.Contains("[PAUSED 3/12]", Frame(snapshot, view, 80, 24));
+        Assert.Equal(4, view.Logs.Offset);
+        Assert.Contains("[PAUSED 4/12]", Frame(snapshot, view, 80, 24));
         Frame(snapshot, view, 160, 45);
         Assert.Equal(0, view.Logs.Offset);
         view.CycleRunner(snapshot);

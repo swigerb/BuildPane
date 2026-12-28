@@ -10,6 +10,21 @@ public class OutputSettings : CommandSettings
     public bool Json { get; init; }
 }
 
+public sealed class BuildsSettings : OutputSettings
+{
+    [CommandOption("--repository")]
+    [Description("Only this repository (owner/repo), configured or not.")]
+    public string? Repository { get; init; }
+
+    [CommandOption("--active")]
+    [Description("Only queued, waiting and running builds.")]
+    public bool Active { get; init; }
+
+    [CommandOption("--limit")]
+    [Description("Maximum number of builds (default: 50).")]
+    public int Limit { get; init; } = 50;
+}
+
 public class WatchSettings : OutputSettings
 {
     [CommandOption("--no-tui")]
@@ -123,11 +138,22 @@ public class RunnerIdSettings : CommandSettings
     public required string Runner { get; init; }
 }
 
+public sealed class RunnerCancelSettings : RunnerIdSettings
+{
+    [CommandOption("-y|--yes")]
+    [Description("Cancel without asking; required when there is no interactive terminal.")]
+    public bool Yes { get; init; }
+}
+
 public sealed class RunnerRemoveSettings : RunnerIdSettings
 {
     [CommandOption("--local-only")]
     [Description("Remove local configuration without contacting GitHub.")]
     public bool LocalOnly { get; init; }
+
+    [CommandOption("--force")]
+    [Description("Cancel an active job instead of waiting for it.")]
+    public bool Force { get; init; }
 
     [CommandOption("--token-stdin|--removal-token-stdin")]
     [Description("Read a removal token from standard input.")]

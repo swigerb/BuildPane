@@ -66,6 +66,29 @@ internal static class Display
         return "https://github.com" + path;
     }
 
+    public static string Alert(JobAlertKind kind) => kind switch
+    {
+        JobAlertKind.Slow => "Slow",
+        JobAlertKind.Stuck => "Possibly stuck",
+        JobAlertKind.Waiting => "Waiting",
+        JobAlertKind.NoMatchingRunner => "No matching runner",
+        _ => "Alert",
+    };
+
+    /// <summary>A whole alert on one line, with what to do about it.</summary>
+    public static string Alert(JobAlert alert) => Alert(alert, int.MaxValue);
+
+    /// <summary>Shortens the reason first, because the command is what the user needs.</summary>
+    public static string Alert(JobAlert alert, int width) =>
+        AlertText($"{Alert(alert.Kind)}: {alert.Job}{(alert.RunnerId is null ? "" : $" on {alert.RunnerId}")}. {alert.Reason}", alert, width);
+
+    public static string AlertText(string text, JobAlert alert, int width)
+    {
+        string command = $". Try: {alert.Command}";
+        int room = width - PaneContent.Cells(command);
+        return room < 12 ? PaneContent.Shorten(text + command, width) : PaneContent.Shorten(text, room) + command;
+    }
+
     public static TimeSpan? JobAverage(JobExecution job, IReadOnlyList<JobExecution> history)
     {
         if (job.AverageDuration is { } average) return average;
@@ -119,6 +142,31 @@ internal static class Display
         StepStatus.Unknown => "?",
         _ => "?",
     };
+
+    public static string Build(BuildState state, DateTimeOffset now) => state switch
+    {
+        BuildState.Running => Spinner(now),
+        BuildState.Queued => "○",
+        BuildState.Waiting or BuildState.ActionRequired => "‖",
+        BuildState.Succeeded => "✓",
+        BuildState.Failed => "✖",
+        BuildState.Canceled => "×",
+        BuildState.Skipped => "·",
+        _ => "?",
+    };
+
+    public static Color BuildColor(BuildState state) => state switch
+    {
+        BuildState.Running => Color.Cyan1,
+        BuildState.Succeeded => Color.Green,
+        BuildState.Failed => Color.Red,
+        BuildState.Queued or BuildState.Waiting or BuildState.ActionRequired or BuildState.Canceled => Color.Yellow,
+        _ => Color.Grey,
+    };
+
+    /// <summary>How long a run has taken, or null while it waits for its first runner.</summary>
+    public static TimeSpan? BuildElapsed(WorkflowRun run, DateTimeOffset now) =>
+        run.State is BuildState.Queued or BuildState.Waiting or BuildState.ActionRequired || run.StartedAt is not { } started ? null : (run.CompletedAt ?? now) - started;
 
     private static string Spinner(DateTimeOffset now)
     {

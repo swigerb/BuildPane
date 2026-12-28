@@ -44,6 +44,233 @@ public sealed class RunnerSupervisorTests
     }
 
     [Fact]
+    public async Task Cancel_ends_only_the_named_job_and_the_runner_listens_again()
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var first = new Child(0, ["Listening for Jobs", "Running job: build"], hold: true) { IgnoresInterrupt = true };
+            var second = new Child(0, ["Listening for Jobs"], hold: true);
+            var processes = new Processes(first, second);
+            await using var supervisor = new RunnerSupervisor(profile, new(), services with { Processes = processes });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            Guid job = supervisor.State.CurrentJob!.Id;
+
+            Assert.False((await supervisor.CancelJobAsync(Guid.NewGuid(), TestContext.Current.CancellationToken)).Accepted);
+            Assert.Equal(0, first.Interrupts);
+            Assert.Equal(RunnerStatus.Busy, supervisor.State.Status);
+
+            Assert.True((await supervisor.CancelJobAsync(job, TestContext.Current.CancellationToken)).Accepted);
+            Assert.True((await supervisor.CancelJobAsync(job, TestContext.Current.CancellationToken)).Accepted);
+            await supervisor.RestartAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Stopping, supervisor.State.Status);
+            first.Publish("Job build completed with result: Canceled");
+            await UntilAsync(() => supervisor.State.LastJob is not null);
+            Assert.Equal(1, first.Interrupts);
+            first.Finish(0);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, processes.Count);
+            Assert.Equal(JobResult.Canceled, supervisor.State.LastJob!.Result);
+            Assert.Equal(0, supervisor.State.ConsecutiveFailures);
+            JobExecution saved = Assert.Single(await services.History.QueryAsync(new(), TestContext.Current.CancellationToken));
+            Assert.Equal((job, JobResult.Canceled), (saved.Id, saved.Result));
+
+            DashboardCommandResult idle = await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.False(idle.Accepted);
+            Assert.Contains("no active job", idle.Message);
+            Assert.Equal(0, second.Interrupts);
+        });
+    }
+
+    [Theory]
+    [InlineData(true, false, RunnerStatus.Paused)]
+    [InlineData(false, true, RunnerStatus.Paused)]
+    [InlineData(true, true, RunnerStatus.Listening)]
+    public async Task Cancel_honors_a_pause_made_before_or_after_it(bool pauseBefore, bool toggleAfter, RunnerStatus expected)
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var first = new Child(0, ["Running job: build"], hold: true) { IgnoresInterrupt = true };
+            var processes = new Processes(first, new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), services with { Processes = processes });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            if (pauseBefore)
+            {
+                await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+                Assert.Equal(RunnerStatus.Draining, supervisor.State.Status);
+            }
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            if (toggleAfter) await supervisor.SetPausedAsync(!pauseBefore, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Stopping, supervisor.State.Status);
+            first.Publish("Job build completed with result: Canceled");
+            await UntilAsync(() => supervisor.State.LastJob is not null);
+            Assert.Equal(1, first.Interrupts);
+            first.Finish(0);
+            await UntilAsync(() => supervisor.State.Status == expected);
+            Assert.Equal(expected == RunnerStatus.Paused ? 1 : 2, processes.Count);
+            Assert.Equal(JobResult.Canceled, supervisor.State.LastJob!.Result);
+        });
+    }
+
+    [Fact]
+    public async Task Cancel_works_again_for_the_next_job_and_ignores_connection_noise()
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var first = new Child(0, ["Running job: one"], hold: true) { IgnoresInterrupt = true };
+            var second = new Child(0, ["Running job: two"], hold: true);
+            var processes = new Processes(first, second, new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), services with { Processes = processes });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            first.Publish("Runner connect error: test. Retrying until reconnected.");
+            first.Publish("Job one completed with result: Canceled");
+            await UntilAsync(() => supervisor.State.LastJob is not null);
+            Assert.Equal(RunnerStatus.Stopping, supervisor.State.Status);
+            first.Finish(0);
+            await UntilAsync(() => supervisor.State is { Status: RunnerStatus.Busy, CurrentJob.JobName: "two" });
+            DashboardCommandResult again = await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Equal(new DashboardCommandResult(true), again);
+            Assert.Equal(1, second.Interrupts);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+        });
+    }
+
+    [Theory]
+    [InlineData(3, null, RunnerStatus.Updating)]
+    [InlineData(0, "The runner no longer exists on the server. Cleaning up local configuration.", RunnerStatus.NeedsRegistration)]
+    public async Task Cancel_does_not_hide_an_update_or_a_lost_registration(int code, string? line, RunnerStatus expected)
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var first = new Child(0, ["Running job: build"], hold: true) { IgnoresInterrupt = true };
+            var processes = new Processes(first, new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), services with { Processes = processes });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            if (line is not null) first.Publish(line);
+            first.Finish(code);
+            await UntilAsync(() => supervisor.State.LastJob is not null && supervisor.State.Status == expected);
+            Assert.Equal(1, processes.Count);
+        });
+    }
+
+    [Fact]
+    public async Task Cancel_during_a_drain_lets_the_stop_finish()
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var processes = new Processes(new Child(0, ["Running job: build"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), services with { Processes = processes });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            Task stopping = supervisor.StopAsync(StopMode.Drain, TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Draining, supervisor.State.Status);
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            await stopping.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            Assert.Equal(RunnerStatus.Stopped, supervisor.State.Status);
+            Assert.Equal(1, processes.Count);
+            Assert.Equal(JobResult.Canceled, supervisor.State.LastJob!.Result);
+        });
+    }
+
+    [Fact]
+    public async Task Cancel_kills_a_listener_that_ignores_the_interrupt_and_records_canceled_despite_a_failed_worker()
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+            var first = new Child(0, ["Running job: build"], hold: true) { IgnoresInterrupt = true };
+            var processes = new Processes(first, new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), services with { Processes = processes, Time = time, Tailer = new Tailer() });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            time.Advance(TimeSpan.FromSeconds(59));
+            Assert.False(first.Killed);
+            await UntilAsync(() => { time.Advance(TimeSpan.FromSeconds(1)); return supervisor.State.Status == RunnerStatus.Listening; });
+            Assert.True(first.Killed);
+            Assert.Equal(JobResult.Canceled, supervisor.State.LastJob!.Result);
+        });
+    }
+
+    [Fact]
+    public async Task Cancel_on_an_ephemeral_runner_with_a_pause_pending_registers_it_on_resume()
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var registrar = new Registrar();
+            var processes = new Processes(new Child(0, ["Running job: build"], hold: true), new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile with { Ephemeral = true }, new(), services with { Processes = processes, Registrar = registrar, GitHub = new GitHub() });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Paused);
+            Assert.False(registrar.Registered);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, registrar.Calls);
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Resume_while_the_used_registration_is_being_removed_is_not_lost(bool pauseBefore)
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var registrar = new Registrar { ReleaseRemoval = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+            var processes = new Processes(new Child(0, ["Running job: build"], hold: true), new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile with { Ephemeral = true }, new(), services with { Processes = processes, Registrar = registrar, GitHub = new GitHub() });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            if (pauseBefore) await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            await registrar.Removing.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            if (!pauseBefore) await supervisor.SetPausedAsync(true, TestContext.Current.CancellationToken);
+            await supervisor.SetPausedAsync(false, TestContext.Current.CancellationToken);
+            registrar.ReleaseRemoval.SetResult();
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, registrar.Calls);
+        });
+    }
+
+    [Fact]
+    public async Task Cancel_on_an_ephemeral_runner_registers_it_again()
+    {
+        await WithRunnerAsync(async (profile, services) =>
+        {
+            var registrar = new Registrar();
+            var processes = new Processes(new Child(0, ["Running job: build"], hold: true), new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile with { Ephemeral = true }, new(), services with { Processes = processes, Registrar = registrar, GitHub = new GitHub() });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            Assert.True((await supervisor.CancelJobAsync(cancellationToken: TestContext.Current.CancellationToken)).Accepted);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, processes.Count);
+            Assert.Equal(2, registrar.Calls);
+            Assert.Equal(JobResult.Canceled, supervisor.State.LastJob!.Result);
+        });
+    }
+
+    private static async Task WithRunnerAsync(Func<RunnerProfile, SupervisorServices, Task> test)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            await test(profile, Services(new AppPaths(root)));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Paused_idle_runner_releases_lock_and_resumes_without_reloading()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
@@ -237,7 +464,10 @@ public sealed class RunnerSupervisorTests
             await UntilAsync(() => supervisor.State.CurrentJob?.RunUrl is not null);
             Assert.Equal("https://github.com/o/r/actions/runs/123", supervisor.State.CurrentJob!.RunUrl);
             tail.Publish(new StepStartedSignal(null, 1, "test"));
+            DateTimeOffset? started = supervisor.State.LastOutputAt;
+            Assert.NotNull(started);
             tail.Publish(new StepOutputSignal(null, LogSeverity.Info, "visible secret-value"));
+            await UntilAsync(() => supervisor.State.LastOutputAt > started);
             tail.Publish(new StepOutputSignal(null, LogSeverity.Error, "##[error] failure"));
             child.Publish("Job build completed with result: Failed");
             await UntilAsync(() => supervisor.State.LastJob?.Result == JobResult.Failed);
@@ -1083,9 +1313,10 @@ public sealed class RunnerSupervisorTests
         public ProcessSpec? Spec { get; private set; }
         public Child Process => children.Length == 0 ? defaultChild.Value : children[0];
         private readonly Lazy<Child> defaultChild = new(() => new(7, ["Runner started"]));
-        public int Count { get; private set; }
+        private int count;
+        public int Count => Volatile.Read(ref count);
         public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public IManagedProcess Start(ProcessSpec spec) { Spec = spec; return children.Length == 0 ? Process : children[Math.Min(Count++, children.Length - 1)]; }
+        public IManagedProcess Start(ProcessSpec spec) { Spec = spec; return children.Length == 0 ? Process : children[Math.Min(Interlocked.Increment(ref count) - 1, children.Length - 1)]; }
         public int StartDetached(ProcessSpec spec) => throw new NotSupportedException();
     }
 
@@ -1108,8 +1339,10 @@ public sealed class RunnerSupervisorTests
             if (!hold) { exit.TrySetResult(code); yield break; }
             await foreach (var line in output.Reader.ReadAllAsync(cancellationToken)) yield return line;
         }
-        public bool Interrupt() { Interlocked.Increment(ref interrupts); Finish(0); return true; }
-        public void KillTree() { }
+        internal bool IgnoresInterrupt { get; init; }
+        internal bool Killed { get; private set; }
+        public bool Interrupt() { Interlocked.Increment(ref interrupts); if (!IgnoresInterrupt) Finish(0); return true; }
+        public void KillTree() { Killed = true; if (IgnoresInterrupt) Finish(137); }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -1135,17 +1368,22 @@ public sealed class RunnerSupervisorTests
     private sealed class Registrar : IRunnerRegistrar
     {
         public bool Registered { get; private set; }
+        internal int Calls { get; private set; }
         internal bool Block { get; init; }
+        internal TaskCompletionSource Removing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource? ReleaseRemoval { get; init; }
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool IsRegistered(RunnerProfile profile) => Registered;
         public async Task RegisterAsync(RunnerProfile profile, SecretValue registrationToken, bool replace, CancellationToken cancellationToken = default)
         {
+            Calls++;
             Entered.TrySetResult();
             if (Block) await Release.Task.WaitAsync(cancellationToken);
+            if (Registered) throw new BuildPaneException("Cannot configure the runner because it is already configured.");
             Registered = true;
         }
-        public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task UnregisterAsync(RunnerProfile profile, SecretValue? removalToken, CancellationToken cancellationToken = default) { Registered = false; Removing.TrySetResult(); return ReleaseRemoval?.Task ?? Task.CompletedTask; }
     }
 
     private sealed class Tailer : IDiagnosticsTailer

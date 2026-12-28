@@ -20,7 +20,7 @@ using Spectre.Console.Testing;
 
 namespace BuildPane.Tests.Cli;
 
-public sealed class CommandTests
+public sealed partial class CommandTests
 {
     [Fact]
     public async Task Runner_pause_and_resume_persist_before_contacting_the_daemon()
@@ -37,6 +37,47 @@ public sealed class CommandTests
         Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "resume", "configured"], TestContext.Current.CancellationToken)).ExitCode);
         Assert.False(setup.Config.Configuration.Runners[0].Paused);
         Assert.Equal(DashboardCommandKind.ResumeRunner, setup.Bridge.Source.Command!.Kind);
+    }
+
+    [Theory]
+    [InlineData("yes", 0, true)]
+    [InlineData("leaving", 0, true)]
+    [InlineData("prompt-yes", 0, true)]
+    [InlineData("prompt-no", 0, false)]
+    [InlineData("redirected", 1, false)]
+    [InlineData("noninteractive", 1, false)]
+    [InlineData("idle", 0, false)]
+    [InlineData("unknown", 1, false)]
+    [InlineData("no-daemon", 0, false)]
+    [InlineData("local-watch", 1, false)]
+    [InlineData("refused", 1, true)]
+    public async Task Runner_cancel_confirms_and_names_the_job(string scenario, int exitCode, bool sent)
+    {
+        bool prompt = scenario.StartsWith("prompt", StringComparison.Ordinal);
+        using var setup = new Setup(inputRedirected: !prompt && scenario != "noninteractive");
+        var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "configured", JobName = "build [red]", StartedAt = DateTimeOffset.UtcNow };
+        setup.Bridge.Source.Current = setup.Bridge.Source.Current with { Runners = [new() { RunnerId = "configured", Name = "Configured", Target = "owner/repo",
+            Status = RunnerStatus.Busy, ChangedAt = DateTimeOffset.UtcNow, CurrentJob = scenario == "idle" ? null : job }] };
+        if (scenario is "no-daemon" or "local-watch") setup.Bridge.Connected = false;
+        setup.Lock.Held = scenario == "local-watch";
+        if (scenario == "leaving") setup.Config.Configuration = setup.Config.Configuration with { Runners = [] };
+        if (scenario == "refused") setup.Bridge.Source.Result = new(false, "That job has already finished.");
+        if (prompt || scenario == "redirected") setup.Console.Interactive();
+        if (prompt) setup.Console.Input.PushTextWithEnter(scenario == "prompt-yes" ? "y" : "n");
+        string[] arguments = ["runner", "cancel", scenario == "unknown" ? "missing" : "configured", .. scenario is "yes" or "leaving" or "refused" ? new[] { "--yes" } : []];
+        Assert.Equal(exitCode, (await setup.Tester.RunAsync(arguments, TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(sent ? new DashboardCommand(DashboardCommandKind.CancelJob, "configured", JobId: job.Id) : null, setup.Bridge.Source.Command);
+        string output = setup.Console.Output + setup.Errors;
+        Assert.Contains(scenario switch
+        {
+            "yes" or "leaving" or "prompt-yes" => "Canceling job 'build [red]' on configured.",
+            "prompt-no" => "Nothing was canceled.",
+            "redirected" or "noninteractive" => "Pass --yes",
+            "idle" or "no-daemon" => "No active job on configured",
+            "unknown" => "Unknown runner.",
+            "local-watch" => "local watch",
+            _ => "already finished",
+        }, output);
     }
 
     [Fact]
@@ -209,6 +250,32 @@ public sealed class CommandTests
         Assert.Contains(StopMode.CancelJobs, fleet.Stops);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Runner_remove_explains_the_wait_and_force_cancels_the_job(bool force)
+    {
+        using var setup = new Setup();
+        string[] arguments = force ? ["runner", "remove", "configured", "--force"] : ["runner", "remove", "configured"];
+        Assert.Equal(0, (await setup.Tester.RunAsync(arguments, TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(force ? StopMode.CancelJobs : StopMode.Drain, setup.Manager.RemovalMode);
+        Assert.Contains(force ? "canceling its active job" : "an active job finishes first", setup.Console.Output);
+        Assert.Contains("Removed configured.", setup.Console.Output);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Runner_add_says_when_a_running_instance_picks_the_runner_up(bool running)
+    {
+        using var setup = new Setup();
+        setup.GitHub.Visibility = RepositoryVisibility.Private;
+        setup.Lock.Held = running;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["runner", "add", "--name", "demo", "--repo", "owner/repo"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal(running, setup.Console.Output.Contains("starts the new runner within a few seconds", StringComparison.Ordinal));
+        Assert.DoesNotContain("restart", setup.Console.Output, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task Runner_commands_and_startup_are_wired_to_fakes()
     {
@@ -379,6 +446,26 @@ public sealed class CommandTests
         Assert.Equal("token-value", setup.Manager.Request!.RegistrationToken!.Reveal());
         Assert.Equal(StartupMode.Interactive, setup.Startup.Mode);
         Assert.True(setup.Startup.Enabled);
+    }
+
+    [Fact]
+    public async Task Status_shows_alerts_and_works_without_gh()
+    {
+        using var setup = new Setup();
+        setup.Bridge.Source.Current = setup.Bridge.Source.Current with
+        {
+            Alerts = [new(JobAlertKind.Slow, "build", "o/r", "configured", DateTimeOffset.UnixEpoch, "Running for 9m, usually takes 4m", "buildpane watch")],
+        };
+        setup.Processes.Result = new(4, "", "To get started with GitHub CLI, please run:  gh auth login");
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var status = JsonDocument.Parse(setup.Console.Output);
+        JsonElement alert = Assert.Single(status.RootElement.GetProperty("snapshot").GetProperty("alerts").EnumerateArray());
+        Assert.Equal(("Slow", "Running for 9m, usually takes 4m", "buildpane watch"),
+            (alert.GetProperty("kind").GetString(), alert.GetProperty("reason").GetString(), alert.GetProperty("command").GetString()));
+        Assert.DoesNotContain("not checked", setup.Errors.ToString());
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("! Slow: build on configured.", setup.Console.Output[start..]);
     }
 
     [Fact]
@@ -845,9 +932,10 @@ public sealed class CommandTests
         internal FakeLock Lock { get; } = new();
         internal AppPaths Paths { get; }
         internal CommandAppTester Tester { get; }
+        internal IServiceCollection Services { get; }
         private readonly string? ownedRoot;
 
-        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false, IConfigStore? config = null)
+        internal Setup(TimeProvider? time = null, string input = "private-token\n", IRunHistoryStore? history = null, AppPaths? paths = null, bool realBridge = false, IConfigStore? config = null, bool inputRedirected = true)
         {
             if (paths is null)
             {
@@ -858,7 +946,7 @@ public sealed class CommandTests
             var services = new ServiceCollection().AddBuildPane();
             if (time is not null) services.AddSingleton(time);
             services.AddSingleton<IAnsiConsole>(Console);
-            services.AddSingleton(new CommandOutput(Console, Errors, new StringReader(input), true));
+            services.AddSingleton(new CommandOutput(Console, Errors, new StringReader(input), inputRedirected));
             services.AddSingleton<IConfigStore>(config ?? Config);
             services.AddSingleton<IRunnerManager>(Manager);
             services.AddSingleton<IGitHubClient>(GitHub);
@@ -873,6 +961,7 @@ public sealed class CommandTests
             Lock.Available = realBridge;
             services.AddSingleton<ISupervisorLock>(Lock);
             services.AddSingleton(new DoctorRunner([Check]));
+            Services = services;
             Tester = new CommandAppTester(new TypeRegistrar(services), console: Console);
             Tester.SetDefaultCommand<WatchCommand>();
             Tester.Configure(config => { CommandConfiguration.Configure(config); config.PropagateExceptions(); });
@@ -898,6 +987,7 @@ public sealed class CommandTests
         internal AddRunnerRequest? Request { get; private set; }
         internal string? Updated { get; private set; }
         internal bool LocalOnly { get; private set; }
+        internal StopMode? RemovalMode { get; private set; }
         public Task<ProvisioningResult> AddAsync(AddRunnerRequest request, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
         {
             Request = request;
@@ -905,8 +995,8 @@ public sealed class CommandTests
                 Labels = request.Labels, RunnerGroup = request.RunnerGroup },
                 "1.0", new(HookInstallState.Installed)));
         }
-        public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, CancellationToken cancellationToken = default)
-        { LocalOnly = localOnly; return Task.CompletedTask; }
+        public Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, StopMode mode = StopMode.Drain, Action? waiting = null, CancellationToken cancellationToken = default)
+        { LocalOnly = localOnly; RemovalMode = mode; waiting?.Invoke(); return Task.CompletedTask; }
         public Task<string> UpdateAsync(string runnerId, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
         { Updated = runnerId; return Task.FromResult("1.0"); }
     }
@@ -926,12 +1016,13 @@ public sealed class CommandTests
     {
         internal FakeSource Source { get; } = new();
         internal bool Connected { get; set; } = true;
+        internal BridgeConnection? Refusal { get; set; }
         internal int UnresponsiveAttempts { get; set; }
         internal int Attempts { get; private set; }
         public Task ServeAsync(IDashboardSource source, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<BridgeConnection> ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default) =>
             Task.FromResult(++Attempts <= UnresponsiveAttempts ? new BridgeConnection(BridgeConnectStatus.Unresponsive) :
-                Connected ? new BridgeConnection(BridgeConnectStatus.Connected, Source) : new BridgeConnection(BridgeConnectStatus.NotRunning));
+                Refusal ?? (Connected ? new BridgeConnection(BridgeConnectStatus.Connected, Source) : new BridgeConnection(BridgeConnectStatus.NotRunning)));
     }
 
     private sealed class FakeSource : IDashboardSource
@@ -939,14 +1030,16 @@ public sealed class CommandTests
         private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Channel<LogEntry> logs = Channel.CreateUnbounded<LogEntry>();
         internal DashboardCommand? Command { get; private set; }
+        internal DashboardCommandResult Result { get; set; } = new(true);
         public DashboardMode Mode => DashboardMode.Attached;
         public DashboardSnapshot Current { get; internal set; } = new() { CapturedAt = DateTimeOffset.UtcNow, StartedAt = DateTimeOffset.UtcNow, Version = "1", ProcessId = 1 };
         public Task<string?> Completion => completion.Task;
+        internal void Publish(LogEntry entry) => logs.Writer.TryWrite(entry);
         internal void Complete() { completion.TrySetResult(null); logs.Writer.TryComplete(); }
         public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
         { await foreach (var entry in logs.Reader.ReadAllAsync(cancellationToken)) yield return entry; }
         public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default)
-        { Command = command; return Task.FromResult(new DashboardCommandResult(true)); }
+        { Command = command; return Task.FromResult(Result); }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -1026,7 +1119,8 @@ public sealed class CommandTests
         public IDisposable? TryAcquire() => Available ? new Lease() : null;
         public IDisposable? TryAcquireRunner(RunnerProfile profile) => RunnerAvailable ? new Lease() : null;
         public IDisposable? TryAcquireCleaning(RunnerProfile profile) => new Lease();
-        public bool IsHeld() => false;
+        internal bool Held { get; set; }
+        public bool IsHeld() => Held;
         private sealed class Lease : IDisposable { public void Dispose() { } }
     }
 
@@ -1034,8 +1128,9 @@ public sealed class CommandTests
     {
         internal bool Started { get; private set; }
         internal ProcessSpec? Spec { get; private set; }
+        internal int Calls { get; private set; }
         internal ProcessResult Result { get; set; } = new(0, "", "");
-        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) { Spec = spec; return Task.FromResult(Result); }
+        public Task<ProcessResult> RunAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken cancellationToken = default) { Spec = spec; Calls++; return Task.FromResult(Result); }
         public IManagedProcess Start(ProcessSpec spec) => throw new NotSupportedException();
         public int StartDetached(ProcessSpec spec) { Started = true; return 1; }
     }

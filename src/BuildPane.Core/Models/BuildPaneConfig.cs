@@ -9,6 +9,7 @@ public sealed record BuildPaneConfig
     public BuildPaneSettings Settings { get; init; } = new();
     public HookSettings Hooks { get; init; } = new();
     public NotificationSettings Notifications { get; init; } = new();
+    public McpSettings Mcp { get; init; } = new();
 }
 
 public sealed record HookSettings
@@ -26,6 +27,13 @@ public sealed record NotificationSettings
     public bool OnComplete { get; init; }
 }
 
+/// <summary>The server that AI assistants use, <c>buildpane mcp</c>.</summary>
+public sealed record McpSettings
+{
+    /// <summary>Offer the tools that change something, such as pausing a runner or canceling a job. Off unless asked for.</summary>
+    public bool AllowActions { get; init; }
+}
+
 public sealed record BuildPaneSettings
 {
     /// <summary>Overrides where new runners are installed. Must not contain whitespace.</summary>
@@ -39,6 +47,14 @@ public sealed record BuildPaneSettings
     public int HistoryRetentionDays { get; init; } = 365;
 
     public MinuteMultipliers MinuteMultipliers { get; init; } = new();
+
+    /// <summary>
+    /// More repositories to list builds for, besides those of configured runners: <c>owner/repo</c>, or
+    /// <c>host/owner/repo</c> on GitHub Enterprise.
+    /// </summary>
+    public IReadOnlyList<string> Repositories { get; init; } = [];
+
+    public AlertSettings Alerts { get; init; } = new();
 }
 
 /// <summary>Cost of a minute relative to a 2-core Linux x64 hosted runner. The defaults are round numbers; GitHub's

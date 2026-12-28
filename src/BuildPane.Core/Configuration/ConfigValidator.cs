@@ -14,6 +14,7 @@ public static class ConfigValidator
         if (config.Runners is null) return ["Runners are required."];
         if (config.Hooks is null) errors.Add("Hooks are required.");
         if (config.Notifications is null) errors.Add("Notifications must be an object.");
+        if (config.Mcp is null) errors.Add("Mcp must be an object.");
         if (config.Settings.LowDiskThresholdGigabytes < 0) errors.Add("Low disk threshold must not be negative.");
         if (config.Settings.MetricsIntervalSeconds < 1) errors.Add("Metrics interval must be positive.");
         if (config.Settings.LogBufferLines < 1) errors.Add("Log buffer must be positive.");
@@ -21,6 +22,12 @@ public static class ConfigValidator
         if (config.Settings.MinuteMultipliers is null) errors.Add("Minute multipliers are required.");
         else if (new[] { config.Settings.MinuteMultipliers.Linux, config.Settings.MinuteMultipliers.Windows, config.Settings.MinuteMultipliers.MacOS }.Any(value => value < 0))
             errors.Add("Minute multipliers must not be negative.");
+        if (config.Settings.Alerts is null) errors.Add("Alerts must be an object.");
+        else if (!(config.Settings.Alerts.SlowMultiplier is 0 or >= 1 and <= 1000) || config.Settings.Alerts.StuckMinutes is < 0 or > 10080 || config.Settings.Alerts.WaitingMinutes is < 0 or > 10080)
+            errors.Add("Alerts need a slow multiplier of 0 or 1 to 1000, and 0 to 10080 minutes.");
+        if (config.Settings.Repositories is null) errors.Add("Repositories must be a list.");
+        else foreach (string repository in config.Settings.Repositories.Where(repository => !GitHubRepository.TryParse(repository, out _)))
+            errors.Add($"Repository '{repository}' must be owner/repo or host/owner/repo.");
         if (config.Settings.RunnersDirectory is not null && (string.IsNullOrWhiteSpace(config.Settings.RunnersDirectory) || !Path.IsPathFullyQualified(config.Settings.RunnersDirectory) || HasWhitespace(config.Settings.RunnersDirectory)))
             errors.Add("Runners directory must be an absolute path without whitespace.");
         HashSet<string> ids = new(StringComparer.Ordinal);

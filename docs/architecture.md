@@ -38,13 +38,15 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 | `ISecretRedactor`, `ILogHub` | Redaction, and the single entry point for log text |
 | `IMinutesEstimator` | Minutes saved |
 | `IProcessRunner`, `IManagedProcess` | Every child process |
-| `IGitHubClient` | `gh` status, runner tokens, repository visibility |
+| `IGitHubClient` | `gh` status, runner tokens, runner labels, repository visibility |
 | `IRunnerDownloader`, `IRunnerRegistrar`, `IRunnerManager` | Provisioning steps and the add/remove/update operations built on them |
+| `IRunnerImporter` | Reading and taking over a runner that was installed without BuildPane |
 | `IHookManager`, `IHookEventReader` | Hook scripts and their event queue |
 | `IDiagnosticsParser`, `IDiagnosticsTailer` | Runner output and `_diag` files |
 | `IRunnerSupervisor`, `IRunnerFleet`, `ISupervisorLock` | One runner, all runners, and exclusivity |
 | `IHostMetricsProvider`, `IRunnerBridge`, `IStartupManager` | Platform services |
 | `IDashboardSource` | What user interfaces consume |
+| `IBuildsClient` | Workflow runs and jobs on GitHub, and rerun and cancel |
 
 ## Files on disk
 
@@ -83,6 +85,17 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
 On Unix, registration runs `config.sh`, which also prepares the runner's `.env` and `.path` files. On Windows it runs `bin\Runner.Listener.exe configure` directly, as `config.cmd` does, because passing user input through a batch file is not safe. Names, labels and targets are validated in both cases.
 
 Removal unregisters before uninstalling hooks. If getting a removal token or unregistering fails, the configured runner keeps its hooks.
+
+### Importing a runner
+
+`runner import` reads `.runner` in the given folder and never opens `.credentials` or `.credentials_rsaparams`. That file does not contain the labels, so they come from GitHub or the user. The import is refused when:
+
+- the folder's path contains whitespace,
+- the folder has a `.service` file, which the runner's own service setup leaves there on every system, even while the service is stopped. The service would start a second listener, so it has to be uninstalled;
+- a listener is running from the folder, or another BuildPane home supervises it;
+- the runner is registered to an enterprise, which BuildPane does not support.
+
+Hooks are installed before the profile is saved, and a failure restores the original ones. `state/<runner-id>.owned` contains the path of a folder that BuildPane created. Only that folder is deleted on removal, so an imported folder stays. An update of an imported runner replaces the runner's files and keeps the others.
 
 ## Supervising a runner
 
@@ -129,6 +142,7 @@ These messages have no timestamp. They and `Runner connect error` go to stderr; 
 | `BackingOff`, `NeedsRegistration`, `Faulted` | `Starting` / `Stopped` | restart / stop |
 | any state without a job | `Paused` | pause; an active job is drained first |
 | `Paused` | `Starting` | resume |
+| `Busy`, `Draining` | `Stopping`, then `Starting` | cancel one job; `Paused` or `Stopped` instead if a pause or stop is pending |
 
 `Listening for Jobs` is printed once per session. It is not repeated after a job or after a connection problem during the session, so nothing may wait for it to leave `Busy` or `Reconnecting`. The runner can start a new session in the same process when GitHub changes its configuration, so a repeated line must be harmless.
 
@@ -151,8 +165,33 @@ Redirected output does not affect either mechanism. `Process.Signal` cannot be u
 | Request | Effect |
 | --- | --- |
 | `Q` or first Ctrl+C with local runners, `buildpane stop` | drain |
+| `C` in the dashboard, `buildpane runner cancel` | cancel that runner's job; the runner stays in service |
 | second Ctrl+C, `buildpane stop --force`, `SIGTERM`, session end | cancel jobs |
 | `Q` or Ctrl+C while attached | detach; nothing stops |
+
+GitHub's API can cancel a whole run but not one job, so canceling one job interrupts its listener and starts it again. The request names the job it was made for, and is refused if the runner has moved on to another one. The job is recorded as `Canceled` even if the listener had to be killed, which happens after 60 seconds here. To the workflow this looks like a runner shutdown: GitHub can show the job as failed instead of canceled, and steps with `if: always()` may not run. To cancel with GitHub's own semantics, cancel the run there.
+
+An interrupted ephemeral listener keeps its local configuration, so BuildPane removes that once the listener has exited, also when a pause or stop follows, and registers again on the next start. For `runner remove` it leaves the configuration in place, because unregistering on GitHub needs it; if the removal is called off, the configuration goes before the next start.
+
+### Following the configuration
+
+The supervising process reads `config.json` every second and makes its runners match it. All of this is driven by the file, so it works the same for a daemon and a local `watch`, and other runners are not touched.
+
+| Change | Effect |
+| --- | --- |
+| Runner added, or `enabled` set to `true` | hooks are refreshed and the runner starts |
+| `enabled` set to `false`, or the runner deleted from the file | drain, then the runner leaves the dashboard |
+| `paused` changed | see [States](#states) |
+| Name, target, folder, labels or another setting changed | drain, then start again with the new settings |
+| `removing` set by `runner remove` | drain, or cancel the job with `--force`, then the runner leaves the dashboard |
+| `id` changed | the old runner drains, then the new one starts in the same folder |
+| Changed back while the runner drains | the job finishes, then the runner starts again |
+
+If the file is invalid or missing, the problem is logged once and the current runners stay as they are.
+
+`runner remove` first checks that it can get a removal token. It then sets `removing` on the runner and waits for its lock, which the supervisor releases when the listener has exited, before it unregisters and deletes anything. If unregistering fails or the command is interrupted, it clears `removing` and the supervisor starts the runner again. If the command is killed, `removing` stays set, so the runner is not started; the supervisor logs this at its next start, and running `runner remove` again finishes the removal. `runner list` shows such a runner as `Removing`.
+
+Changes are not followed while the supervising process itself is stopping: `runner remove --force` then waits for the drain, and `buildpane stop --force` cancels the jobs.
 
 ### Ephemeral runners
 
@@ -160,7 +199,7 @@ An ephemeral runner deletes its registration after one job, so every cycle needs
 
 ### Only one supervisor
 
-Whoever supervises, a daemon or a local `watch`, holds an operating system lock on `state/supervisor.lock`, and one lock per runner directory in case two BuildPane homes point at it. Locks vanish with their process.
+Whoever supervises, a daemon or a local `watch`, holds an operating system lock on `state/supervisor.lock`, and one lock per runner directory in case two BuildPane homes point at it. Locks vanish with their process. A second lock, `state/supervisor.follows.lock`, says that the supervisor loads added runners and lets go of removed ones. Version 0.2 doesn't take it, so after an update `runner remove` can tell that such a supervisor is still running, and asks for a restart instead of waiting forever.
 
 | Command | Daemon reachable | Nothing running | Lock held, daemon unreachable |
 | --- | --- | --- | --- |
@@ -209,7 +248,7 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 - **Scripts** are `.ps1` on Windows and `.sh` elsewhere. The runner also accepts `.js`, but not `.cmd`. On Windows it uses `pwsh`, or Windows PowerShell when that is missing, without overriding the execution policy. If the policy would block the script, hooks are not installed, because a hook that cannot run fails the job.
 - **Events** are written to a temporary file and renamed into the queue, so a reader never sees half an event.
 - **Telemetry never fails a job.** The generated code traps every telemetry error and continues to the chained hook; without a chained hook it exits 0.
-- **Existing hooks** are saved in `state/` and called by the generated script. Their nonzero exit code is preserved, including when a configured hook is missing; failures are reported in the job log. The opt-in top-level `hooks.ignoreChainedHookExitCode` configuration setting defaults to `false`; `true` ignores chained failures, not missing telemetry. Setup and `doctor` report the effective policy.
+- **Existing hooks**, from the runner's `.env` or otherwise from the environment that BuildPane runs in, are saved in `state/` and called by the generated script. Their nonzero exit code is preserved, including when a configured hook is missing; failures are reported in the job log. The opt-in top-level `hooks.ignoreChainedHookExitCode` configuration setting defaults to `false`; `true` ignores chained failures, not missing telemetry. Setup and `doctor` report the effective policy.
 - Chained `.sh`, `.ps1` and `.js` hooks use the same shell or bundled Node runtime as the runner. If refreshing a runner's generated hooks fails, BuildPane reports it and still starts that runner and the remaining runners with their existing scripts.
 - **Refreshing** happens before supervision starts and after `runner update`. It recognizes the exact previous BuildPane templates and only replaces owned scripts; it leaves externally changed scripts and `.env` entries alone and preserves the originals for uninstall.
 - **Uninstalling** restores the saved lines, or removes them if there were none. Lines that someone changed in the meantime are left alone.
@@ -221,7 +260,7 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 
 A daemon-supervised runner can be cleaned once it is fully paused and its runner lock is free. Run `buildpane runner pause <runner>` first and wait until the runner is paused; draining, busy and idle supervised runners are skipped. A paused runner whose lock is held (for example, by an update or removal) is also skipped. Local `watch` and other supervised runners are skipped; stop BuildPane supervision with `buildpane stop` and retry. External runner listeners or workers cause their runner to be skipped; stop those runners before cleaning. Activity is checked again before deletion, but an external runner started in the small window after that check cannot be prevented. Resume is accepted during cleanup, but the listener waits until cleanup finishes. A checkout containing both `config.sh` and `run.sh` is treated as a runner installation and preserved with exit code `1`. Unsafe paths, access errors and locked files are reported without blocking cleanup of other entries. Exit code `1` means a cleanup or access failure; skipped busy, missing or newer entries alone return `0`. `--json` still emits a result for partial failures. `status` and `doctor` report total `_work` size, including the tool cache; `status --json` calls it `workBytes`, and an unmeasured size is shown as unavailable.
 
-`doctor` allows up to 15 seconds for its own low-priority work-folder scan and distinguishes a timeout from missing or unreadable folders. `status` uses a 250 ms fallback when the daemon has no complete cached measurement, so it stays quick.
+`doctor` allows up to 15 seconds for its own low-priority work-folder scan and distinguishes a timeout from missing or unreadable folders. `status` uses a 250 ms fallback when the daemon has no complete cached measurement, so it does not wait for the scan. Checking for queued jobs can take longer; see [Job alerts](#job-alerts).
 
 ## Daemon protocol
 
@@ -241,13 +280,13 @@ On Windows, a missing named pipe is briefly checked again; a pipe that exists bu
 | `welcome`, `rejected` | server → client | accepted, or refused with a reason |
 | `snapshot` | server → client | full state, first right after `welcome`, then on change and at least every 2 seconds |
 | `logs` | server → client | batch of entries plus the number dropped |
-| `command` | client → server | restart, pause or resume a runner, or shut down |
+| `command` | client → server | restart, pause or resume a runner, cancel its job, or shut down |
 | `commandResult` | server → client | outcome, matched to its command by `id` |
 | `goodbye` | server → client | planned shutdown |
 
 **Versioning.** The protocol version must match exactly. Within a version, properties may be added and unknown ones are ignored. After an update that changes the version, clients are told to restart the daemon.
 
-An unknown enum value cannot be ignored: it makes the whole frame unreadable. `hello` and `welcome` therefore also carry a `revision`, which is raised whenever an enum on the wire gains a value; peers that send none count as 0. A new version must not use such a value with an older peer. Since revision 1 there is `Paused`, which older clients receive as `Stopped`, and pause and resume, which a client refuses to send to an older daemon. The protocol version stays the same, so `buildpane stop` can still stop an older daemon after an update.
+An unknown enum value cannot be ignored: it makes the whole frame unreadable. `hello` and `welcome` therefore also carry a `revision`, which is raised whenever an enum on the wire gains a value; peers that send none count as 0. A new version must not use such a value with an older peer. Since revision 1 there is `Paused`, which older clients receive as `Stopped`, and pause and resume, which a client refuses to send to an older daemon. Revision 2 adds canceling one job, with the same refusal. The protocol version stays the same, so `buildpane stop` can still stop an older daemon after an update.
 
 **Backpressure.** Each client has its own writer. Only the newest unsent snapshot is kept, and at most 1,000 log entries, dropping the oldest and counting them. A write that takes longer than 5 seconds disconnects the client. Supervision never waits for a client.
 
@@ -263,6 +302,16 @@ An unknown enum value cannot be ignored: it makes the whole frame unreadable. `h
 - **Credential files are never opened.** `.credentials` and `.credentials_rsaparams` belong to the runner. Registration is detected by the existence of `.runner`.
 - **Jobs do not inherit your tokens.** `GH_TOKEN`, `GITHUB_TOKEN` and `ACTIONS_RUNNER_INPUT_*` are removed from the listener's environment.
 - **Hook events are untrusted input.** Jobs run as the same user and can write to the queue. Events are limited to 64 KiB, validated, and used only for display and history.
+
+## AI assistants
+
+`buildpane mcp` is a Model Context Protocol server built on `ModelContextProtocol.Core`. One assistant starts it as a child process and talks to it over standard input and output; closing standard input ends it. While it runs, `Console` output goes to standard error, so standard output carries protocol messages only.
+
+- **Same documents.** Read tools return what the matching command prints with `--json`; `JsonOutput` builds both. `get_current_job` returns the active jobs in the shape of `currentJob`, and `get_recent_output` a list of the entries that `watch --json` streams.
+- **Another client of the daemon.** Each call that needs live data attaches, reads or sends one command, and detaches. Calls run one at a time, because the daemon accepts few clients. Without a daemon, history, statistics and status still work, and the other tools explain how to start one.
+- **Actions are opt-in.** Without `mcp.allowActions` in `config.json` the action tools are not listed. The setting is read again on every action, so turning it off works at once; turning it on takes a reconnect. `cancel_job` needs the id of the job, so an assistant cannot cancel a job that it has not seen.
+- **Redacted and limited.** Every text in a result passes through `ISecretRedactor` again and loses its control characters. A result is at most 48 KiB: long texts are shortened first, then the longest lists lose their oldest entries, and a second text block says what is missing.
+- **Untrusted text.** The server instructions and tool descriptions tell the assistant to treat job names, branches and output as data. That is advice to a model, not a barrier.
 
 ## Minutes saved
 
@@ -296,7 +345,34 @@ Steps are live-only and are not stored in history. CLI JSON omits `steps` from `
 
 Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
 
-The dashboard's `H` overlay opens recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner and `D` drains/pauses or resumes the focused runner. With several runners, `R` and `D` require an explicit selection.
+The dashboard is organized into tabs, listed in `DashboardTabs`: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them and number keys jump to one. Each tab keeps its own selection and log scroll position, and leaving a tab cancels a pending confirmation. The bar shortens its names on narrow terminals, never wraps, and disappears when there are too few rows. A tab can show the number of things that need attention; on Runners these are runners that are retrying, unregistered or faulted, or that have a job alert, and on Builds the alerts about queued jobs. The Runners tab has its own selection, which its output pane, `R`, `D` and `C` follow; `Enter` focuses that runner on Overview.
+
+The Builds tab shows what GitHub reports, not what BuildPane supervises. `BuildsMonitor` polls in the dashboard's own process, attached or local, so the daemon needs no GitHub access for it and the daemon protocol does not carry it. `GitHubBuildsClient` makes every request with `gh api --include`:
+
+| | |
+| --- | --- |
+| Repositories | Those of enabled runners and `settings.repositories`; for an organization runner, the ten it built most often according to history |
+| Runs | The newest 30 per repository, every 15 seconds while one is active and every minute otherwise. If there are more, older runs that are still active are looked up once a minute |
+| Jobs | For the opened run, every 10 seconds until it finishes. For job alerts, once a minute for up to 10 runs that have been active longer than `waitingMinutes` |
+| Rate limit | Unchanged answers use ETags and are free. Polling uses at most about a quarter of the hourly limit, so it slows down with many repositories, and pauses until the reset when a tenth is left. A pause that GitHub asks for is respected |
+| Failures | Shown per cause. Known runs stay visible, except for a repository the account can no longer read |
+
+A job counts as local when its runner name matches a configured runner that serves the repository, including one that was disabled or removed while the dashboard is open. GitHub offers no live output for other jobs, so their logs open in the browser. Addresses are built from the validated repository and numeric IDs, never taken from an answer. `buildpane builds` prints the same list; it exits with 1 when any repository could not be read, and prints the reasons to standard error.
+
+### Job alerts
+
+A `JobAlert` has a kind, a reason and a command to try. Alerts are worked out again on every update, so they clear by themselves, and nothing is canceled. Thresholds are in `settings.alerts`; `0` turns an alert off.
+
+| Alert | Worked out by | From |
+| --- | --- | --- |
+| Slow, possibly stuck | `JobWatch`, in the process that supervises the runners; part of `DashboardSnapshot.Alerts`, so the daemon sends them to every client | Job history, runner output and `IProcessSampler` |
+| Waiting, no matching runner | `QueueWatch`, in the process that shows them, because the daemon has no GitHub access | `BuildsMonitor` and the runner states |
+
+`IProcessSampler` reads the CPU time of all processes every 10 seconds while a job runs: `/proc` on Linux, `NtQuerySystemInformation` on Windows and `proc_pidinfo` on macOS. `JobWatch` adds up what the listener and everything below it used. Below 2% of one core counts as idle. Without a measurement, or after a gap such as sleep, a job counts as busy, so a missing value never raises an alert. Work outside that process tree, such as in a container that the Docker daemon runs, is not seen, and neither are processes of other users on macOS, for example under `sudo`; such a job is only called stuck if no output arrives either. The runner hands over output in blocks of a few kilobytes, so a job that prints very little can look silent for a while.
+
+A slow job also has to be at least a minute over its usual time. A queued job matches a runner that serves its repository and has all its labels, including the ones GitHub assigns. Jobs without labels (runner groups only) and jobs with a GitHub-hosted label are skipped, and so are jobs that a concurrency group holds back. `buildpane status` and the `get_status` tool ask GitHub once, for at most 10 seconds, and leave the queue alerts out when `gh` is missing or signed out. When it could not check everything for another reason, `status` says so on standard error and `get_status` in a note.
+
+`H` opens the History tab, with recent runs and repository statistics. Arrow keys select a run; `Enter` opens its details, `Esc` returns, and `X` asks to rerun failed jobs. The log view supports pause, scrolling and filtering; `N` cycles the focused runner, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner and `C` cancels its job after asking. With several runners, `R`, `D` and `C` require an explicit selection.
 
 Terminal notifications are opt-in: `buildpane watch --notify` enables all job completions for that dashboard; `notifications.onFailure` or `notifications.onComplete` in `config.json` enables them by default. Notifications are never emitted in plain text, JSON or redirected output.
 

@@ -72,6 +72,85 @@ public sealed class ShutdownProcessTests
         }
     }
 
+    [Fact]
+    public async Task Real_daemon_cancels_one_job_and_the_runner_takes_the_next()
+    {
+        using var home = new Home();
+        using var daemon = home.Cli("daemon");
+        Task<string> output = daemon.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Task<string> error = daemon.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            int first = await home.WaitForBusyAsync();
+            File.Delete(Path.Combine(home.Root, "listener-state", "started"));
+            using (var cancel = home.Cli("runner", "cancel", "fake", "--yes"))
+            {
+                Task<string> message = cancel.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+                await cancel.WaitForExitAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(0, cancel.ExitCode);
+                Assert.Contains("Canceling job 'build' on fake.", await message);
+            }
+            Assert.True(await Home.WaitForExitAsync(first));
+            Assert.NotEqual(first, await home.WaitForBusyAsync());
+            Assert.False(daemon.HasExited);
+            using var history = await home.HistoryAsync();
+            Assert.Equal("Canceled", Assert.Single(history.RootElement.EnumerateArray()).GetProperty("result").GetString());
+        }
+        finally { await home.CleanupAsync(daemon); }
+    }
+
+    [Fact]
+    public async Task Mcp_server_writes_only_protocol_messages_and_cancels_a_real_job()
+    {
+        using var home = new Home();
+        string config = Path.Combine(home.Root, "config.json");
+        File.WriteAllText(config, File.ReadAllText(config).Replace("{\"schemaVersion\":1", "{\"mcp\":{\"allowActions\":true},\"schemaVersion\":1", StringComparison.Ordinal));
+        using var daemon = home.Cli("daemon");
+        Task<string> output = daemon.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+        Task<string> error = daemon.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            int first = await home.WaitForBusyAsync();
+            await WaitState(home, "Busy");
+            using var mcp = home.Cli("mcp");
+            Task<string> diagnostics = mcp.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            int id = 0;
+            async Task<JsonElement> RequestAsync(string method, object parameters)
+            {
+                await mcp.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { jsonrpc = "2.0", id = ++id, method, @params = parameters }));
+                await mcp.StandardInput.FlushAsync(TestContext.Current.CancellationToken);
+                string? line = await mcp.StandardOutput.ReadLineAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+                using var message = JsonDocument.Parse(line!);
+                Assert.Equal(id, message.RootElement.GetProperty("id").GetInt32());
+                return message.RootElement.GetProperty("result").Clone();
+            }
+            async Task<string> CallAsync(string name, object arguments)
+            {
+                JsonElement result = await RequestAsync("tools/call", new { name, arguments });
+                Assert.False(result.TryGetProperty("isError", out JsonElement failed) && failed.GetBoolean(), result.ToString());
+                return result.GetProperty("content")[0].GetProperty("text").GetString()!;
+            }
+            await RequestAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "test", version = "1" } });
+            await mcp.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+            using var jobs = JsonDocument.Parse(await CallAsync("get_current_job", new { }));
+            JsonElement job = Assert.Single(jobs.RootElement.EnumerateArray());
+            Assert.Equal("build", job.GetProperty("jobName").GetString());
+            using var lines = JsonDocument.Parse(await CallAsync("get_recent_output", new { runner = "fake" }));
+            Assert.NotEqual(0, lines.RootElement.GetArrayLength());
+            File.Delete(Path.Combine(home.Root, "listener-state", "started"));
+            Assert.Equal("Canceling the job on fake.", await CallAsync("cancel_job", new { runner = "fake", jobId = job.GetProperty("id").GetString() }));
+            Assert.True(await Home.WaitForExitAsync(first));
+            Assert.NotEqual(first, await home.WaitForBusyAsync());
+            mcp.StandardInput.Close();
+            await mcp.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            Assert.Equal(0, mcp.ExitCode);
+            Assert.Equal("", await mcp.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken));
+            Assert.Equal("", await diagnostics);
+            Assert.False(daemon.HasExited);
+        }
+        finally { await home.CleanupAsync(daemon); }
+    }
+
     private static async Task WaitState(Home home, string expected)
     {
         for (int i = 0; i < 100; i++)
@@ -532,7 +611,8 @@ public sealed class ShutdownProcessTests
         {
             string name = OperatingSystem.IsWindows() ? "buildpane.exe" : "buildpane";
             string executable = Path.Combine(fixture, name);
-            var info = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            var info = new ProcessStartInfo(executable) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+                RedirectStandardInput = args[0] == "mcp" };
             foreach (string arg in args) info.ArgumentList.Add(arg);
             info.Environment["BUILDPANE_HOME"] = root;
             info.Environment[TestRunnerLocks.EnvironmentVariable] = TestRunnerLocks.DirectoryFor(root);

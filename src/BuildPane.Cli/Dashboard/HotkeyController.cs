@@ -9,13 +9,60 @@ public sealed class HotkeyController(IKeyReader keys)
     public bool RerunRequested => rerunRequests.Count > 0;
     public IReadOnlyList<Guid> HistoryRequests => historyRequests;
     public IReadOnlyList<Guid> RerunRequests => rerunRequests;
+    /// <summary>Confirmed actions on builds, for the dashboard to carry out.</summary>
+    public IReadOnlyList<(WorkflowRun Run, BuildAction Action)> BuildRequests => buildRequests;
+    public IReadOnlyList<(long RunId, string Url)> BrowserRequests => browserRequests;
+    private readonly List<(WorkflowRun, BuildAction)> buildRequests = [];
+    private readonly List<(long, string)> browserRequests = [];
     private readonly List<Guid> historyRequests = [];
     private readonly List<Guid> rerunRequests = [];
     public void ResetQuit() { QuitRequested = false; }
+    public void ResetBuildRequests() { buildRequests.Clear(); browserRequests.Clear(); }
     public void ResetHistoryRequests() { historyRequests.Clear(); rerunRequests.Clear(); }
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
     {
+        // An answer that arrives just after the job ended must not act as an ordinary key.
+        if (view.SyncCancel(snapshot) && (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) is 'Y' or 'N')) return null;
+        if (view.CancelRequest is { } request)
+        {
+            // Any other key withdraws the question, then does what it always does.
+            view.ClearCancel();
+            if (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) == 'N') return null;
+            if (char.ToUpperInvariant(key.KeyChar) == 'Y')
+            {
+                if (!view.CancelVisible) return null;
+                view.SetNotice("Cancel requested.");
+                return new DashboardCommand(DashboardCommandKind.CancelJob, request.RunnerId, JobId: request.JobId);
+            }
+        }
+        if (key.Key == ConsoleKey.Tab || key.KeyChar == '\t')
+        {
+            view.MoveTab(key.Modifiers.HasFlag(ConsoleModifiers.Shift) ? -1 : 1);
+            return null;
+        }
+        if (DashboardTabs.ForKey(key.KeyChar) is { } tab) { view.SelectTab(tab); return null; }
+        if (view.SelectedRunnerRemoved(snapshot) && char.ToUpperInvariant(key.KeyChar) is ('R' or 'D' or 'C'))
+        {
+            // Never act on another runner that the user has not seen selected yet.
+            view.SyncRunners(snapshot);
+            view.SetNotice("The selected runner was removed.");
+            return null;
+        }
+        if (view.Tab == DashboardTab.Runners)
+        {
+            view.SyncRunners(snapshot);
+            switch (key.Key)
+            {
+                case ConsoleKey.Escape: view.SelectTab(DashboardTab.Overview); return null;
+                case ConsoleKey.UpArrow: view.MoveRunner(snapshot, -1); return null;
+                case ConsoleKey.DownArrow: view.MoveRunner(snapshot, 1); return null;
+                case ConsoleKey.PageUp: view.MoveRunner(snapshot, -8); return null;
+                case ConsoleKey.PageDown: view.MoveRunner(snapshot, 8); return null;
+                case ConsoleKey.Enter: view.OpenRunner(snapshot); return null;
+            }
+        }
+        if (view.Tab == DashboardTab.Builds && HandleBuilds(key, snapshot, view)) return null;
         if (view.HistoryOpen)
         {
             view.SyncHistory(snapshot);
@@ -119,8 +166,59 @@ public sealed class HotkeyController(IKeyReader keys)
                     return new DashboardCommand(DashboardCommandKind.PauseRunner, target.RunnerId);
                 }
                 return null;
+            case 'C':
+                RunnerState? busy = view.FocusedRunner(snapshot);
+                if (!view.CancelVisible) return null;
+                if (view.HistoryOpen) view.SetNotice("Close history with H before canceling a job.");
+                else if (snapshot.Runners.Count > 1 && view.LogRunner(snapshot) is null) view.SetNotice("Select a runner with N before canceling its job.");
+                else if (busy is null) view.SetNotice("No runner selected.");
+                else if (busy.CurrentJob is { CompletedAt: null } job) view.AskCancel(busy, job);
+                else view.SetNotice("The runner has no active job to cancel.");
+                return null;
             default:
                 return null;
+        }
+    }
+
+    private bool HandleBuilds(ConsoleKeyInfo key, DashboardSnapshot snapshot, DashboardViewState view)
+    {
+        BuildsViewState builds = view.Builds;
+        char letter = char.ToUpperInvariant(key.KeyChar);
+        if (view.HelpOpen && letter is not ('?' or 'Q' or 'P' or 'F' or 'H'))
+        {
+            // Help covers the builds, so uncover them before a key acts on one.
+            view.ToggleHelp();
+            if (key.Key == ConsoleKey.Escape) return true;
+        }
+        if (builds.Confirming is { } question)
+        {
+            // Only Y acts, so a stray Enter cancels nothing. The question has to be answered or left before other keys work.
+            if (letter == 'Y' && builds.Visible) buildRequests.Add((question.Run, question.Action));
+            else if (key.Key != ConsoleKey.Escape && letter is not ('N' or 'Y')) return letter != 'Q';
+            builds.ClearConfirmation();
+            return true;
+        }
+        switch (key.Key)
+        {
+            case ConsoleKey.Escape: if (!builds.Escape()) view.SelectTab(DashboardTab.Overview); return true;
+            case ConsoleKey.UpArrow: builds.Move(-1); return true;
+            case ConsoleKey.DownArrow: builds.Move(1); return true;
+            case ConsoleKey.PageUp: builds.Move(-8); return true;
+            case ConsoleKey.PageDown: builds.Move(8); return true;
+            case ConsoleKey.Enter:
+                if (builds.Opened is null) builds.Open();
+                else if (builds.SelectedJob is { } job && !(job is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } && view.ShowRunner(snapshot, job.RunnerId!)))
+                    browserRequests.Add((job.RunId, job.Url));
+                return true;
+        }
+        switch (letter)
+        {
+            case 'O': if (builds.SelectedRun is { } run) browserRequests.Add((run.Id, run.Url)); return true;
+            case 'X': if (builds.Visible) builds.Ask(BuildAction.RerunFailedJobs); return true;
+            case 'C': if (builds.Visible) builds.Ask(BuildAction.CancelRun); return true;
+            // These act on a runner, and this tab shows none.
+            case 'R' or 'D' or 'N': return true;
+            default: return false;
         }
     }
 
