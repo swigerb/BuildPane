@@ -20,7 +20,6 @@ public sealed class MachineConnectorTests
 {
     private static readonly MachineProfile Ssh = new() { Name = "vm", Ssh = "me@vm" };
     private static readonly MachineProfile Wsl = new() { Name = "linux", Wsl = "Ubuntu" };
-    private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact(Timeout = 60_000)]
     public async Task A_relay_passes_the_daemon_through_and_ends_with_the_connection()
@@ -36,23 +35,23 @@ public sealed class MachineConnectorTests
             var processes = new Pipes(async (input, output) =>
             {
                 // What a login script may print.
-                await output.WriteAsync("Welcome!\r\nNo line break at the end"u8.ToArray(), Token);
-                return (await bridge.RelayAsync(input, output, Token) ? 0 : 1, "");
+                await output.WriteAsync("Welcome!\r\nNo line break at the end"u8.ToArray(), TestContext.Current.CancellationToken);
+                return (await bridge.RelayAsync(input, output, TestContext.Current.CancellationToken) ? 0 : 1, "");
             });
-            MachineConnection connection = await Connector(processes).ConnectAsync(Ssh, Token);
+            MachineConnection connection = await Connector(processes).ConnectAsync(Ssh, TestContext.Current.CancellationToken);
             Assert.Equal(MachineStatus.Connected, connection.Status);
             IDashboardSource remote = connection.Source!;
             Assert.Equal(42, remote.Current.ProcessId);
             source.Current = source.Current with { ProcessId = 43, RecentRuns = [new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = new string('é', 300_000), StartedAt = DateTimeOffset.UtcNow }] };
             await UntilAsync(() => remote.Current.ProcessId == 43);
-            Assert.True((await remote.SendAsync(new(DashboardCommandKind.RestartRunner, "r"), Token)).Accepted);
+            Assert.True((await remote.SendAsync(new(DashboardCommandKind.RestartRunner, "r"), TestContext.Current.CancellationToken)).Accepted);
             await remote.DisposeAsync();
-            Assert.Equal(0, (await processes.Last!.Completion.WaitAsync(TimeSpan.FromSeconds(10), Token)).ExitCode);
+            Assert.Equal(0, (await processes.Last!.Completion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken)).ExitCode);
 
-            connection = await Connector(processes).ConnectAsync(Ssh, Token);
+            connection = await Connector(processes).ConnectAsync(Ssh, TestContext.Current.CancellationToken);
             source.Complete("Bye");
-            Assert.Equal("Bye", await connection.Source!.Completion.WaitAsync(TimeSpan.FromSeconds(10), Token));
-            Assert.Equal(0, (await processes.Last!.Completion.WaitAsync(TimeSpan.FromSeconds(10), Token)).ExitCode);
+            Assert.Equal("Bye", await connection.Source!.Completion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+            Assert.Equal(0, (await processes.Last!.Completion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken)).ExitCode);
         }
         finally { await stop.CancelAsync(); await server; paths.Delete(); }
     }
@@ -62,7 +61,7 @@ public sealed class MachineConnectorTests
     {
         var paths = new TestPaths();
         var bridge = new RunnerBridge(paths, "1", TimeProvider.System);
-        MachineConnection connection = await Connector(new Pipes(async (input, output) => (await bridge.RelayAsync(input, output, Token) ? 0 : 1, ""))).ConnectAsync(Ssh, Token);
+        MachineConnection connection = await Connector(new Pipes(async (input, output) => (await bridge.RelayAsync(input, output, TestContext.Current.CancellationToken) ? 0 : 1, ""))).ConnectAsync(Ssh, TestContext.Current.CancellationToken);
         Assert.Equal(MachineStatus.NoDaemon, connection.Status);
         Assert.Contains("'buildpane start' on vm", connection.Message);
     }
@@ -75,10 +74,10 @@ public sealed class MachineConnectorTests
         MachineConnection connection = await Connector(new Pipes(async (input, output) =>
         {
             await GreetAsync(output, "Connected");
-            await FrameCodec.ReadAsync(input, BridgeProtocol.MaxClientFrameBytes, Token);
-            await FrameCodec.WriteAsync(output, new RejectedMessage(version, "9", "No."), BridgeProtocol.MaxServerFrameBytes, Token);
+            await FrameCodec.ReadAsync(input, BridgeProtocol.MaxClientFrameBytes, TestContext.Current.CancellationToken);
+            await FrameCodec.WriteAsync(output, new RejectedMessage(version, "9", "No."), BridgeProtocol.MaxServerFrameBytes, TestContext.Current.CancellationToken);
             return (0, "");
-        })).ConnectAsync(Ssh, Token);
+        })).ConnectAsync(Ssh, TestContext.Current.CancellationToken);
         Assert.Equal(MachineStatus.Incompatible, connection.Status);
         Assert.Contains(expected, connection.Message);
     }
@@ -98,17 +97,17 @@ public sealed class MachineConnectorTests
         async Task<(int, string)> Serve(Stream input, Stream output, bool first)
         {
             await GreetAsync(output, "Connected");
-            await FrameCodec.ReadAsync(input, BridgeProtocol.MaxClientFrameBytes, Token);
-            await FrameCodec.WriteAsync(output, new WelcomeMessage(BridgeProtocol.Version, "9", BridgeProtocol.Revision), BridgeProtocol.MaxServerFrameBytes, Token);
-            if (!first) await FrameCodec.WriteAsync(output, new SnapshotMessage(good), BridgeProtocol.MaxServerFrameBytes, Token);
-            await output.WriteAsync(broken, Token);
-            await FrameCodec.ReadAsync(input, BridgeProtocol.MaxClientFrameBytes, Token);
+            await FrameCodec.ReadAsync(input, BridgeProtocol.MaxClientFrameBytes, TestContext.Current.CancellationToken);
+            await FrameCodec.WriteAsync(output, new WelcomeMessage(BridgeProtocol.Version, "9", BridgeProtocol.Revision), BridgeProtocol.MaxServerFrameBytes, TestContext.Current.CancellationToken);
+            if (!first) await FrameCodec.WriteAsync(output, new SnapshotMessage(good), BridgeProtocol.MaxServerFrameBytes, TestContext.Current.CancellationToken);
+            await output.WriteAsync(broken, TestContext.Current.CancellationToken);
+            await FrameCodec.ReadAsync(input, BridgeProtocol.MaxClientFrameBytes, TestContext.Current.CancellationToken);
             return (0, "");
         }
-        Assert.Equal(MachineStatus.Unreachable, (await Connector(new Pipes((input, output) => Serve(input, output, true))).ConnectAsync(Ssh, Token)).Status);
-        MachineConnection connection = await Connector(new Pipes((input, output) => Serve(input, output, false))).ConnectAsync(Ssh, Token);
+        Assert.Equal(MachineStatus.Unreachable, (await Connector(new Pipes((input, output) => Serve(input, output, true))).ConnectAsync(Ssh, TestContext.Current.CancellationToken)).Status);
+        MachineConnection connection = await Connector(new Pipes((input, output) => Serve(input, output, false))).ConnectAsync(Ssh, TestContext.Current.CancellationToken);
         Assert.Equal(MachineStatus.Connected, connection.Status);
-        Assert.Contains("lost", await connection.Source!.Completion.WaitAsync(TimeSpan.FromSeconds(10), Token));
+        Assert.Contains("lost", await connection.Source!.Completion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.Equal(7, connection.Source.Current.ProcessId);
     }
 
@@ -118,7 +117,7 @@ public sealed class MachineConnectorTests
     [InlineData("NotRunning", MachineStatus.NoDaemon, "buildpane start")]
     public async Task What_the_relay_reports_is_explained(string status, MachineStatus expected, string text)
     {
-        MachineConnection connection = await Connector(new Pipes(async (_, output) => { await GreetAsync(output, status); return (1, ""); })).ConnectAsync(Ssh, Token);
+        MachineConnection connection = await Connector(new Pipes(async (_, output) => { await GreetAsync(output, status); return (1, ""); })).ConnectAsync(Ssh, TestContext.Current.CancellationToken);
         Assert.Equal(expected, connection.Status);
         Assert.Contains(text, connection.Message);
     }
@@ -136,7 +135,7 @@ public sealed class MachineConnectorTests
     [InlineData(3, "", MachineStatus.Unreachable, "exit code 3")]
     public async Task A_command_that_ends_early_is_explained(int exitCode, string error, MachineStatus expected, string text)
     {
-        MachineConnection connection = await Connector(new Pipes((_, _) => Task.FromResult((exitCode, error)))).ConnectAsync(Ssh, Token);
+        MachineConnection connection = await Connector(new Pipes((_, _) => Task.FromResult((exitCode, error)))).ConnectAsync(Ssh, TestContext.Current.CancellationToken);
         Assert.Equal(expected, connection.Status);
         Assert.Contains(text, connection.Message);
         Assert.Null(connection.Source);
@@ -149,23 +148,23 @@ public sealed class MachineConnectorTests
         var noise = new Pipes(async (_, output) => 
         {
             // Writing to a closed pipe in memory does not fail, so this stops when the connector is done with it.
-            while (!stop.IsCancellationRequested) await output.WriteAsync(Encoding.ASCII.GetBytes("noise\n"), Token);
+            while (!stop.IsCancellationRequested) await output.WriteAsync(Encoding.ASCII.GetBytes("noise\n"), TestContext.Current.CancellationToken);
             return (0, "");
         });
-        Assert.Equal(MachineStatus.Unreachable, (await Connector(noise).ConnectAsync(Ssh, Token)).Status);
+        Assert.Equal(MachineStatus.Unreachable, (await Connector(noise).ConnectAsync(Ssh, TestContext.Current.CancellationToken)).Status);
         Assert.True(noise.Last!.Disposed);
         await stop.CancelAsync();
 
         var time = new FakeTimeProvider();
         var silence = new Pipes((_, _) => new TaskCompletionSource<(int, string)>().Task);
-        Task<MachineConnection> waiting = Connector(silence, time).ConnectAsync(Ssh, Token);
+        Task<MachineConnection> waiting = Connector(silence, time).ConnectAsync(Ssh, TestContext.Current.CancellationToken);
         time.Advance(MachineConnector.Limit);
-        MachineConnection connection = await waiting.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        MachineConnection connection = await waiting.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Equal((MachineStatus.Unreachable, "No answer in time."), (connection.Status, connection.Message));
         Assert.True(silence.Last!.Disposed);
 
         var missing = new Pipes((_, _) => throw new InvalidOperationException()) { Missing = true };
-        Assert.Contains("ssh was not found", (await Connector(missing).ConnectAsync(Ssh, Token)).Message);
+        Assert.Contains("ssh was not found", (await Connector(missing).ConnectAsync(Ssh, TestContext.Current.CancellationToken)).Message);
         using var canceled = new CancellationTokenSource();
         waiting = Connector(silence).ConnectAsync(Ssh, canceled.Token);
         await canceled.CancelAsync();
@@ -181,14 +180,14 @@ public sealed class MachineConnectorTests
         {
             Result = spec => new(0, spec.Arguments.Contains("--running") ? running : "\uFEFFU\0b\0u\0n\0t\0u\0\r\0\n\0D\0e\0b\0\r\0\n\0", ""),
         };
-        Assert.Equal(MachineStatus.Stopped, (await Connector(processes).ConnectAsync(Wsl, Token)).Status);
-        MachineConnection unknown = await Connector(processes).ConnectAsync(Wsl with { Wsl = "Fedora" }, Token);
+        Assert.Equal(MachineStatus.Stopped, (await Connector(processes).ConnectAsync(Wsl, TestContext.Current.CancellationToken)).Status);
+        MachineConnection unknown = await Connector(processes).ConnectAsync(Wsl with { Wsl = "Fedora" }, TestContext.Current.CancellationToken);
         Assert.Contains("no distribution named Fedora", unknown.Message);
         Assert.Null(processes.Last);
         running = "Ubuntu\r\n";
-        Assert.Equal(MachineStatus.NotInstalled, (await Connector(processes).ConnectAsync(Wsl, Token)).Status);
+        Assert.Equal(MachineStatus.NotInstalled, (await Connector(processes).ConnectAsync(Wsl, TestContext.Current.CancellationToken)).Status);
         Assert.NotNull(processes.Last);
-        Assert.Contains("only be shown on Windows", (await new MachineConnector(processes, "1", TimeProvider.System) { IsWindows = false }.ConnectAsync(Wsl, Token)).Message);
+        Assert.Contains("only be shown on Windows", (await new MachineConnector(processes, "1", TimeProvider.System) { IsWindows = false }.ConnectAsync(Wsl, TestContext.Current.CancellationToken)).Message);
     }
 
     [Fact]
@@ -229,10 +228,10 @@ public sealed class MachineConnectorTests
     {
         if (OperatingSystem.IsWindows()) Assert.Skip("Uses a Unix shell.");
         var pipe = new ProcessRunner().StartPipe(new("sh", ["-c", "echo oops >&2; exec cat"]));
-        await pipe.Input.WriteAsync("ping"u8.ToArray(), Token);
-        await pipe.Input.FlushAsync(Token);
+        await pipe.Input.WriteAsync("ping"u8.ToArray(), TestContext.Current.CancellationToken);
+        await pipe.Input.FlushAsync(TestContext.Current.CancellationToken);
         byte[] answer = new byte[4];
-        await pipe.Output.ReadExactlyAsync(answer, Token);
+        await pipe.Output.ReadExactlyAsync(answer, TestContext.Current.CancellationToken);
         Assert.Equal("ping"u8.ToArray(), answer);
         await pipe.DisposeAsync();
         (int exitCode, string error) = await pipe.Completion;
@@ -242,7 +241,7 @@ public sealed class MachineConnectorTests
 
         // A leftover child that holds standard error must not hide why the command ended.
         await using var leftover = new ProcessRunner().StartPipe(new("sh", ["-c", "echo gone >&2; sleep 20 >/dev/null & exit 7"]));
-        Assert.Equal((7, "gone\n"), await leftover.Completion.WaitAsync(TimeSpan.FromSeconds(10), Token));
+        Assert.Equal((7, "gone\n"), await leftover.Completion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
     }
 
     /// <summary>
@@ -260,20 +259,20 @@ public sealed class MachineConnectorTests
         security.SetOwner(identity.User!);
         security.AddAccessRule(new PipeAccessRule(identity.User!, PipeAccessRights.FullControl, AccessControlType.Allow));
         await using var server = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 2, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
-        Task accepted = server.WaitForConnectionAsync(Token);
+        Task accepted = server.WaitForConnectionAsync(TestContext.Current.CancellationToken);
         if (identity.User != identity.Owner)
         {
             await using var usual = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => usual.ConnectAsync(5000, Token));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => usual.ConnectAsync(5000, TestContext.Current.CancellationToken));
             await accepted;
             server.Disconnect();
-            accepted = server.WaitForConnectionAsync(Token);
+            accepted = server.WaitForConnectionAsync(TestContext.Current.CancellationToken);
         }
-        await using Stream relay = await BridgeTransport.ConnectSameUserAsync(name, Token);
+        await using Stream relay = await BridgeTransport.ConnectSameUserAsync(name, TestContext.Current.CancellationToken);
         await accepted;
-        await relay.WriteAsync("hi"u8.ToArray(), Token);
+        await relay.WriteAsync("hi"u8.ToArray(), TestContext.Current.CancellationToken);
         byte[] received = new byte[2];
-        await server.ReadExactlyAsync(received, Token);
+        await server.ReadExactlyAsync(received, TestContext.Current.CancellationToken);
         Assert.Equal("hi"u8.ToArray(), received);
     }
 
@@ -289,29 +288,29 @@ public sealed class MachineConnectorTests
         try { security.SetOwner(other); using var probe = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 2, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { Assert.Skip("This account may not create a pipe for another owner."); }
         await using var server = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 2, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
-        Task<Stream> refused = BridgeTransport.ConnectSameUserAsync(name, Token);
+        Task<Stream> refused = BridgeTransport.ConnectSameUserAsync(name, TestContext.Current.CancellationToken);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => refused);
     }
 
     private static MachineConnector Connector(Pipes processes, TimeProvider? time = null) => new(processes, "1.0", time ?? TimeProvider.System) { IsWindows = true };
 
     private static Task GreetAsync(Stream output, string status) =>
-        output.WriteAsync(Encoding.UTF8.GetBytes($"\n{RelayGreeting.Prefix}{{\"status\":\"{status}\",\"appVersion\":\"9.9\",\"future\":1}}\n"), Token).AsTask();
+        output.WriteAsync(Encoding.UTF8.GetBytes($"\n{RelayGreeting.Prefix}{{\"status\":\"{status}\",\"appVersion\":\"9.9\",\"future\":1}}\n"), TestContext.Current.CancellationToken).AsTask();
 
     private static async Task ReadyAsync(RunnerBridge bridge)
     {
         for (int i = 0; i < 100; i++)
         {
-            BridgeConnection probe = await bridge.ConnectAsync(TimeSpan.FromMilliseconds(500), Token);
+            BridgeConnection probe = await bridge.ConnectAsync(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
             if (probe.Source is { } source) { await source.DisposeAsync(); return; }
-            await Task.Delay(20, Token);
+            await Task.Delay(20, TestContext.Current.CancellationToken);
         }
         Assert.Fail("The daemon did not start.");
     }
 
     private static async Task UntilAsync(Func<bool> condition)
     {
-        for (int i = 0; i < 500 && !condition(); i++) await Task.Delay(20, Token);
+        for (int i = 0; i < 500 && !condition(); i++) await Task.Delay(20, TestContext.Current.CancellationToken);
         Assert.True(condition());
     }
 
