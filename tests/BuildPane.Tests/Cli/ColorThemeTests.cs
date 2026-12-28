@@ -115,8 +115,8 @@ public sealed class ColorThemeTests
         var background = new TerminalBackground(terminal, terminal.Output, new FakeTimeProvider());
         // Without waiting for the limit, because the clock stands still.
         Assert.Equal(light, await background.IsLightAsync(TestContext.Current.CancellationToken));
-        terminal.Type("q\e");
-        Assert.Equal("q\e", Keys(background));
+        terminal.Type("q");
+        Assert.Equal("q", Keys(background));
     }
 
     [Fact]
@@ -145,17 +145,22 @@ public sealed class ColorThemeTests
         Assert.Equal("\e", Keys(background));
     }
 
-    [Fact]
-    public async Task A_late_answer_is_never_a_key_wherever_it_is_split()
+    [Theory]
+    [InlineData(LightAnswer + Features, false)]
+    [InlineData(LightAnswer + Features, true)]
+    [InlineData(DarkAnswer + Features, false)]
+    [InlineData(Features + LightAnswer, false)]
+    [InlineData(Features + LightAnswer, true)]
+    [InlineData(Features + DarkAnswer, false)]
+    public async Task A_late_answer_is_never_a_key_wherever_it_is_split(string answer, bool alt)
     {
-        string answer = LightAnswer + Features;
         for (int split = 0; split <= answer.Length; split++)
         {
             var time = new FakeTimeProvider();
-            var terminal = new Terminal(answer[..split]);
+            // .NET can report Escape and the next character as one key with Alt.
+            var terminal = new Terminal(answer[..split]) { Alt = alt };
             var background = new TerminalBackground(terminal, terminal.Output, time);
-            Task<bool?> asking = split == answer.Length ? background.IsLightAsync(TestContext.Current.CancellationToken) : TimeOutAsync(background, time);
-            await asking;
+            await TimeOutAsync(background, time);
             for (int poll = 0; poll < 3; poll++)
             {
                 Assert.True(Keys(background) is "" or "\e", $"Split at {split}.");
@@ -164,6 +169,9 @@ public sealed class ColorThemeTests
             terminal.Type(answer[split..] + "q");
             // The end of an answer without its beginning can leave a backslash, which does nothing.
             Assert.Equal("q", Keys(background).TrimStart('\\'));
+            if (split < answer.Length) continue;
+            terminal.Type("\e");
+            Assert.Equal("\e", Keys(background));
         }
     }
 
@@ -223,13 +231,16 @@ public sealed class ColorThemeTests
     private sealed class Terminal(string answer) : IKeyReader
     {
         private readonly Queue<char> typed = [];
+        internal bool Alt { get; init; }
         internal TextWriter Output => new Answering(this, answer);
         internal void Type(string keys) { foreach (char key in keys) typed.Enqueue(key); }
 
         public bool TryReadKey(out ConsoleKeyInfo key)
         {
             bool found = typed.TryDequeue(out char character);
-            key = new(character, character == '\e' ? ConsoleKey.Escape : 0, false, false, false);
+            bool alt = Alt && character == '\e' && typed.Count > 0;
+            if (alt) character = typed.Dequeue();
+            key = new(character, character == '\e' ? ConsoleKey.Escape : 0, false, alt, false);
             return found;
         }
 

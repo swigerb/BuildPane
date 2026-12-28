@@ -32,7 +32,10 @@ internal sealed partial class TerminalBackground(IKeyReader keys, TextWriter ter
     private readonly List<ConsoleKeyInfo> held = [];
     private readonly StringBuilder answer = new();
     private bool answerExpected;
+    private bool colorAnswered;
+    private bool featuresAnswered;
     private bool inAnswer;
+    private bool inFeatures;
     private long asked;
     private long lastPiece;
 
@@ -67,7 +70,7 @@ internal sealed partial class TerminalBackground(IKeyReader keys, TextWriter ter
         while (time.GetElapsedTime(asked) < Limit && !cancellationToken.IsCancellationRequested)
         {
             ReadAvailable();
-            if (!answerExpected) break;
+            if (featuresAnswered) break;
             await Task.Delay(TimeSpan.FromMilliseconds(10), time, CancellationToken.None);
         }
         return Parse(answer.ToString());
@@ -98,13 +101,13 @@ internal sealed partial class TerminalBackground(IKeyReader keys, TextWriter ter
         char character = key.KeyChar;
         if (inAnswer)
         {
-            // The color comes in its own answer, before the one about features.
-            bool features = answer.ToString().Contains('?');
-            if (features ? char.IsAsciiDigit(character) || character is ';' or 'c' : char.IsAsciiLetterOrDigit(character) || character is ';' or ':' or '/' or '#' or '\a')
+            if (inFeatures ? char.IsAsciiDigit(character) || character is ';' or 'c' : char.IsAsciiLetterOrDigit(character) || character is ';' or ':' or '/' or '#' or '\a')
             {
                 answer.Append(character);
-                if (features && character == 'c') inAnswer = answerExpected = false;
-                else if (character == '\a') inAnswer = false;
+                if (inFeatures && character == 'c') { inAnswer = false; featuresAnswered = true; }
+                else if (character == '\a') { inAnswer = false; colorAnswered = true; }
+                // The color can come last, when something between here and the terminal answers for its features.
+                if (colorAnswered && featuresAnswered) answerExpected = false;
                 return;
             }
             inAnswer = false;
@@ -112,20 +115,28 @@ internal sealed partial class TerminalBackground(IKeyReader keys, TextWriter ter
         if (!answerExpected) { typed.Enqueue(key); return; }
         switch (held.Count == 0 ? '\0' : held[^1].KeyChar)
         {
-            case '\e' when character == '\\' && answer.Length > 0: held.Clear(); return;
+            case '\e' when character == '\\' && answer.Length > 0: held.Clear(); EndColor(); return;
             case '\e' when character is ']' or '[': held.Add(key); return;
+            // Without the Escape too, because it may have been passed on as a key before the rest arrived.
             case ']' when character == '1':
             case '[' when character == '?':
                 answer.Append(held[^1].KeyChar).Append(character);
                 held.Clear();
                 inAnswer = true;
+                inFeatures = character == '?';
                 return;
         }
         Release();
         // Escape and the next character can arrive as one key with Alt.
-        if (key.Modifiers.HasFlag(ConsoleModifiers.Alt) && character == '\\' && answer.Length > 0) return;
+        if (key.Modifiers.HasFlag(ConsoleModifiers.Alt) && character == '\\' && answer.Length > 0) { EndColor(); return; }
         if (character is '\e' or ']' or '[') held.Add(key);
         else typed.Enqueue(key);
+    }
+
+    private void EndColor()
+    {
+        colorAnswered = true;
+        if (featuresAnswered) answerExpected = false;
     }
 
     private void Release()
