@@ -88,7 +88,7 @@ BuildPane can notify you about jobs. All of it is off initially; turn it on unde
 { "notifications": { "onFailure": true, "onComplete": false, "onAlert": true } }
 ```
 
-`onFailure` is for failed jobs, `onComplete` for every finished job and `onAlert` for the [job alerts](#job-alerts) below. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it has no desktop to show them on, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
+`onFailure` is for failed jobs, `onComplete` for every finished job and `onAlert` for the [job alerts](#job-alerts) below. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it cannot show them, for example because Windows notifications are turned off, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
 
 `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
