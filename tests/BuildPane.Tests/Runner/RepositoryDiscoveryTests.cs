@@ -104,6 +104,16 @@ public sealed class RepositoryDiscoveryTests
     }
 
     [Fact]
+    public async Task Own_repositories_are_kept_when_those_of_others_fail()
+    {
+        var down = new ProcessResult(1, "", "gh: HTTP 502");
+        DiscoveryResult result = await new Gh(Page(null, Node("me/a", "runs-on: self-hosted")), down, down).FindAsync(200);
+        Assert.Single(result.Repositories);
+        Assert.True(result.More);
+        Assert.Contains("HTTP 502", result.Problem);
+    }
+
+    [Fact]
     public async Task A_page_that_is_too_much_for_GitHub_is_asked_for_in_smaller_parts()
     {
         var gh = new Gh(new ProcessResult(1, "<html>", "gh: HTTP 502"), Page(null, Node("me/a", "runs-on: self-hosted")), Page(null));
