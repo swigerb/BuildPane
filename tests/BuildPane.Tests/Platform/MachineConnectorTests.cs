@@ -22,7 +22,7 @@ public sealed class MachineConnectorTests
     private static readonly MachineProfile Wsl = new() { Name = "linux", Wsl = "Ubuntu" };
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    [Fact]
+    [Fact(Timeout = 60_000)]
     public async Task A_relay_passes_the_daemon_through_and_ends_with_the_connection()
     {
         var paths = new TestPaths();
@@ -57,7 +57,7 @@ public sealed class MachineConnectorTests
         finally { await stop.CancelAsync(); await server; paths.Delete(); }
     }
 
-    [Fact]
+    [Fact(Timeout = 60_000)]
     public async Task Without_a_daemon_the_relay_says_so()
     {
         var paths = new TestPaths();
@@ -67,7 +67,7 @@ public sealed class MachineConnectorTests
         Assert.Contains("'buildpane start' on vm", connection.Message);
     }
 
-    [Theory]
+    [Theory(Timeout = 60_000)]
     [InlineData(BridgeProtocol.Version + 1, "Update BuildPane on this computer")]
     [InlineData(BridgeProtocol.Version - 1, "Update BuildPane there")]
     public async Task Another_protocol_version_says_which_side_to_update(int version, string expected)
@@ -83,7 +83,7 @@ public sealed class MachineConnectorTests
         Assert.Contains(expected, connection.Message);
     }
 
-    [Theory]
+    [Theory(Timeout = 60_000)]
     [InlineData("runners", "[null]")]
     [InlineData("alerts", "[null]")]
     [InlineData("runnerSupport", "[null]")]
@@ -112,7 +112,7 @@ public sealed class MachineConnectorTests
         Assert.Equal(7, connection.Source.Current.ProcessId);
     }
 
-    [Theory]
+    [Theory(Timeout = 60_000)]
     [InlineData("AccessDenied", MachineStatus.Refused, "elevated")]
     [InlineData("Unresponsive", MachineStatus.Refused, "did not accept")]
     [InlineData("NotRunning", MachineStatus.NoDaemon, "buildpane start")]
@@ -123,7 +123,7 @@ public sealed class MachineConnectorTests
         Assert.Contains(text, connection.Message);
     }
 
-    [Theory]
+    [Theory(Timeout = 60_000)]
     [InlineData(255, "ssh: connect to host vm port 22: Connection refused\r\n", MachineStatus.Unreachable, "Connection refused")]
     [InlineData(255, "Host key verification failed.\r\n", MachineStatus.Unreachable, "Run 'ssh me@vm' once")]
     [InlineData(255, "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.\n", MachineStatus.Unreachable, "has changed")]
@@ -142,12 +142,19 @@ public sealed class MachineConnectorTests
         Assert.Null(connection.Source);
     }
 
-    [Fact]
+    [Fact(Timeout = 60_000)]
     public async Task Noise_without_end_and_silence_are_given_up_on()
     {
-        var noise = new Pipes(async (_, output) => { while (true) await output.WriteAsync(Encoding.ASCII.GetBytes("noise\n"), Token); });
+        using var stop = new CancellationTokenSource();
+        var noise = new Pipes(async (_, output) => 
+        {
+            // Writing to a closed pipe in memory does not fail, so this stops when the connector is done with it.
+            while (!stop.IsCancellationRequested) await output.WriteAsync(Encoding.ASCII.GetBytes("noise\n"), Token);
+            return (0, "");
+        });
         Assert.Equal(MachineStatus.Unreachable, (await Connector(noise).ConnectAsync(Ssh, Token)).Status);
         Assert.True(noise.Last!.Disposed);
+        await stop.CancelAsync();
 
         var time = new FakeTimeProvider();
         var silence = new Pipes((_, _) => new TaskCompletionSource<(int, string)>().Task);
@@ -165,7 +172,7 @@ public sealed class MachineConnectorTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
     }
 
-    [Fact]
+    [Fact(Timeout = 60_000)]
     public async Task A_wsl_distribution_that_is_not_running_is_not_started()
     {
         // UTF-16 with a byte order mark, as WSL writes it when read as UTF-8.
@@ -217,7 +224,7 @@ public sealed class MachineConnectorTests
     public void Machine_names_are_unique() =>
         Assert.Contains(ConfigValidator.Validate(new() { Machines = [Ssh, Ssh with { Name = "VM" }] }), error => error.Contains("Duplicate machine", StringComparison.Ordinal));
 
-    [Fact]
+    [Fact(Timeout = 60_000)]
     public async Task A_real_child_process_is_ended_with_the_connection()
     {
         if (OperatingSystem.IsWindows()) Assert.Skip("Uses a Unix shell.");
@@ -242,7 +249,7 @@ public sealed class MachineConnectorTests
     /// An administrator who signs in through SSH is elevated, and the daemon normally is not. GitHub's Windows machines run
     /// tests elevated, and a pipe that belongs to the user and not to the Administrators group is what such a daemon has.
     /// </summary>
-    [Fact]
+    [Fact(Timeout = 60_000)]
     public async Task On_windows_an_elevated_relay_reaches_a_daemon_that_is_not_elevated()
     {
         if (!OperatingSystem.IsWindows()) { Assert.Skip("Windows elevation only."); return; }
@@ -270,7 +277,7 @@ public sealed class MachineConnectorTests
         Assert.Equal("hi"u8.ToArray(), received);
     }
 
-    [Fact]
+    [Fact(Timeout = 60_000)]
     public async Task On_windows_a_pipe_of_another_user_is_refused()
     {
         if (!OperatingSystem.IsWindows()) { Assert.Skip("Windows pipes only."); return; }
