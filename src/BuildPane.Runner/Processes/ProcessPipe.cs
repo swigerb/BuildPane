@@ -51,7 +51,18 @@ internal sealed class ProcessPipe : IProcessPipe
                 }
             }
         }
-        catch (Exception exception) when (exception is IOException or ObjectDisposedException) { }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or OperationCanceledException) { }
+    }
+
+    private void Close()
+    {
+        // Disposing the process leaves these open, because they were handed out.
+        foreach (IDisposable stream in new IDisposable[] { Input, Output, process.StandardError })
+        {
+            try { stream.Dispose(); }
+            catch (IOException) { }
+        }
+        process.Dispose();
     }
 
     public async ValueTask DisposeAsync()
@@ -60,7 +71,7 @@ internal sealed class ProcessPipe : IProcessPipe
         try { if (!process.HasExited) process.Kill(true); }
         catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
         // The completion still needs the process, also when a kill takes longer than anyone wants to wait.
-        Task disposing = Completion.ContinueWith(_ => process.Dispose(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        Task disposing = Completion.ContinueWith(_ => Close(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         try { await disposing.WaitAsync(TimeSpan.FromSeconds(2)); }
         catch (TimeoutException) { }
     }

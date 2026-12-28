@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using BuildPane.Cli.Dashboard;
+using BuildPane.Cli.Machines;
 using BuildPane.Core.Models;
 using Spectre.Console;
 using Spectre.Console.Testing;
@@ -80,6 +81,84 @@ public sealed class DashboardImageTests
                 File.WriteAllText(Path.Combine(destination, history ? "dashboard-history.svg" : "dashboard-running.svg"), svg);
             }
         }
+    }
+
+    [Theory]
+    [InlineData(DashboardTab.Runners)]
+    [InlineData(DashboardTab.Builds)]
+    [InlineData(DashboardTab.Machines)]
+    public void Tab_documentation_images_render_from_real_frames(DashboardTab tab)
+    {
+        DashboardSnapshot snapshot = Snapshot(false);
+        snapshot = snapshot with { Runners = [snapshot.Runners[0] with { CpuPercent = 38, MemoryBytes = 2_300L * 1024 * 1024 }, .. snapshot.Runners.Skip(1)] };
+        var state = new DashboardViewState { Mode = DashboardMode.Attached };
+        state.Machines.Items = Machines(snapshot);
+        state.Builds.Update(Builds());
+        for (int index = 0; index < 12; index++)
+            state.Logs.Add(new(index, Now.AddSeconds(index - 12), "linux-01", index == 3 ? LogSource.Step : LogSource.Stdout, index == 3 ? LogSeverity.Notice : LogSeverity.Info,
+                index == 3 ? "Run tests" : $"Passed: {index * 7 + 3} tests"));
+        state.SelectTab(tab);
+        if (tab == DashboardTab.Machines) state.Machines.Move(1);
+        if (tab == DashboardTab.Runners) state.SyncRunners(state.Visible(snapshot));
+        var console = new TestConsole().Width(120).Height(34).SupportsAnsi(true).SupportsUnicode(true).Colors(ColorSystem.TrueColor).EmitAnsiSequences();
+        console.Write(DashboardView.Render(snapshot, state, 120, 34, Now));
+        string svg = Svg(console.Output, $"BuildPane {tab.ToString().ToLowerInvariant()} tab");
+        Assert.Contains($"[{(int)tab + 1} {tab}", svg);
+        foreach (string text in tab switch
+        {
+            DashboardTab.Runners => new[] { "ubuntu/api-1", "build-server/web-1", "38%" },
+            DashboardTab.Builds => ["octo/web", "CI #128", "Nightly #57"],
+            _ => ["WSL Ubuntu", "build-server", "Unreachable", "this computer"],
+        }) Assert.Contains(text, svg);
+        Assert.DoesNotContain("\u001b", svg);
+        Assert.Equal("svg", XDocument.Parse(svg).Root!.Name.LocalName);
+        if (Environment.GetEnvironmentVariable("BUILDPANE_DOC_IMAGES") is { } destination)
+        {
+            Directory.CreateDirectory(destination);
+            File.WriteAllText(Path.Combine(destination, $"dashboard-{tab.ToString().ToLowerInvariant()}.svg"), svg);
+        }
+    }
+
+    private static MachineState[] Machines(DashboardSnapshot local)
+    {
+        RunnerState Runner(string id, string target, RunnerStatus status, string? job = null) => new()
+        {
+            RunnerId = id, Name = id, Target = target, Status = status, ChangedAt = Now.AddHours(-1), Labels = ["linux"], RunnerVersion = "2.340.0",
+            CpuPercent = job is null ? null : 71, MemoryBytes = job is null ? null : 3_400L * 1024 * 1024,
+            CurrentJob = job is null ? null : new() { Id = Guid.NewGuid(), RunnerId = id, JobName = job, Repository = target, StartedAt = Now.AddSeconds(-94) },
+        };
+        DashboardSnapshot Remote(double cpu, int memory, params RunnerState[] runners) => local with
+        {
+            Runners = runners, Alerts = [], Host = new() { SampledAt = Now, CpuPercent = cpu, MemoryUsedBytes = memory, MemoryTotalBytes = 100 },
+        };
+        return [
+            new(new() { Name = "ubuntu", Wsl = "Ubuntu" }, MachineStatus.Connected, Remote(74, 41, Runner("api-1", "octo/api", RunnerStatus.Busy, "integration"), Runner("api-2", "octo/api", RunnerStatus.Listening))),
+            new(new() { Name = "build-server", Ssh = "build@build-server" }, MachineStatus.Connected, Remote(3, 22, Runner("web-1", "octo/web", RunnerStatus.Listening), Runner("tools-1", "octo/tools", RunnerStatus.Paused))),
+            new(new() { Name = "old-laptop", Ssh = "old-laptop" }, MachineStatus.Unreachable, Message: "ssh: connect to host old-laptop port 22: Connection timed out", LastSeen: Now.AddDays(-2), NextTry: Now.AddSeconds(80)),
+        ];
+    }
+
+    private static BuildsSnapshot Builds()
+    {
+        WorkflowRun Run(string repository, string workflow, long number, BuildState state, int minutesAgo, int minutes, string branch, string title) => new()
+        {
+            Id = number, Repository = GitHubRepository.TryParse(repository, out GitHubRepository? parsed) ? parsed : throw new ArgumentException(repository), State = state, Workflow = workflow, RunNumber = number, Branch = branch, Title = title, Event = "push", Actor = "octocat",
+            CreatedAt = Now.AddMinutes(-minutesAgo), StartedAt = state == BuildState.Queued ? null : Now.AddMinutes(-minutesAgo),
+            CompletedAt = state is BuildState.Queued or BuildState.Running ? null : Now.AddMinutes(minutes - minutesAgo),
+        };
+        return new()
+        {
+            Loaded = true, RepositoryCount = 3, UpdatedAt = Now,
+            Runs = [
+                Run("octo/api", "CI", 128, BuildState.Running, 2, 0, "main", "Cache the token for an hour"),
+                Run("octo/web", "CI", 342, BuildState.Queued, 1, 0, "feature/search", "Add search to the header"),
+                Run("octo/web", "CI", 341, BuildState.Failed, 40, 3, "feature/search", "Add search to the header"),
+                Run("octo/api", "CI", 127, BuildState.Succeeded, 62, 2, "main", "Validate the request size"),
+                Run("octo/tools", "Release", 19, BuildState.Succeeded, 120, 4, "v2.4.0", "Release 2.4.0"),
+                Run("octo/tools", "CI", 88, BuildState.Canceled, 180, 1, "main", "Update dependencies"),
+                Run("octo/api", "Nightly", 57, BuildState.Succeeded, 840, 21, "main", "Nightly"),
+            ],
+        };
     }
 
     private static DashboardSnapshot Snapshot(bool history)

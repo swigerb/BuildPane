@@ -35,6 +35,22 @@ To build from source, see [Contributing](https://github.com/swigerb/BuildPane/bl
 
 Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is optional; setup also supports manual registration tokens. If GitHub's anonymous API rate limit is reached while looking up the runner release, wait and retry, or sign in with `gh auth login` to use authenticated lookup. `buildpane init --help` lists options such as `--repo`, `--ephemeral` and `--token-stdin`.
 
+## Dashboard tabs
+
+Next to the overview above and [History](#history-and-stats), the dashboard has a tab for each of these. The pictures use made-up data.
+
+**Runners** lists every runner with its state, job, CPU and memory:
+
+![Runners tab with the runners of this computer and of two other machines](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-runners.svg)
+
+**Builds** shows the runs of your repositories on GitHub, on any runner. Open one for its jobs and steps, rerun failed jobs or cancel it:
+
+![Builds tab with running, queued, failed and finished builds](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-builds.svg)
+
+**Machines** shows your [other machines](#several-machines-in-one-view), reached through WSL or SSH:
+
+![Machines tab with this computer, two connected machines and an unreachable one](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-machines.svg)
+
 ## Commands
 
 | Command | What it does | `--json` |
