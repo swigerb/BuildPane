@@ -27,9 +27,9 @@ public sealed class DesktopNotifications : IDesktopNotifications
             $null = $text.Item(0).AppendChild($xml.CreateTextNode($env:{{TitleVariable}}))
             $null = $text.Item(1).AppendChild($xml.CreateTextNode([string]$env:{{DetailVariable}}))
             $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id)
-            # Cannot be read before the first notification.
-            try { $setting = [string]$notifier.Setting } catch { $setting = 'Enabled' }
-            if ($setting -ne 'Enabled') { throw "Windows notifications are turned off ($setting)." }
+            # Empty or an error before the first notification.
+            try { $setting = [string]$notifier.Setting } catch { $setting = '' }
+            if ($setting -like 'Disabled*') { throw "Windows notifications are turned off ($setting)." }
             $notifier.Show([Windows.UI.Notifications.ToastNotification]::new($xml))
         } catch {
             [Console]::Error.WriteLine($_.Exception.Message)
