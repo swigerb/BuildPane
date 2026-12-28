@@ -34,8 +34,11 @@ internal static class HeaderPane
         string modeText = mode == DashboardMode.Attached ? "Attached to Daemon" : "Local";
         string runtime = Display.Duration(snapshot.Totals.TotalDuration);
         string saved = decimal.Round(snapshot.Totals.LinuxEquivalentMinutesSaved, 0, MidpointRounding.AwayFromZero)
-            .ToString("0", System.Globalization.CultureInfo.InvariantCulture);
-        string stats = width < 75 ? $"{saved} min" : $"Runtime {runtime} | {saved} min saved";
+            .ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min";
+        // Dollars alone would hide older runs, which have only minutes.
+        string shortest = snapshot.Totals is { DollarsSaved: not null, UnpricedRuns: 0 } ? Display.Dollars(snapshot.Totals.DollarsSaved) : saved;
+        if (snapshot.Totals.DollarsSaved is { } dollars) saved += ", " + Display.Dollars(dollars);
+        string stats = width < 75 ? shortest : $"Runtime {runtime} | {saved} saved";
         var branding = new List<Fragment> { new(" BuildPane", Color.Cyan1, true) };
         if (width >= 50)
         {
@@ -48,7 +51,8 @@ internal static class HeaderPane
         int brandingWidth = branding.Sum(fragment => new Segment(fragment.Text).CellCount());
         if (width >= 60)
         {
-            if (brandingWidth + stats.Length + 1 > width) stats = $"{saved} min";
+            if (brandingWidth + stats.Length + 1 > width) stats = $"{saved} saved";
+            if (brandingWidth + stats.Length + 1 > width) stats = shortest;
             if (brandingWidth + stats.Length + 1 <= width) branding.Add(new Fragment(stats, Color.White, Right: true));
         }
         string summary = $" Runners: {snapshot.Runners.Count}  |  ";

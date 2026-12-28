@@ -323,6 +323,7 @@ An unknown enum value cannot be ignored: it makes the whole frame unreadable. `h
 ```text
 billable minutes         = duration rounded up to a whole minute, per job
 Linux-equivalent minutes = billable minutes × multiplier for this operating system
+dollars                  = billable minutes × price for this operating system and processor
 ```
 
 | | Multiplier |
@@ -335,6 +336,16 @@ GitHub rounds each job up. The multipliers weigh the operating systems relative 
 
 Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in every `config.json`. A file with exactly this pair is read as 2 and 10, and saved that way on the next change; any other values are kept. To use the price ratios, enter 1.667 and 10.333. Runs recorded before the change keep the minutes calculated then, so totals can mix both.
 
+The dollar amount uses [GitHub's prices](https://docs.github.com/en/billing/reference/actions-runner-pricing) for standard runners in private repositories, as of 2026-12-25:
+
+| | x64 | Arm |
+| --- | --- | --- |
+| Linux | $0.006 | $0.005 |
+| Windows | $0.010 | $0.010 |
+| macOS | $0.062 | $0.062 |
+
+`settings.minutePrices` changes them (`linux`, `linuxArm`, `windows`, `windowsArm`, `macOS`). A price that is not set stays unset in the file, so it follows the defaults of a later version. The amount is stored with each run and is the price before the usage that a GitHub plan includes. Runs from before prices were recorded keep their minutes and count in `unpricedRuns`; nothing gives them a price later. `dollarsSaved` is `null` when no run that would have been billed has a price. Amounts are added up unrounded.
+
 ## History database
 
 `history.db` is a SQLite database whose `PRAGMA user_version` is the schema version. A newer version than the application knows is refused. Upgrades run in one transaction that takes the write lock first, so they apply completely or not at all, and processes that start together do not repeat them.
@@ -344,6 +355,7 @@ Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in eve
 | 1 | runs |
 | 2 | failing step, run URL and log excerpt; index on the run ID |
 | 3 | steps, in a table of their own |
+| 4 | dollars saved |
 
 A job is saved several times as its metadata arrives. The columns of version 2 and the steps keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
 

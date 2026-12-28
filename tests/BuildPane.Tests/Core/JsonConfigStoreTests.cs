@@ -6,6 +6,17 @@ namespace BuildPane.Tests.Core;
 public sealed class JsonConfigStoreTests
 {
     [Fact]
+    public void Prices_that_are_not_set_follow_the_published_ones_and_impossible_ones_are_refused()
+    {
+        MinutePrices prices = new MinutePrices { Linux = 0 }.Effective();
+        Assert.Equal(0, prices.Linux);
+        Assert.Equal(MinutePrices.Published with { Linux = 0 }, prices);
+        Assert.Empty(ConfigValidator.Validate(new() { Settings = new() { MinutePrices = new() { MacOS = 1000 } } }));
+        Assert.Contains(ConfigValidator.Validate(new() { Settings = new() { MinutePrices = new() { MacOS = -0.01m } } }), error => error.Contains("prices", StringComparison.Ordinal));
+        Assert.Contains(ConfigValidator.Validate(new() { Settings = new() { MinutePrices = null! } }), error => error.Contains("prices", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Missing_multiplier_settings_use_the_current_defaults()
     {
         string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));

@@ -14,8 +14,8 @@ internal static class HistoryPane
         var lines = new List<PaneLine>
         {
             PaneLine.Text($" Runs {totals.TotalRuns}  Passed {totals.Succeeded}  Failed {totals.Failed}  Other {totals.Other}", Color.White, true),
-            PaneLine.Text($" Runtime {Display.Duration(totals.TotalDuration)}  Billable {totals.BillableMinutesSaved} min  Est. saved {Display.Number(totals.LinuxEquivalentMinutesSaved)} min"),
-            PaneLine.Text($" Multipliers: Linux {Display.Number(multipliers.Linux)}x  Windows {Display.Number(multipliers.Windows)}x  macOS {Display.Number(multipliers.MacOS)}x", Color.Grey),
+            PaneLine.Text($" Runtime {Display.Duration(totals.TotalDuration)}  Billable {totals.BillableMinutesSaved} min  Est. saved {Display.Number(totals.LinuxEquivalentMinutesSaved)} min, {Display.Dollars(totals.DollarsSaved)}"),
+            PaneLine.Text((totals.UnpricedRuns > 0 ? $" {totals.UnpricedRuns} older without a price " : "") + $" Multipliers: Linux {Display.Number(multipliers.Linux)}x  Windows {Display.Number(multipliers.Windows)}x  macOS {Display.Number(multipliers.MacOS)}x", Color.Grey),
         };
         if (width >= 100) lines.Add(PaneLine.Text($" Avg {Display.Duration(totals.AverageDuration)}  Estimates; public and skipped jobs count as 0.", Color.Grey));
         int repositoryRows = Math.Max(0, Math.Min(2, height - 5 - lines.Count));
@@ -23,7 +23,7 @@ internal static class HistoryPane
         {
             lines.Add(new(new Fragment($" {repository.Repository ?? "(unknown)"}: ", Color.Cyan1),
                 new Fragment($"{repository.Succeeded}/{repository.TotalRuns} passed", Color.Cyan1),
-                new Fragment($"  {Display.Duration(repository.TotalDuration)}  {repository.BillableMinutesSaved}m  est. {Display.Number(repository.LinuxEquivalentMinutesSaved)}m ", Color.Grey, Right: true)));
+                new Fragment($"  {Display.Duration(repository.TotalDuration)}  {repository.BillableMinutesSaved}m  est. {Display.Number(repository.LinuxEquivalentMinutesSaved)}m {Display.Dollars(repository.DollarsSaved)} ", Color.Grey, Right: true)));
         }
         int rows = Math.Max(1, height - 3 - lines.Count);
         int selected = view.HistoryIndexFor(snapshot);

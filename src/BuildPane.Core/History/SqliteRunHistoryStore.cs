@@ -8,7 +8,7 @@ namespace BuildPane.Core.History;
 
 public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, IDisposable
 {
-    private const int SchemaVersion = 3;
+    private const int SchemaVersion = 4;
 
     /// <summary>How many earlier runs a step is compared with.</summary>
     internal const int ComparedRuns = 20;
@@ -18,7 +18,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
     internal static readonly TimeSpan SlowerBy = TimeSpan.FromSeconds(10);
 
     private const int SqliteBusy = 5, SqliteLocked = 6;
-    private const string Columns = "id,runner,name,started,completed,result,repository,workflow,jobkey,runid,runnumber,branch,sha,actor,visibility,billable,equivalent,failingstep,runurl";
+    private const string Columns = "id,runner,name,started,completed,result,repository,workflow,jobkey,runid,runnumber,branch,sha,actor,visibility,billable,equivalent,dollars,failingstep,runurl";
     private readonly SemaphoreSlim gate = new(1, 1);
     private bool initialized;
 
@@ -32,11 +32,11 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         await using SqliteCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO runs (id, runner, name, started, completed, result, repository, workflow, jobkey, runid, runnumber, branch, sha, actor, visibility, billable, equivalent, failingstep, runurl, excerpt)
-            VALUES ($id,$runner,$name,$started,$completed,$result,$repository,$workflow,$jobkey,$runid,$runnumber,$branch,$sha,$actor,$visibility,$billable,$equivalent,$failingstep,$runurl,$excerpt)
+            INSERT INTO runs (id, runner, name, started, completed, result, repository, workflow, jobkey, runid, runnumber, branch, sha, actor, visibility, billable, equivalent, dollars, failingstep, runurl, excerpt)
+            VALUES ($id,$runner,$name,$started,$completed,$result,$repository,$workflow,$jobkey,$runid,$runnumber,$branch,$sha,$actor,$visibility,$billable,$equivalent,$dollars,$failingstep,$runurl,$excerpt)
             ON CONFLICT(id) DO UPDATE SET runner=excluded.runner,name=excluded.name,started=excluded.started,completed=excluded.completed,result=excluded.result,
             repository=excluded.repository,workflow=excluded.workflow,jobkey=excluded.jobkey,runid=excluded.runid,runnumber=excluded.runnumber,
-            branch=excluded.branch,sha=excluded.sha,actor=excluded.actor,visibility=excluded.visibility,billable=excluded.billable,equivalent=excluded.equivalent,
+            branch=excluded.branch,sha=excluded.sha,actor=excluded.actor,visibility=excluded.visibility,billable=excluded.billable,equivalent=excluded.equivalent,dollars=excluded.dollars,
             failingstep=COALESCE(excluded.failingstep,failingstep),runurl=COALESCE(excluded.runurl,runurl),excerpt=COALESCE(excluded.excerpt,excerpt);
             """;
         command.Parameters.AddWithValue("$id", job.Id.ToString("D"));
@@ -56,6 +56,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         command.Parameters.AddWithValue("$visibility", (int)job.Visibility);
         command.Parameters.AddWithValue("$billable", (object?)job.Saved?.BillableMinutes ?? DBNull.Value);
         command.Parameters.AddWithValue("$equivalent", job.Saved is null ? DBNull.Value : job.Saved.LinuxEquivalentMinutes.ToString(CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$dollars", (object?)job.Saved?.Dollars?.ToString(CultureInfo.InvariantCulture) ?? DBNull.Value);
         command.Parameters.AddWithValue("$failingstep", (object?)job.FailingStep ?? DBNull.Value);
         command.Parameters.AddWithValue("$runurl", (object?)job.RunUrl ?? DBNull.Value);
         command.Parameters.AddWithValue("$excerpt", (object?)job.LogExcerpt ?? DBNull.Value);
@@ -166,6 +167,8 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
             TotalDuration = Total(jobs),
             BillableMinutesSaved = jobs.Sum(job => job.Saved?.BillableMinutes ?? 0),
             LinuxEquivalentMinutesSaved = jobs.Sum(job => job.Saved?.LinuxEquivalentMinutes ?? 0),
+            DollarsSaved = Dollars(jobs),
+            UnpricedRuns = jobs.Count(Unpriced),
             Repositories = jobs.GroupBy(job => job.Repository, StringComparer.OrdinalIgnoreCase).Select(group =>
             {
                 JobExecution[] runs = group.ToArray();
@@ -174,6 +177,8 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
                 {
                     TotalDuration = Total(runs),
                     BillableMinutesSaved = runs.Sum(job => job.Saved?.BillableMinutes ?? 0),
+                    DollarsSaved = Dollars(runs),
+                    UnpricedRuns = runs.Count(Unpriced),
                 };
             }).ToArray(),
         };
@@ -321,6 +326,11 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
                 """;
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
+        if (version < 4)
+        {
+            command.CommandText = "ALTER TABLE runs ADD COLUMN dollars TEXT; PRAGMA user_version=4;";
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -352,9 +362,17 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
             Repository = Text("repository"), Workflow = Text("workflow"), JobKey = Text("jobkey"), RunId = Number("runid"), RunNumber = Number("runnumber"),
             Branch = Text("branch"), CommitSha = Text("sha"), Actor = Text("actor"), Visibility = (RepositoryVisibility)reader.GetInt32(reader.GetOrdinal("visibility")),
             RunUrl = Text("runurl"), FailingStep = Text("failingstep"), LogExcerpt = Text("excerpt"),
-            Saved = Number("billable") is long billable ? new((int)billable, decimal.Parse(Text("equivalent")!, CultureInfo.InvariantCulture)) : null,
+            Saved = Number("billable") is long billable ? new((int)billable, decimal.Parse(Text("equivalent")!, CultureInfo.InvariantCulture))
+            {
+                Dollars = Text("dollars") is { } dollars ? decimal.Parse(dollars, CultureInfo.InvariantCulture) : null,
+            } : null,
         };
     }
+
+    private static bool Unpriced(JobExecution job) => job.Saved is { BillableMinutes: > 0, Dollars: null };
+
+    private static decimal? Dollars(IReadOnlyCollection<JobExecution> jobs) =>
+        jobs.Any(Unpriced) && !jobs.Any(job => job.Saved is { BillableMinutes: > 0, Dollars: not null }) ? null : jobs.Sum(job => job.Saved?.Dollars ?? 0);
 
     private static TimeSpan Total(IEnumerable<JobExecution> jobs) => TimeSpan.FromTicks(jobs.Where(job => job.CompletedAt is not null)
         .Sum(job => job.ElapsedAt(job.CompletedAt!.Value).Ticks));

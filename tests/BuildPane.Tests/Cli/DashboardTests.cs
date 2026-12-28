@@ -294,6 +294,33 @@ public sealed class DashboardTests
     }
 
     [Theory]
+    [InlineData(60, 20)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Header_and_history_show_dollars_without_hiding_runs_that_have_no_price(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        RunHistorySummary totals = new() { TotalRuns = 4, Succeeded = 4, BillableMinutesSaved = 30, LinuxEquivalentMinutesSaved = 60, DollarsSaved = 12.345m };
+        var view = new DashboardViewState();
+        string header = Header(totals);
+        Assert.Contains(width == 60 ? "$12.35" : "60 min, $12.35 saved", header);
+        // Dollars alone would look like everything.
+        header = Header(totals with { UnpricedRuns = 3 });
+        Assert.Contains(width == 60 ? "60 min" : "60 min, $12.35 saved", header);
+        header = Header(totals with { DollarsSaved = null, UnpricedRuns = 4 });
+        Assert.Contains("60 min", header);
+        Assert.DoesNotContain("$", header);
+        view.ToggleHistory();
+        Assert.Contains("60 min, $12.35", Frame(snapshot with { Totals = totals }, view, width, height));
+        string output = Frame(snapshot with { Totals = totals with { DollarsSaved = null, UnpricedRuns = 4 } }, view, width, height);
+        Assert.Contains("60 min, --", output);
+        Assert.Contains("4 older without a price", output);
+        Assert.All(output.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+
+        string Header(RunHistorySummary value) => Frame(snapshot with { Totals = value }, view, width, height).Split('\n')[0];
+    }
+
+    [Theory]
     [InlineData(69.9, "Green")]
     [InlineData(70, "Yellow")]
     [InlineData(89.9, "Yellow")]

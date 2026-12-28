@@ -176,7 +176,7 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
             {
                 if (stopped) return;
                 bool used = usedRegistrations.RemoveAll(folder => RunnerPaths.Same(profile.InstallDirectory, folder)) > 0;
-                var added = new Member(new RunnerSupervisor(profile, current.Settings.MinuteMultipliers, services) { UsedRegistration = used }, profile);
+                var added = new Member(new RunnerSupervisor(profile, current.Settings.MinuteMultipliers, services, current.Settings.MinutePrices) { UsedRegistration = used }, profile);
                 members = [.. members.Append(added).OrderBy(member => Position(current, member.Profile.Id))];
                 // Starting does not wait, and a stop must not slip in between.
                 _ = added.Supervisor.StartAsync(CancellationToken.None);

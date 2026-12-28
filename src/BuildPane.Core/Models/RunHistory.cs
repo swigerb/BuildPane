@@ -42,6 +42,13 @@ public sealed record RunHistorySummary
 
     public int BillableMinutesSaved { get; init; }
     public decimal LinuxEquivalentMinutesSaved { get; init; }
+
+    /// <summary>Of the runs that have a price. Null when none of the runs that would have been billed has one.</summary>
+    public decimal? DollarsSaved { get; init; }
+
+    /// <summary>Runs that would have been billed, but were recorded before prices were. They are not part of <see cref="DollarsSaved"/>.</summary>
+    public int UnpricedRuns { get; init; }
+
     public IReadOnlyList<RepositorySummary> Repositories { get; init; } = [];
 }
 
@@ -58,4 +65,10 @@ public sealed record RepositorySummary(
     public TimeSpan TotalDuration { get; init; }
 
     public int BillableMinutesSaved { get; init; }
+
+    /// <inheritdoc cref="RunHistorySummary.DollarsSaved"/>
+    public decimal? DollarsSaved { get; init; }
+
+    /// <inheritdoc cref="RunHistorySummary.UnpricedRuns"/>
+    public int UnpricedRuns { get; init; }
 }

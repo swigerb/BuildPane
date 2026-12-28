@@ -669,10 +669,10 @@ public sealed partial class CommandTests
         setup.History.Summary = new()
         {
             TotalRuns = 3, Succeeded = 2, Failed = 1, AverageDuration = TimeSpan.FromSeconds(20),
-            TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2, LinuxEquivalentMinutesSaved = 20,
-            Repositories = [new("octo/api", 3, 2, 1, TimeSpan.FromSeconds(20), 20) { TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2 }],
+            TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2, LinuxEquivalentMinutesSaved = 20, DollarsSaved = 1234.5m, UnpricedRuns = 2,
+            Repositories = [new("octo/api", 3, 2, 1, TimeSpan.FromSeconds(20), 20) { TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2, DollarsSaved = 0.004m }],
         };
-        setup.Config.Configuration = setup.Config.Configuration with { Settings = new() { MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m } } };
+        setup.Config.Configuration = setup.Config.Configuration with { Settings = new() { MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m }, MinutePrices = new() { Windows = 0.5m } } };
         Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
         string output = setup.Console.Output;
         Assert.Contains("Wall-clock runtime", output);
@@ -682,6 +682,10 @@ public sealed partial class CommandTests
         Assert.Contains("Linux 1.5x", output);
         Assert.Contains("Windows 3x", output);
         Assert.Contains("macOS 8x", output);
+        Assert.Contains("$1,234.50", output);
+        Assert.Contains("<$0.01", output);
+        Assert.Contains("Linux $0.006 (Arm $0.005)  Windows $0.5 (Arm $0.010)", output);
+        Assert.Contains("2 older runs have no price", output);
         Assert.Contains("octo/api", output);
         int start = setup.Console.Output.Length;
         Assert.Equal(0, (await setup.Tester.RunAsync(["stats", "--json"], TestContext.Current.CancellationToken)).ExitCode);
@@ -694,6 +698,10 @@ public sealed partial class CommandTests
         Assert.Equal(1.5m, totals.GetProperty("minuteMultipliers").GetProperty("linux").GetDecimal());
         Assert.Equal(3, totals.GetProperty("minuteMultipliers").GetProperty("windows").GetDecimal());
         Assert.Equal(8, totals.GetProperty("minuteMultipliers").GetProperty("macOS").GetDecimal());
+        Assert.Equal(1234.5m, totals.GetProperty("dollarsSaved").GetDecimal());
+        Assert.Equal(2, totals.GetProperty("unpricedRuns").GetInt32());
+        Assert.Equal(0.5m, totals.GetProperty("minutePrices").GetProperty("windows").GetDecimal());
+        Assert.Equal(0.062m, totals.GetProperty("minutePrices").GetProperty("macOS").GetDecimal());
         JsonElement repository = totals.GetProperty("repositories")[0];
         Assert.Equal("00:01:01", repository.GetProperty("totalDuration").GetString());
         Assert.Equal(2, repository.GetProperty("billableMinutesSaved").GetInt32());

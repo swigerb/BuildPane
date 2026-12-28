@@ -27,6 +27,15 @@ internal static class Display
     }
 
     public static string Number(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    /// <summary>US dollars; "--" when unknown.</summary>
+    public static string Dollars(decimal? value) => value switch
+    {
+        null => "--",
+        > 0 and < 0.01m => "<$0.01",
+        _ => "$" + value.Value.ToString("#,0.00", CultureInfo.InvariantCulture),
+    };
+
     public static string Percent(double? value) => value.HasValue ? FormattableString.Invariant($"{value.Value:0}%") : "--";
     public static string ResourcePercent(double? value) => value.HasValue ? FormattableString.Invariant($"{value.Value:0.#}%") : "--";
     public static string Sha(string? value) => value is null ? "-" : value.Length > 7 ? value[..7] : value;

@@ -148,10 +148,10 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
         CancellationToken cancellationToken = default) => RunAsync(async () =>
     {
         RunHistorySummary summary = await history.SummarizeAsync(Query(int.MaxValue, repository, runner, null, since), cancellationToken);
-        MinuteMultipliers? multipliers = null;
-        try { multipliers = (await config.LoadAsync(cancellationToken)).Settings.MinuteMultipliers; }
+        BuildPaneSettings? settings = null;
+        try { settings = (await config.LoadAsync(cancellationToken)).Settings; }
         catch (ConfigException) { }
-        return McpContent.Create(redactor, JsonOutput.Statistics(summary, multipliers));
+        return McpContent.Create(redactor, JsonOutput.Statistics(summary, settings));
     }, cancellationToken);
 
     private Task<CallToolResult> PauseRunnerAsync([Description("Runner id.")] string runner, CancellationToken cancellationToken) => ActAsync(async () =>
