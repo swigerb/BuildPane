@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using BuildPane.Core.Abstractions;
+using Microsoft.Win32;
 
 namespace BuildPane.Platform.Notifications;
 
@@ -43,17 +44,18 @@ public sealed class DesktopNotifications : IDesktopNotifications
     private readonly Func<string, string?> environment;
     private readonly Func<string, bool> fileExists;
     private readonly Func<int> sessionId;
+    private readonly Func<bool> turnedOff;
 
     internal enum OSPlatformKind { Windows, MacOS, Linux }
 
     public DesktopNotifications(IProcessRunner processes) : this(processes,
         OperatingSystem.IsWindows() ? OSPlatformKind.Windows : OperatingSystem.IsMacOS() ? OSPlatformKind.MacOS : OSPlatformKind.Linux,
-        Environment.GetEnvironmentVariable, File.Exists, CurrentSession)
+        Environment.GetEnvironmentVariable, File.Exists, CurrentSession, WindowsTurnedOff)
     { }
 
-    internal DesktopNotifications(IProcessRunner processes, OSPlatformKind platform, Func<string, string?> environment, Func<string, bool> fileExists, Func<int> sessionId)
+    internal DesktopNotifications(IProcessRunner processes, OSPlatformKind platform, Func<string, string?> environment, Func<string, bool> fileExists, Func<int> sessionId, Func<bool>? turnedOff = null)
     {
-        this.processes = processes; this.platform = platform; this.environment = environment; this.fileExists = fileExists; this.sessionId = sessionId;
+        this.processes = processes; this.platform = platform; this.environment = environment; this.fileExists = fileExists; this.sessionId = sessionId; this.turnedOff = turnedOff ?? (() => false);
     }
 
     public async Task<string?> CheckAsync(CancellationToken cancellationToken = default)
@@ -62,6 +64,7 @@ public sealed class DesktopNotifications : IDesktopNotifications
         {
             case OSPlatformKind.Windows:
                 if (sessionId() == 0) return "BuildPane is not running in a desktop session.";
+                if (turnedOff()) return "Windows notifications are turned off. Turn them on in Settings, System, Notifications.";
                 return fileExists(PowerShell) ? null : "Windows PowerShell was not found.";
             case OSPlatformKind.MacOS:
                 (ProcessResult? result, string? problem) = await RunAsync(new("/bin/launchctl", ["managername"]), cancellationToken);
@@ -105,6 +108,14 @@ public sealed class DesktopNotifications : IDesktopNotifications
     private static string Name(ProcessSpec spec) => spec.FileName[(spec.FileName.LastIndexOfAny(['/', '\\']) + 1)..];
 
     private string PowerShell => (environment("SystemRoot") ?? @"C:\Windows") + @"\System32\WindowsPowerShell\v1.0\powershell.exe";
+
+    /// <summary>The switch for all apps in the settings of Windows. Without a value, notifications are on.</summary>
+    private static bool WindowsTurnedOff()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try { return Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", null) is 0; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
+    }
 
     /// <summary>Services run in session 0, which has no desktop.</summary>
     private static int CurrentSession()

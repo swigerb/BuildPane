@@ -26,7 +26,7 @@ public sealed class RunnerDiscoverCommand(CommandOutput outputService, IReposito
                 item.Runners.Count > 0 ? string.Join(", ", item.Runners) : item.CanAdminister ? "None" : "None (needs an administrator)",
             }));
         if (result.Problem is not null) Output.Failure(ErrorCodes.GitHub, result.Problem);
-        if (result.More) Output.ErrorLine($"Only {result.Checked} repositories were checked, those with the newest pushes first. Use --limit to check more.");
+        if (result.More) Output.ErrorLine($"Only {result.Checked} repositories were checked, your own first, then those with the newest pushes. Use --limit to check more.");
         int exit = result.Problem is null ? 0 : 1;
         if (settings.Json) return exit;
         DiscoveredRepository[] open = [.. result.Repositories.Where((item, index) => item.CanAdminister && found[index].Runners.Count == 0)];

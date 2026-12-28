@@ -15,11 +15,14 @@ public sealed class RepositoryDiscovery(IProcessRunner processes, ISecretRedacto
     internal const int PageSize = 25;
     /// <summary>For a page that GitHub could not put together in time.</summary>
     internal const int SmallPageSize = 5;
+    // The account's own repositories come first: members of large organizations can reach thousands of others, and few of
+    // those allow them to add a runner.
+    private static readonly string[][] Relations = [["OWNER"], ["COLLABORATOR", "ORGANIZATION_MEMBER"]];
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
     // Passed on a command line, so without quotes and line breaks.
-    private const string Query = "query($first: Int!, $after: String, $path: String!) { viewer { repositories(first: $first, after: $after, isArchived: false, " +
-        "affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) " +
+    private const string Query = "query($first: Int!, $after: String, $path: String!, $relations: [RepositoryAffiliation]!) { viewer { repositories(first: $first, after: $after, isArchived: false, " +
+        "affiliations: $relations, ownerAffiliations: $relations, orderBy: {field: PUSHED_AT, direction: DESC}) " +
         "{ pageInfo { hasNextPage endCursor } nodes { nameWithOwner visibility viewerCanAdminister isDisabled " +
         "object(expression: $path) { ... on Tree { entries { name object { ... on Blob { text } } } } } } } } }";
 
@@ -27,13 +30,13 @@ public sealed class RepositoryDiscovery(IProcessRunner processes, ISecretRedacto
     {
         string host = new Uri(gitHubUrl).Host.ToLowerInvariant();
         List<DiscoveredRepository> found = [];
-        int seen = 0, size = PageSize;
+        int seen = 0, size = PageSize, group = 0;
         string? cursor = null, problem = null;
         while (true)
         {
             try
             {
-                Page page = await ReadAsync(host, Math.Min(size, limit - seen), cursor, cancellationToken);
+                Page page = await ReadAsync(host, Relations[group], Math.Min(size, limit - seen), cursor, cancellationToken);
                 found.AddRange(page.Found);
                 seen += page.Count;
                 cursor = page.Next;
@@ -42,20 +45,22 @@ public sealed class RepositoryDiscovery(IProcessRunner processes, ISecretRedacto
             catch (UnavailableException) when (size > SmallPageSize) { size = SmallPageSize; continue; }
             // The first page has nothing to keep.
             catch (BuildPaneException error) when (seen > 0) { return Result(true, error.Message); }
-            if (cursor is null || seen >= limit) return Result(cursor is not null, problem);
+            bool last = cursor is null && group == Relations.Length - 1;
+            if (last || seen >= limit) return Result(!last, problem);
+            if (cursor is null) group++;
         }
 
         DiscoveryResult Result(bool more, string? reason) => new([.. found.DistinctBy(item => item.Repository)], seen, more, reason);
     }
 
-    private async Task<Page> ReadAsync(string host, int count, string? cursor, CancellationToken cancellationToken)
+    private async Task<Page> ReadAsync(string host, string[] relations, int count, string? cursor, CancellationToken cancellationToken)
     {
         ProcessResult result;
         string[] after = cursor is null ? [] : ["-f", "after=" + cursor];
         try
         {
             result = await processes.RunAsync(new("gh", ["api", "graphql", "--hostname", host, "-f", "query=" + Query, "-F", "first=" + count.ToString(CultureInfo.InvariantCulture),
-                "-f", "path=HEAD:.github/workflows", .. after]), Timeout, cancellationToken);
+                "-f", "path=HEAD:.github/workflows", .. relations.SelectMany(relation => new[] { "-f", "relations[]=" + relation }), .. after]), Timeout, cancellationToken);
         }
         catch (Win32Exception) { throw new BuildPaneException("GitHub CLI (gh) is not installed; get it from https://cli.github.com.") { Code = ErrorCodes.GitHub }; }
         catch (TimeoutException) { throw new UnavailableException("GitHub did not answer in time."); }

@@ -5,12 +5,12 @@ namespace BuildPane.Core.Abstractions;
 /// <summary>Finds repositories whose workflows use self-hosted runners, through the GitHub CLI.</summary>
 public interface IRepositoryDiscovery
 {
-    /// <summary>Checks the repositories the signed-in account can reach, those with the newest pushes first.</summary>
+    /// <summary>Checks the repositories the signed-in account can reach: first its own, then others, each with the newest pushes first.</summary>
     Task<DiscoveryResult> FindAsync(string gitHubUrl, int limit, CancellationToken cancellationToken = default);
 }
 
 /// <param name="Checked">How many repositories were looked at.</param>
-/// <param name="More">Whether the account has more repositories than were looked at.</param>
+/// <param name="More">Whether the account can have more repositories than were looked at.</param>
 /// <param name="Problem">Why the search ended early or missed something. What was found until then is still in the result.</param>
 public sealed record DiscoveryResult(IReadOnlyList<DiscoveredRepository> Repositories, int Checked, bool More, string? Problem = null);
 
