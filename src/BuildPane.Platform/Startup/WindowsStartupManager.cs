@@ -33,7 +33,7 @@ public sealed class WindowsStartupManager : IStartupManager
         string file = Path.Combine(paths.StateDirectory, $"startup-{Guid.NewGuid():N}.xml");
         try
         {
-            await File.WriteAllTextAsync(file, BuildXml(mode, launch, WindowsTerminal()), new UnicodeEncoding(false, true), cancellationToken);
+            await File.WriteAllTextAsync(file, BuildXml(mode, launch, WindowsTerminal(), sessionFile: SessionFile), new UnicodeEncoding(false, true), cancellationToken);
             var result = await StartupHelpers.RunAsync(processes, "schtasks.exe", ["/Create", "/TN", taskName, "/XML", file, "/F"],
                 cancellationToken, optional: true);
             if (result.ExitCode != 0)
@@ -139,6 +139,9 @@ public sealed class WindowsStartupManager : IStartupManager
     private Task<ProcessResult> RegistryQueryAsync(CancellationToken cancellationToken) =>
         StartupHelpers.RunAsync(processes, "reg.exe", ["QUERY", RegistryKey, "/v", taskName], cancellationToken, optional: true);
 
+    /// <summary>Names the Windows session in which the startup task has started BuildPane.</summary>
+    private string SessionFile => Path.Combine(paths.StateDirectory, "startup.session");
+
     private string RegistryScriptPath => Path.Combine(paths.StateDirectory, "startup.ps1");
 
     internal static bool IsDenied(ProcessResult result, string? localizedAccessDenied = null)
@@ -179,10 +182,9 @@ public sealed class WindowsStartupManager : IStartupManager
         return null;
     }
 
-    internal static string BuildXml(StartupMode mode, LaunchCommand launch, string? terminal = null, string? userSid = null)
+    internal static string BuildXml(StartupMode mode, LaunchCommand launch, string? terminal = null, string? userSid = null, string? sessionFile = null)
     {
-        string shell = PowerShell();
-        string encoded = Encode(mode, launch, terminal);
+        string encoded = Encode(mode, launch, terminal, sessionFile);
         string? sid = userSid ?? (OperatingSystem.IsWindows() ? System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value
             ?? throw new BuildPaneException("Could not determine the current Windows user SID.") : null);
         XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
@@ -190,6 +192,10 @@ public sealed class WindowsStartupManager : IStartupManager
         if (sid is not null) principal.Add(new XElement(ns + "UserId", sid));
         principal.Add(new XElement(ns + "LogonType", "InteractiveToken"), new XElement(ns + "RunLevel", "LeastPrivilege"));
         var trigger = new XElement(ns + "LogonTrigger", new XElement(ns + "Enabled", "true"));
+        // Something can cut the task off while the user signs in, before it has started BuildPane. Windows doesn't count that as
+        // a failure to restart after, so the task repeats, and does nothing once it has succeeded in the same session.
+        if (sessionFile is not null)
+            trigger.Add(new XElement(ns + "Repetition", new XElement(ns + "Interval", "PT1M"), new XElement(ns + "Duration", "PT5M"), new XElement(ns + "StopAtDurationEnd", "false")));
         if (sid is not null) trigger.Add(new XElement(ns + "UserId", sid));
         var xml = new XDocument(new XDeclaration("1.0", "utf-16", "yes"), new XElement(ns + "Task", new XAttribute("version", "1.2"),
             new XElement(ns + "RegistrationInfo", new XElement(ns + "Description", "BuildPane startup:" + mode.ToString().ToLowerInvariant()),
@@ -201,7 +207,8 @@ public sealed class WindowsStartupManager : IStartupManager
                 new XElement(ns + "StartWhenAvailable", "true"), new XElement(ns + "Enabled", "true"),
                 new XElement(ns + "Hidden", mode == StartupMode.Background ? "true" : "false"), new XElement(ns + "ExecutionTimeLimit", "PT0S")),
             new XElement(ns + "Actions", new XAttribute("Context", "Author"), new XElement(ns + "Exec",
-                new XElement(ns + "Command", shell), new XElement(ns + "Arguments", "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encoded)))));
+                // Without this host, each repetition would briefly show a window.
+                new XElement(ns + "Command", ConsoleHost()), new XElement(ns + "Arguments", "--headless " + StartupHelpers.QuoteWindows(PowerShell()) + " -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encoded)))));
         return xml.Declaration + "\n" + xml.ToString();
     }
 
@@ -230,12 +237,14 @@ public sealed class WindowsStartupManager : IStartupManager
     private static string PowerShell() => Path.Combine(Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows",
         "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
-    private static string Encode(StartupMode mode, LaunchCommand launch, string? terminal) =>
-        Convert.ToBase64String(Encoding.Unicode.GetBytes(BuildScript(mode, launch, terminal)));
+    private static string ConsoleHost() => Path.Combine(Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows", "System32", "conhost.exe");
 
-    private static string BuildScript(StartupMode mode, LaunchCommand launch, string? terminal)
+    private static string Encode(StartupMode mode, LaunchCommand launch, string? terminal, string? sessionFile) =>
+        Convert.ToBase64String(Encoding.Unicode.GetBytes(BuildScript(mode, launch, terminal, sessionFile)));
+
+    private static string BuildScript(StartupMode mode, LaunchCommand launch, string? terminal, string? sessionFile = null)
     {
-        string host = Path.Combine(Environment.GetEnvironmentVariable("SystemRoot") ?? @"C:\Windows", "System32", "conhost.exe");
+        string host = ConsoleHost();
         List<string> command = mode == StartupMode.Background
             ? [host, "--headless", .. StartupHelpers.Command(launch, "daemon")]
             : terminal is not null ? [terminal, "-w", "new", .. StartupHelpers.Command(launch, "start", "--watch")]
@@ -244,9 +253,15 @@ public sealed class WindowsStartupManager : IStartupManager
         script.Append("# BuildPane startup:").Append(mode.ToString().ToLowerInvariant()).Append('\n');
         script.Append("# BuildPane launch:").Append(launch.FileName.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal)).Append('\n');
         script.Append("$ErrorActionPreference='Stop';");
+        string file = StartupHelpers.QuotePowerShell(sessionFile ?? "");
+        // A daemon that the user has stopped stays stopped.
+        if (sessionFile is not null)
+            script.Append("$session = & \"$env:SystemRoot\\System32\\whoami.exe\" /logonid; if ($session -and (Test-Path -LiteralPath ").Append(file)
+                .Append(") -and (Get-Content -LiteralPath ").Append(file).Append(" -TotalCount 1) -eq $session) { exit 0 }; $global:LASTEXITCODE = $null;");
         foreach (var (key, value) in StartupHelpers.EnvironmentValues())
             script.Append("$env:").Append(key).Append(" = ").Append(StartupHelpers.QuotePowerShell(value)).Append(';');
         script.Append("& ").AppendJoin(" ", command.Select(StartupHelpers.QuotePowerShell));
+        if (sessionFile is not null) script.Append("; Set-Content -LiteralPath ").Append(file).Append(" -Value $session -Encoding ASCII");
         script.Append("; if ($LASTEXITCODE -ne $null) { exit $LASTEXITCODE }");
         return script.ToString();
     }

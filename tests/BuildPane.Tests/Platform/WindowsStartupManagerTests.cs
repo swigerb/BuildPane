@@ -66,6 +66,20 @@ public sealed class WindowsStartupManagerTests
     }
 
     [Fact]
+    public void Task_repeats_after_logon_until_it_has_started_once_in_the_session()
+    {
+        string xml = WindowsStartupManager.BuildXml(StartupMode.Background, new LaunchCommand("buildpane", []), sessionFile: @"C:\Users\O'Neil\startup.session");
+        var root = XDocument.Parse(xml).Root!;
+        XNamespace ns = root.Name.Namespace;
+        Assert.Equal(["PT1M", "PT5M", "false"], root.Descendants(ns + "LogonTrigger").Single().Element(ns + "Repetition")!.Elements().Select(element => element.Value));
+        string script = Encoding.Unicode.GetString(Convert.FromBase64String(root.Descendants(ns + "Arguments").Single().Value.Split(' ')[^1]));
+        const string file = @"'C:\Users\O''Neil\startup.session'";
+        int check = script.IndexOf("Test-Path -LiteralPath " + file, StringComparison.Ordinal), start = script.IndexOf("'daemon'", StringComparison.Ordinal),
+            mark = script.IndexOf("Set-Content -LiteralPath " + file, StringComparison.Ordinal);
+        Assert.True(check >= 0 && check < start && start < mark);
+    }
+
+    [Fact]
     public async Task Status_accepts_an_exported_logon_trigger_without_explicit_enabled()
     {
         var paths = new TestPaths();
@@ -242,10 +256,19 @@ public sealed class WindowsStartupManagerTests
             string executable = Path.Combine(paths.Root, "Zoë");
             Directory.CreateDirectory(executable);
             executable = Path.Combine(executable, "stand-in.cmd");
-            File.WriteAllText(executable, "@echo off\r\nexit /b 0\r\n");
+            File.WriteAllText(executable, "@echo off\r\necho started>>\"%~dp0starts.txt\"\r\nexit /b 0\r\n");
             var manager = new WindowsStartupManager(processes, startupPaths, new LaunchCommand(executable, []), name);
             await manager.EnableAsync(StartupMode.Background, TestContext.Current.CancellationToken);
             Assert.True((await manager.GetStatusAsync(TestContext.Current.CancellationToken)).IsHealthy);
+            string starts = Path.Combine(Path.GetDirectoryName(executable)!, "starts.txt"), session = Path.Combine(startupPaths.StateDirectory, "startup.session");
+            for (int run = 0; run < 2; run++)
+            {
+                await processes.RunAsync(new("schtasks.exe", ["/Run", "/TN", name]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+                for (int i = 0; i < 100 && !(File.Exists(starts) && File.Exists(session)); i++) await Task.Delay(100, TestContext.Current.CancellationToken);
+                // The second run must not start anything, which only shows after it had the time to.
+                await Task.Delay(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken);
+                Assert.Single(await File.ReadAllLinesAsync(starts, TestContext.Current.CancellationToken));
+            }
             await manager.DisableAsync(TestContext.Current.CancellationToken);
             Assert.False((await manager.GetStatusAsync(TestContext.Current.CancellationToken)).IsEnabled);
             Assert.NotEqual(0, (await processes.RunAsync(new("schtasks.exe", ["/Query", "/TN", name]), TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken)).ExitCode);

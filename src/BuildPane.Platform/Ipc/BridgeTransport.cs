@@ -34,18 +34,9 @@ internal static class BridgeTransport
         return error != 2 && error != 3;
     }
 
-    /// <param name="anyElevation">
-    /// On Windows, also connect an elevated process to the daemon of the same user that is not elevated.
-    /// </param>
-    internal static async Task<Stream> ConnectAsync(string dataDirectory, string runtimeDirectory, CancellationToken cancellationToken, bool anyElevation = false)
+    internal static async Task<Stream> ConnectAsync(string dataDirectory, string runtimeDirectory, CancellationToken cancellationToken)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            if (anyElevation) return await ConnectSameUserAsync(PipeName(dataDirectory), cancellationToken);
-            var pipe = new NamedPipeClientStream(".", PipeName(dataDirectory), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            try { await pipe.ConnectAsync(cancellationToken); return pipe; }
-            catch { await pipe.DisposeAsync(); throw; }
-        }
+        if (OperatingSystem.IsWindows()) return await ConnectSameUserAsync(PipeName(dataDirectory), cancellationToken);
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
         string path = SocketPath(runtimeDirectory);
         CheckDirectory(runtimeDirectory);
@@ -61,7 +52,8 @@ internal static class BridgeTransport
 
     /// <summary>
     /// <see cref="PipeOptions.CurrentUserOnly"/> compares the pipe's owner with the default owner of this process. In an
-    /// elevated process, such as an administrator's SSH session, that is the Administrators group instead of the user.
+    /// elevated process, such as an administrator's terminal or SSH session, that is the Administrators group instead of the
+    /// user. The daemon normally is not elevated, so this accepts both owners.
     /// </summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     internal static async Task<Stream> ConnectSameUserAsync(string name, CancellationToken cancellationToken)
