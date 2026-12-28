@@ -10,7 +10,7 @@ public sealed class SupervisionHost(ISupervisorLock supervisorLock, IRunnerFleet
 {
     public async Task RunAsync(Func<IDashboardSource, CancellationToken, Task> callback, CancellationToken cancellationToken)
     {
-        using IDisposable lease = supervisorLock.TryAcquire() ?? throw new BuildPaneException("Another BuildPane process is supervising this home; the daemon is not reachable.");
+        using IDisposable lease = supervisorLock.TryAcquire() ?? throw new BuildPaneException("Another BuildPane process is supervising this home; the daemon is not reachable.") { Code = ErrorCodes.Daemon };
         using var lifetime = new CancellationTokenSource();
         object gate = new();
         Task<DashboardCommandResult>? shutdown = null;

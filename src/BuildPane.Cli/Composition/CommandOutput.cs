@@ -19,21 +19,39 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
     internal bool InputRedirected => inputRedirected ?? System.Console.IsInputRedirected;
     internal bool OutputRedirected => outputRedirected ?? System.Console.IsOutputRedirected;
 
+    /// <summary>Whether questions are off, whatever the terminal can do.</summary>
+    internal bool NoInput { get; set; }
+
+    /// <summary>
+    /// Standard output then carries the command's document and nothing else, and standard error one JSON object per line.
+    /// </summary>
+    internal bool JsonMode { get; set; }
+
     internal void Line(string text)
     {
+        if (JsonMode) { WriteError(new JsonObject { ["info"] = PaneContent.Clean(text) }.ToJsonString()); return; }
         try { console.WriteLine(PaneContent.Clean(text)); }
         catch (IOException) { }
     }
 
-    internal void ErrorLine(string text)
+    internal void ErrorLine(string text) => WriteError(JsonMode ? new JsonObject { ["warning"] = PaneContent.Clean(text) }.ToJsonString() : PaneContent.Clean(text));
+
+    /// <summary>The reason for a nonzero exit code.</summary>
+    /// <param name="code">One of <see cref="ErrorCodes"/>.</param>
+    internal void Failure(string code, string message) => WriteError(JsonMode ? FailureJson(code, message) : PaneContent.Clean(message));
+
+    internal static string FailureJson(string code, string message) =>
+        new JsonObject { ["error"] = new JsonObject { ["code"] = code, ["message"] = PaneContent.Clean(message) } }.ToJsonString();
+
+    private void WriteError(string text)
     {
-        try { Error.WriteLine(PaneContent.Clean(text)); }
+        try { Error.WriteLine(text); }
         catch (IOException) { }
     }
 
     internal void Json<T>(T value) => Writer.WriteLine(JsonSerializer.Serialize(value, typeof(T), CliJsonContext.Default));
 
-    internal void HistoryJson(IReadOnlyList<JobExecution> jobs) => Json(JsonOutput.History(jobs));
+    internal void HistoryJson(IReadOnlyList<JobExecution> jobs, bool steps = false) => Json(JsonOutput.History(jobs, steps));
 
     internal void StatusJson(StatusOutput status) => Json(JsonOutput.Status(status));
 
@@ -49,11 +67,12 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
 /// <summary>The documents behind <c>--json</c>, which the MCP server returns as well.</summary>
 internal static class JsonOutput
 {
-    /// <summary>Stored runs have no steps, so leave out the property instead of showing an empty list.</summary>
-    internal static JsonArray History(IReadOnlyList<JobExecution> jobs)
+    /// <param name="steps">Whether they were asked for. A job without the property has none on record.</param>
+    internal static JsonArray History(IReadOnlyList<JobExecution> jobs, bool steps = false)
     {
         JsonArray json = JsonSerializer.SerializeToNode(jobs, CliJsonContext.Default.IReadOnlyListJobExecution)!.AsArray();
-        foreach (JsonNode? job in json) job?.AsObject().Remove("steps");
+        for (int index = 0; index < json.Count; index++)
+            if (!steps || jobs[index].Steps.Count == 0) json[index]?.AsObject().Remove("steps");
         return json;
     }
 
@@ -87,7 +106,29 @@ internal static class JsonOutput
 [JsonSerializable(typeof(CommandMessage))]
 [JsonSerializable(typeof(CleanResult))]
 [JsonSerializable(typeof(IReadOnlyList<BuildOutput>))]
+[JsonSerializable(typeof(IReadOnlyList<DiscoveredOutput>))]
+[JsonSerializable(typeof(AddOutput))]
+[JsonSerializable(typeof(RunnerActionOutput))]
+[JsonSerializable(typeof(RerunOutput))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;
 
 internal sealed record StatusOutput(bool DaemonRunning, IReadOnlyList<RunnerProfile> ConfiguredRunners, DashboardSnapshot? Snapshot, long? WorkBytes);
 internal sealed record CommandMessage(string Message);
+
+/// <param name="Status">Stable for scripts, unlike <paramref name="Message"/>.</param>
+internal sealed record RunnerActionOutput(string Runner, string Status, string? Message = null, string? Version = null);
+
+internal sealed record RerunOutput(long RunId, string Status);
+
+internal sealed record AddOutput(IReadOnlyList<AddedRunner> Added, IReadOnlyList<FailedRunner> Failed);
+
+/// <param name="RunsOn">Every label a workflow can use for this runner.</param>
+/// <param name="Problem">The runner works, but its job hooks do not.</param>
+internal sealed record AddedRunner(string Id, string Name, RunnerScope Scope, string Target, string Version, IReadOnlyList<string> RunsOn, string? RunnerGroup, string? Problem)
+{
+    public static AddedRunner From(ProvisioningResult result) => new(result.Profile.Id, result.Profile.Name, result.Profile.Scope, result.Profile.Target, result.RunnerVersion,
+        RunnerLabels.Effective(result.Profile.Labels), result.Profile.RunnerGroup, result.Hooks.Message);
+}
+
+/// <param name="Name">Null when none of the target's runners got as far as a name.</param>
+internal sealed record FailedRunner(string? Name, string Target, string Code, string Message);

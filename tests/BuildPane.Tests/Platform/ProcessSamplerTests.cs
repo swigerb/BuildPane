@@ -40,8 +40,11 @@ public sealed class ProcessSamplerTests
     [Fact]
     public void Linux_data_is_read_past_a_strange_name()
     {
-        Assert.Equal(new ProcessUsage(7, 3, 9000, TimeSpan.FromMilliseconds(100)),
-            ProcessSampler.ParseLinux(7, "7 (a) b (c)) S 3 7 7 0 -1 4194304 1 2 3 4 1 2 3 4 20 0 1 0 9000 1 2"));
+        Assert.Equal(new ProcessUsage(7, 3, 9000, TimeSpan.FromMilliseconds(30), EndedCpu: TimeSpan.FromMilliseconds(70)),
+            ProcessSampler.ParseLinux(7, "7 (a) b (c)) S 3 7 7 0 -1 4194304 1 2 3 4 1 2 3 4 20 0 1 0 9000 1"));
+        var boot = new DateTimeOffset(2026, 12, 28, 0, 0, 0, TimeSpan.Zero);
+        Assert.Equal(new ProcessUsage(7, 3, 9000, TimeSpan.Zero, 5L * Environment.SystemPageSize, boot.AddSeconds(90)),
+            ProcessSampler.ParseLinux(7, "7 (a) S 3 7 7 0 -1 4194304 1 2 3 4 0 0 0 0 20 0 1 0 9000 1 5 18446744073709551615", boot));
         Assert.Null(ProcessSampler.ParseLinux(7, "7 (cut) S 3"));
         Assert.Null(ProcessSampler.ParseLinux(7, ""));
     }
@@ -53,16 +56,30 @@ public sealed class ProcessSamplerTests
         BinaryPrimitives.WriteInt32LittleEndian(data, 128);
         Record(data.AsSpan(), 10, 4, 111, 5, 6);
         Record(data.AsSpan(128), 11, 10, 222, 7, 0);
-        Assert.Equal([new(10, 4, 111, TimeSpan.FromTicks(11)), new(11, 10, 222, TimeSpan.FromTicks(7))], ProcessSampler.ParseWindows(data));
+        Assert.Equal([new(10, 4, 111, TimeSpan.FromTicks(11), 4096, DateTimeOffset.FromFileTime(111).ToUniversalTime()), new(11, 10, 222, TimeSpan.FromTicks(7), 4096, DateTimeOffset.FromFileTime(222).ToUniversalTime())], ProcessSampler.ParseWindows(data));
 
         static void Record(Span<byte> data, long id, long parent, long started, long user, long kernel)
         {
+            BinaryPrimitives.WriteInt64LittleEndian(data[8..], 4096);
             BinaryPrimitives.WriteInt64LittleEndian(data[32..], started);
             BinaryPrimitives.WriteInt64LittleEndian(data[40..], user);
             BinaryPrimitives.WriteInt64LittleEndian(data[48..], kernel);
             BinaryPrimitives.WriteInt64LittleEndian(data[80..], id);
             BinaryPrimitives.WriteInt64LittleEndian(data[88..], parent);
         }
+    }
+
+    [Fact]
+    public void Mac_command_lines_stop_before_the_environment()
+    {
+        byte[] data = [2, 0, 0, 0, .. "/bin/tool\0\0\0\0tool\0two words\0SECRET=1\0"u8];
+        Assert.Equal("tool two words", ProcessControl.ParseMacOsArguments(data));
+        Assert.Null(ProcessControl.ParseMacOsArguments(data.AsSpan(0, 20)));
+        Assert.Null(ProcessControl.ParseMacOsArguments([]));
+        // An empty first argument, whose place the environment would take.
+        Assert.Null(ProcessControl.ParseMacOsArguments([1, 0, 0, 0, .. "/bin/tool\0\0\0\0\0\0\0\0SECRET=1\0"u8]));
+        Assert.Null(ProcessControl.ParseMacOsArguments([1, 0, 0, 0, .. "/bin/sh\0\0SECRET=1\0"u8]));
+        Assert.Equal("sh", ProcessControl.ParseMacOsArguments([1, 0, 0, 0, .. "/bin/sh\0sh\0SECRET=1\0"u8]));
     }
 
     [Fact]
@@ -73,8 +90,9 @@ public sealed class ProcessSamplerTests
         BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(16), 4);
         BinaryPrimitives.WriteUInt64LittleEndian(info.AsSpan(120), 2);
         BinaryPrimitives.WriteUInt64LittleEndian(info.AsSpan(128), 5);
+        BinaryPrimitives.WriteUInt64LittleEndian(info.AsSpan(144), 8192);
         BinaryPrimitives.WriteUInt64LittleEndian(info.AsSpan(152), 20_000_000);
         BinaryPrimitives.WriteUInt64LittleEndian(info.AsSpan(160), 4_000_000);
-        Assert.Equal(new ProcessUsage(10, 4, 2_000_005, TimeSpan.FromSeconds(1)), ProcessSampler.ParseMacOs(info, 125, 3));
+        Assert.Equal(new ProcessUsage(10, 4, 2_000_005, TimeSpan.FromSeconds(1), 8192, DateTimeOffset.UnixEpoch.AddMicroseconds(2_000_005)), ProcessSampler.ParseMacOs(info, 125, 3));
     }
 }

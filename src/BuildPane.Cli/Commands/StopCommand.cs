@@ -24,7 +24,7 @@ public sealed class StopCommand(CommandOutput outputService, IRunnerBridge bridg
             return 0;
         }
         if (connection.Status != BridgeConnectStatus.Connected)
-            throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.");
+            throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.") { Code = ErrorCodes.Daemon };
         await using IDashboardSource source = connection.Source!;
         bool active = source.Current.Runners.Any(runner => runner.CurrentJob is { } job ? job.CompletedAt is null
             : runner.Status is RunnerStatus.Busy or RunnerStatus.Draining);

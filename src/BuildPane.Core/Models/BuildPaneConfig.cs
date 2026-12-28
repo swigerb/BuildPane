@@ -17,7 +17,7 @@ public sealed record HookSettings
     public bool IgnoreChainedHookExitCode { get; init; }
 }
 
-/// <summary>Terminal notifications for jobs that finish while a dashboard is open. Off unless asked for.</summary>
+/// <summary>Notifications of the desktop, sent by the daemon, or of the terminal, sent by an open dashboard. Off unless asked for.</summary>
 public sealed record NotificationSettings
 {
     /// <summary>Notify when a job fails.</summary>
@@ -25,6 +25,9 @@ public sealed record NotificationSettings
 
     /// <summary>Notify when any job finishes, whatever its result.</summary>
     public bool OnComplete { get; init; }
+
+    /// <summary>Notify when a job gets a <see cref="JobAlert"/>.</summary>
+    public bool OnAlert { get; init; }
 }
 
 /// <summary>The server that AI assistants use, <c>buildpane mcp</c>.</summary>

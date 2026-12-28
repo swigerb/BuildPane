@@ -34,6 +34,12 @@ public sealed record DashboardSnapshot
     /// <see cref="RunnerState.RunnerVersion"/> through <see cref="RunnerVersion.IsOutdated"/>.
     /// </summary>
     public string? LatestRunnerVersion { get; init; }
+
+    /// <summary>What the daemon sends desktop notifications for, so that dashboards don't repeat them. Null when it sends none.</summary>
+    public NotificationSettings? DesktopNotifications { get; init; }
+
+    /// <summary>The latest notifications that the daemon could not deliver, for dashboards that had left them to it.</summary>
+    public IReadOnlyList<string> UndeliveredNotices { get; init; } = [];
 }
 
 public enum StopMode
@@ -61,14 +67,25 @@ public enum DashboardCommandKind
 
     /// <summary>Cancel the active job of one runner and keep the runner in service.</summary>
     CancelJob,
+
+    /// <summary>List the processes of a runner's active job in <see cref="DashboardCommandResult.Processes"/>.</summary>
+    ListProcesses,
+
+    /// <summary>End one process of a runner's active job and everything below it.</summary>
+    EndProcess,
 }
 
-/// <param name="JobId">For <see cref="DashboardCommandKind.CancelJob"/>: refuse if the runner is on another job by now.</param>
+/// <param name="JobId">For commands about a job: refuse if the runner is on another one by now.</param>
+/// <param name="Process">For <see cref="DashboardCommandKind.EndProcess"/>.</param>
 public sealed record DashboardCommand(
     DashboardCommandKind Kind,
     string? RunnerId = null,
     StopMode StopMode = StopMode.Drain,
-    Guid? JobId = null);
+    Guid? JobId = null,
+    ProcessReference? Process = null);
 
 /// <param name="Accepted">The command was started, not necessarily finished; progress shows up in snapshots.</param>
-public sealed record DashboardCommandResult(bool Accepted, string? Message = null);
+public sealed record DashboardCommandResult(bool Accepted, string? Message = null)
+{
+    public IReadOnlyList<JobProcess>? Processes { get; init; }
+}

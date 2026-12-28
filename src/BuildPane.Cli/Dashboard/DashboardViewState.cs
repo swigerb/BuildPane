@@ -7,6 +7,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public DashboardMode Mode { get; set; }
     public MinuteMultipliers MinuteMultipliers { get; set; } = new();
     public BuildsViewState Builds { get; } = new();
+    public ProcessesViewState Processes { get; } = new();
     public DashboardTab Tab { get; private set; }
 
     /// <summary>The runner that the log pane and runner hotkeys use. The Runners tab has its own selection.</summary>
@@ -74,6 +75,17 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         SetNotice("That job has already finished.");
         return true;
     }
+    /// <summary>Closes the processes when their job ends or their runner is no longer the focused one.</summary>
+    /// <returns>True when they were closed just now.</returns>
+    public bool SyncProcesses(DashboardSnapshot snapshot)
+    {
+        if (Processes.Target is not { } target) return false;
+        RunnerState? runner = FocusedRunner(snapshot);
+        if (runner?.RunnerId == target.RunnerId && runner.CurrentJob is { CompletedAt: null } job && job.Id == target.JobId) return false;
+        Processes.Close();
+        if (runner?.RunnerId == target.RunnerId) SetNotice("That job has already finished.");
+        return true;
+    }
     public string? VisibleNotice => cancelQuestion ?? Notice ?? PersistentNotice;
     public void StampNotice(DateTimeOffset now) { if (noticeStarted is not null && noticeUntil is null) noticeUntil = now.AddSeconds(5); }
 
@@ -103,6 +115,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         if (tab == Tab) return;
         HistoryConfirm = false;
         Builds.ClearConfirmation();
+        Processes.Close();
         logOffsets[Tab] = Logs.Offset;
         Tab = tab;
         if (tab == DashboardTab.Runners) runnerSelection ??= overviewFocus;
@@ -192,7 +205,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     {
         if (HistorySelection is not null)
         {
-            int count = HistoryDetail?.LogExcerpt?.Split('\n').Length ?? 0;
+            int count = HistoryDetail is null ? 0 : Panes.HistoryPane.Body(HistoryDetail).Count;
             HistoryOffset = Math.Clamp(HistoryOffset + delta, 0, Math.Max(0, count - 1));
             return;
         }

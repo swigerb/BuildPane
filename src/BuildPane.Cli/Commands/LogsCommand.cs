@@ -9,14 +9,12 @@ public sealed class LogsCommand(CommandOutput output, IRunHistoryStore history) 
 {
     protected override async Task<int> RunAsync(LogsSettings settings, CancellationToken cancellationToken)
     {
-        if (settings.LastFailed && settings.RunId is not null) throw new BuildPaneException("Specify either a run ID or --last-failed, not both.");
-        if (!settings.LastFailed && settings.RunId is null) throw new BuildPaneException("Specify a run ID or --last-failed.");
+        if (settings.LastFailed && settings.RunId is not null) throw new BuildPaneException("Specify either a run ID or --last-failed, not both.") { Code = ErrorCodes.InvalidArgument };
+        if (!settings.LastFailed && settings.RunId is null) throw new BuildPaneException("Specify a run ID or --last-failed.") { Code = ErrorCodes.InvalidArgument };
         long? run = null;
         if (settings.RunId is not null)
         {
-            if (!long.TryParse(settings.RunId, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed) || parsed <= 0)
-                throw new BuildPaneException("Run ID must be a positive GitHub workflow run ID.");
-            run = parsed;
+            run = CommandHelpers.RunId(settings.RunId);
         }
         var jobs = await history.QueryAsync(settings.LastFailed
             ? new() { Result = JobResult.Failed, Limit = 1, IncludeExcerpt = true }

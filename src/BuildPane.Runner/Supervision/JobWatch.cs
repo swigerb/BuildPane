@@ -5,7 +5,7 @@ using BuildPane.Core.Models;
 namespace BuildPane.Runner.Supervision;
 
 /// <summary>
-/// Finds running jobs that are slow or possibly stuck. Alerts are worked out again on every update, so they clear by
+/// Measures running jobs, and finds those that are slow or possibly stuck. Alerts are worked out again on every update, so they clear by
 /// themselves. Not safe for concurrent use.
 /// </summary>
 public sealed class JobWatch(IProcessSampler processes)
@@ -19,16 +19,21 @@ public sealed class JobWatch(IProcessSampler processes)
     internal static readonly TimeSpan MinimumDelay = TimeSpan.FromMinutes(1);
 
     private readonly Dictionary<Guid, DateTimeOffset> lastBusy = [];
-    private Dictionary<int, ProcessUsage>? previous;
+    private readonly Dictionary<Guid, (double? Cpu, long Memory)> usage = [];
+    private ProcessTree? previous;
     private DateTimeOffset sampledAt;
 
     public IReadOnlyList<JobAlert> Update(IReadOnlyList<RunnerState> runners, BuildPaneSettings settings, DateTimeOffset now)
     {
         RunnerState[] active = runners.Where(runner => runner.CurrentJob is { CompletedAt: null }).ToArray();
         foreach (Guid ended in lastBusy.Keys.Where(id => active.All(runner => runner.CurrentJob!.Id != id)).ToArray()) lastBusy.Remove(ended);
-        if (settings.Alerts.StuckMinutes > 0) Measure(active, settings, now);
+        Measure(active, settings, now);
         return active.Select(runner => Check(runner, settings.Alerts, now)).OfType<JobAlert>().ToArray();
     }
+
+    /// <summary>Adds what a busy runner used at the last measurement.</summary>
+    internal RunnerState WithUsage(RunnerState runner) => runner.CurrentJob is { CompletedAt: null } job && usage.TryGetValue(job.Id, out (double? Cpu, long Memory) measured)
+        ? runner with { CpuPercent = measured.Cpu, MemoryBytes = measured.Memory } : runner;
 
     private JobAlert? Check(RunnerState runner, AlertSettings settings, DateTimeOffset now)
     {
@@ -50,46 +55,32 @@ public sealed class JobWatch(IProcessSampler processes)
 
     private void Measure(RunnerState[] active, BuildPaneSettings settings, DateTimeOffset now)
     {
-        if (active.Length == 0) { previous = null; return; }
+        if (active.Length == 0) { previous = null; usage.Clear(); return; }
         foreach (RunnerState runner in active) lastBusy.TryAdd(runner.CurrentJob!.Id, now);
         TimeSpan passed = now - sampledAt;
         if (previous is not null && passed >= TimeSpan.Zero && passed < SampleInterval) return;
 
-        Dictionary<int, ProcessUsage>? current = null;
-        if (processes.Sample() is { } sample)
-        {
-            current = [];
-            foreach (ProcessUsage process in sample) current[process.Id] = process;
-        }
+        ProcessTree? current = processes.Sample() is { } sample ? new(sample) : null;
         // After a long gap the computer was probably asleep, which says nothing about the job.
         TimeSpan gap = TimeSpan.FromSeconds(Math.Max(60, settings.MetricsIntervalSeconds * 3d));
         bool comparable = previous is not null && passed > TimeSpan.Zero && passed <= gap;
-        ILookup<int, ProcessUsage>? children = current?.Values.ToLookup(process => process.ParentId);
+        usage.Clear();
         foreach (RunnerState runner in active)
         {
-            // Without a measurement there is no proof of a stuck job, so it counts as busy.
-            if (!comparable || current is null || runner.ProcessId is not { } root || !current.TryGetValue(root, out ProcessUsage listener) ||
-                Used(listener, children!, previous!).TotalSeconds >= passed.TotalSeconds * BusyCores) lastBusy[runner.CurrentJob!.Id] = now;
+            Guid job = runner.CurrentJob!.Id;
+            if (runner.ProcessId is not { } root || current?.Find(root) is not { } listener)
+            {
+                // Without a measurement there is no proof of a stuck job, so it counts as busy.
+                lastBusy[job] = now;
+                continue;
+            }
+            ProcessUsage[] tree = [.. current.Below(listener).Select(item => item.Process)];
+            TimeSpan? used = comparable ? tree.Aggregate(TimeSpan.Zero, (sum, process) => sum + current.Used(process, previous!)) : null;
+            if (used is not { } cpu || cpu.TotalSeconds >= passed.TotalSeconds * BusyCores) lastBusy[job] = now;
+            usage[job] = (used is { } time ? ProcessTree.Percent(time, passed) : null, tree.Sum(process => process.Memory));
         }
         previous = current;
         sampledAt = now;
-    }
-
-    /// <summary>CPU time that a process and everything below it used since the previous sample.</summary>
-    private static TimeSpan Used(ProcessUsage root, ILookup<int, ProcessUsage> children, Dictionary<int, ProcessUsage> previous)
-    {
-        TimeSpan used = TimeSpan.Zero;
-        var seen = new HashSet<int> { root.Id };
-        var pending = new Stack<ProcessUsage>([root]);
-        while (pending.TryPop(out ProcessUsage process))
-        {
-            TimeSpan before = previous.TryGetValue(process.Id, out ProcessUsage old) && old.Started == process.Started ? old.Cpu : TimeSpan.Zero;
-            if (process.Cpu > before) used += process.Cpu - before;
-            // An older process below a newer one only has a parent id that was reused.
-            foreach (ProcessUsage child in children[process.Id])
-                if (child.Started >= process.Started && seen.Add(child.Id)) pending.Push(child);
-        }
-        return used;
     }
 
     internal static string Duration(TimeSpan value) => value.TotalHours >= 1

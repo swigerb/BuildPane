@@ -5,7 +5,7 @@ using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class McpSettings : CommandSettings;
+public sealed class McpSettings : GlobalSettings;
 
 /// <summary>Serves one assistant until it closes standard input. Standard output carries protocol messages only.</summary>
 public sealed class McpCommand(CommandOutput output, McpTools tools) : BuildPaneCommand<McpSettings>(output)

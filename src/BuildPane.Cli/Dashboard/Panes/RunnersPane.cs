@@ -30,7 +30,7 @@ internal static class RunnersPane
         if (hint)
         {
             string position = snapshot.Runners.Count > rows ? $"{start + 1}-{end} of {snapshot.Runners.Count} " : "";
-            lines.Add(new(new Fragment(" ↑/↓ select  Enter show on Overview", Color.Grey), new Fragment(position, Color.Grey, Right: true)));
+            lines.Add(new(new Fragment(" ↑/↓ select  Enter show on Overview  T processes", Color.Grey), new Fragment(position, Color.Grey, Right: true)));
         }
         return new PaneContent(title, lines, height);
     }
@@ -42,7 +42,8 @@ internal static class RunnersPane
         string marker = selected ? ">" : " ";
         string id = Pad(PaneContent.Shorten(runner.RunnerId, idWidth), idWidth);
         string status = $" {(alert is null ? Display.StatusIcon(runner.Status) : "!")} " + Pad(alert is null ? StatusText(runner.Status) : Display.Alert(alert.Kind), 14);
-        string elapsed = runner.CurrentJob is { } active ? $" {Display.Duration(active.ElapsedAt(snapshot.CapturedAt))} " : "";
+        string usage = runner.MemoryBytes is { } memory && width >= 60 ? $" {Display.Percent(runner.CpuPercent),4} {Display.Bytes(memory)} " : "";
+        string elapsed = usage + (runner.CurrentJob is { } active ? $" {Display.Duration(active.ElapsedAt(snapshot.CapturedAt))} " : "");
         int budget = Math.Max(0, width - PaneContent.Cells(marker + id + status + elapsed) - 1);
         string detail = runner.CurrentJob is { } job ? $"{job.Repository ?? runner.Target}/{job.JobName}" : runner.Target;
         return new(new Fragment(marker, Color.Cyan1, true), new Fragment(id, Color.White, selected), new Fragment(status, color),

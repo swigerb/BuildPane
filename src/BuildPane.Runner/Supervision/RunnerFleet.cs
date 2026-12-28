@@ -83,8 +83,14 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
             BuildPaneConfig updated = await config.UpdateAsync(value => value.Runners.Any(runner => runner.Id == runnerId)
                 ? value with { Runners = value.Runners.Select(runner => runner.Id == runnerId ? runner with { Paused = paused } : runner).ToArray() } : value, cancellationToken);
             if (!updated.Runners.Any(runner => runner.Id == runnerId)) return false;
-            // Resuming a runner that is on its way out would start it again.
-            if (Find(runnerId) is { Leaving: null } member) await member.Supervisor.SetPausedAsync(paused, cancellationToken);
+            Task change = Task.CompletedTask;
+            lock (gate)
+            {
+                // Resuming a runner that is on its way out would start it again, and so would resuming one during a shutdown.
+                // That does not wait, and a stop must not slip in between.
+                if (Find(runnerId) is { Leaving: null } member && (paused || !stopped)) change = member.Supervisor.SetPausedAsync(paused, cancellationToken);
+            }
+            await change;
             return true;
         }
         finally { applyGate.Release(); }

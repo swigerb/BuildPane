@@ -91,7 +91,7 @@ public sealed partial class RunnerManager(IConfigStore config, IRunnerDownloader
     public async Task RemoveAsync(string runnerId, SecretValue? removalToken, bool localOnly, StopMode mode = StopMode.Drain, Action? waiting = null, CancellationToken cancellationToken = default)
     {
         BuildPaneConfig current = await config.LoadAsync(cancellationToken);
-        RunnerProfile profile = current.Runners.FirstOrDefault(runner => runner.Id == runnerId) ?? throw new BuildPaneException("Unknown runner.");
+        RunnerProfile profile = current.Runners.FirstOrDefault(runner => runner.Id == runnerId) ?? throw new BuildPaneException("Unknown runner.") { Code = ErrorCodes.NotFound };
         IDisposable? lease = supervisorLock.TryAcquireRunner(profile);
         bool requested = profile.Removing is not null, unregistered = false;
         try
@@ -186,7 +186,7 @@ public sealed partial class RunnerManager(IConfigStore config, IRunnerDownloader
     public async Task<string> UpdateAsync(string runnerId, IProgress<ProvisioningProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         BuildPaneConfig current = await config.LoadAsync(cancellationToken);
-        RunnerProfile profile = current.Runners.FirstOrDefault(runner => runner.Id == runnerId) ?? throw new BuildPaneException("Unknown runner.");
+        RunnerProfile profile = current.Runners.FirstOrDefault(runner => runner.Id == runnerId) ?? throw new BuildPaneException("Unknown runner.") { Code = ErrorCodes.NotFound };
         using IDisposable lease = supervisorLock.TryAcquireRunner(profile) ?? throw new BuildPaneException("The runner is running.");
         progress?.Report(new(ProvisioningStage.ResolvingRelease));
         RunnerRelease release = await downloader.GetLatestReleaseAsync(cancellationToken);

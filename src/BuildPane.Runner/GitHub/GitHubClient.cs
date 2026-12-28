@@ -48,7 +48,7 @@ public sealed class GitHubClient(IProcessRunner processes, HttpClient http, ISec
     public async Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default)
     {
         if (await GetCliStatusAsync(gitHubUrl, cancellationToken) != GitHubCliStatus.Authenticated)
-            throw new RegistrationTokenRequiredException("GitHub CLI is not authenticated; enter a runner token manually.");
+            throw new RegistrationTokenRequiredException("GitHub CLI is not authenticated; run gh auth login, or enter a runner token manually (--token-stdin).");
         string path = scope == RunnerScope.Repository ? $"repos/{target}/actions/runners/{(kind == RunnerTokenKind.Registration ? "registration" : "remove")}-token" : $"orgs/{target}/actions/runners/{(kind == RunnerTokenKind.Registration ? "registration" : "remove")}-token";
         ProcessResult result = await processes.RunAsync(new("gh", ["api", "--hostname", new Uri(gitHubUrl).Host, "-X", "POST", path]), TimeSpan.FromSeconds(30), cancellationToken);
         if (result.ExitCode != 0) throw new RegistrationTokenRequiredException("GitHub CLI could not obtain a runner token: " + redactor.Redact(result.StandardError.Trim()));

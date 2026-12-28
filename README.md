@@ -41,10 +41,11 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | --- | --- | --- |
 | `buildpane` / `buildpane watch` | Open the dashboard; attach to a daemon if one is running | Yes (`watch`; the default command also accepts it) |
 | `buildpane init` | Set up a runner interactively | No |
-| `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | No |
+| `buildpane runner discover` | Find repositories whose workflows use self-hosted runners, and add runners for them | Yes |
+| `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | Yes |
 | `buildpane runner import <folder>` | Take over a runner that is already installed and registered | No |
-| `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | No |
-| `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | No |
+| `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | Yes |
+| `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | Yes |
 | `buildpane runner list` | List configured runners | Yes |
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
@@ -54,16 +55,25 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane builds` | List recent GitHub Actions runs on any runner; `--active` shows only unfinished ones, `--repository` another repository | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
 | `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts focused on the failure; a run ID shows all matching jobs | Yes |
-| `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | No |
+| `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | Yes |
 | `buildpane mcp` | Serve AI assistants through the Model Context Protocol; see [AI assistants](#ai-assistants) | No |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
-Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
-Stored runs omit `steps` from `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns`: step lists are live-only. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
+Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; errors and other messages go to stderr as JSON, one object per line. `--no-input` makes any command fail instead of asking. [Command line for scripts](https://github.com/swigerb/BuildPane/blob/main/docs/cli.md) lists exit codes, error codes and what each command changes, and `buildpane --skill` prints a guide for AI agents.
 
-Use `buildpane watch --notify` for terminal notifications when jobs finish. Set `notifications.onFailure` or `notifications.onComplete` to `true` in `config.json` to enable them by default; both are off initially. They are never emitted in plain text, JSON or redirected output. `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
+`buildpane history <run-id>` shows the steps of a run's jobs next to their average in up to 20 earlier runs of the same job, and marks the ones that took much longer: at least half as long again, and 10 seconds more. With `--json`, a job without `steps` ran before BuildPane recorded them. The lists in `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns` leave out `steps`. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
+
+BuildPane can notify you about jobs. All of it is off initially; turn it on under `notifications` in `config.json`, without a restart of the daemon:
+
+```json
+{ "notifications": { "onFailure": true, "onComplete": false, "onAlert": true } }
+```
+
+`onFailure` is for failed jobs, `onComplete` for every finished job and `onAlert` for the [job alerts](#job-alerts) below. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it has no desktop to show them on, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
+
+`buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
 A running daemon or dashboard picks up runners that you add or remove within a few seconds, without a restart. Setting `enabled` to `false` on a runner in `config.json` stops it after its job and hides it without unregistering it; `true` brings it back. If `config.json` cannot be read, BuildPane reports it and keeps the current runners.
 
@@ -77,6 +87,8 @@ The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History
 
 This needs a signed-in [`gh`](https://cli.github.com). For an organization runner, the ten repositories it built most often are shown.
 
+### Job alerts
+
 BuildPane points out jobs that may need you, in the header, the runner lists, `buildpane status`, `status --json` and to AI assistants, with the reason and a command to try. It never cancels anything, and an alert goes away when its reason does:
 
 | Alert | When | Setting under `settings.alerts` |
@@ -88,9 +100,15 @@ BuildPane points out jobs that may need you, in the header, the runner lists, `b
 
 `0` turns an alert off, and a changed setting applies without a restart. The runner passes on output in blocks, so a job that prints very little can look silent; raise `stuckMinutes` if that happens. The last two need a signed-in `gh`. Jobs for GitHub-hosted runners, such as `ubuntu-latest`, are left out; a larger hosted runner with a name of your own cannot be told apart from a self-hosted one.
 
+### Dashboard keys
+
 In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
 
 Canceling one job stops it the way a runner shutdown does, because GitHub can only cancel whole runs. GitHub may show the job as failed, and its `if: always()` steps may not run. To cancel a whole run cleanly, use `C` on the Builds tab or cancel it on GitHub.
+
+`T` on Overview or Runners lists the processes of the focused runner's job, with CPU, memory, running time and command line. Select one with `↑`/`↓`; `K` ends it and everything it started after asking, for example when a build tool hangs. The step that ran it usually fails, and the job goes on as its workflow says. The runner's own processes are not in the list. Known secrets are removed from command lines. Processes that a container or a service runs for the job are not part of it, and Windows and macOS hide the command lines of processes that belong to other users.
+
+The Runners tab shows the CPU and memory that each busy runner and its job use, and `status --json` has them as `cpuPercent` (of all cores) and `memoryBytes`. Command lines are never in the JSON.
 
 The active job shows known steps, elapsed time and a historical average when available. Run numbers link to GitHub in supported terminals; the fleet shows each runner's current job or idle state. `[runner update]` appears when a newer GitHub Actions runner release is known; the background check is cached for a day and never blocks startup.
 
@@ -99,6 +117,19 @@ The active job shows known steps, elapsed time and a historical average when ava
 `doctor` allows up to 15 seconds to measure `_work` and warns if the measurement times out or the folders are missing or unreadable. `status` keeps its fallback scan short.
 
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry. A runner that BuildPane is supervising finishes its job first; `--force` cancels the job. Use `--local-only` to remove local configuration without unregistering from GitHub.
+
+### Several runners at once
+
+On a personal account a runner serves one repository. Repeat `--repo` to add a runner for each one, and use `--count` for several runners per repository, which then run that many jobs at the same time:
+
+```sh
+buildpane runner add --repo you/api --repo you/web
+buildpane runner add --repo you/api --count 3
+```
+
+Several runners get numbered names such as `api-1`. Numbers that are taken are skipped, so repeating the command adds more. If one runner cannot be added, the others are kept, the error says why, and the command returns `1`. Each public repository shows the security warning and needs its own confirmation, or `--allow-public` for all of them.
+
+`buildpane runner discover` lists your repositories whose workflows ask for a self-hosted runner, with the labels they use and the runners here that serve them. In a terminal, you can then pick repositories and add a runner for each. It needs a signed-in `gh`, and checks the workflow files on the default branch of the 200 repositories with the newest pushes; `--limit` checks more. `Possible` means that an expression or a runner group decides. Reusable workflows from other repositories are not followed.
 
 ### Take over an existing runner
 

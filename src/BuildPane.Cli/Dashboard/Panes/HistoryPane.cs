@@ -43,6 +43,27 @@ internal static class HistoryPane
         return new PaneContent("History & Stats [H] close", lines, height);
     }
 
+    /// <summary>The part that scrolls: why the job failed, and then its steps.</summary>
+    internal static IReadOnlyList<PaneLine> Body(JobExecution job)
+    {
+        List<PaneLine> lines = [];
+        if (job.LogExcerpt is { } excerpt)
+            foreach (string line in excerpt.Split('\n'))
+                lines.Add(PaneLine.Text(" " + line.TrimEnd('\r'), line.Contains("error", StringComparison.OrdinalIgnoreCase) ? Color.Red : Color.Grey));
+        else if (job.Result is not (JobResult.Succeeded or JobResult.SucceededWithIssues)) lines.Add(PaneLine.Text(" No log excerpt is available.", Color.Grey));
+        if (job.Steps.Count == 0) { lines.Add(PaneLine.Text(" Steps were not recorded for this run.", Color.Grey)); return lines; }
+        lines.Add(new(new Fragment($"  Steps ({job.Steps.Count})", Color.Grey, true), new Fragment("TIME  AVERAGE ", Color.Grey, true, true)));
+        foreach (JobStep step in job.Steps)
+        {
+            string average = step.Average is { } usual ? Display.Duration(usual) : "-";
+            lines.Add(new(new Fragment($" {Display.Step(step.Status, default)} ", Display.StepColor(step.Status)), new Fragment(step.Name),
+                new Fragment($" {(Took(step) is { } took ? Display.Duration(took) : "-")}  {average,7} ", step.Slower == true ? Color.Yellow : Color.Grey, step.Slower == true, true)));
+        }
+        return lines;
+    }
+
+    private static TimeSpan? Took(JobStep step) => step.Status == StepStatus.Skipped ? null : step.CompletedAt - step.StartedAt;
+
     private static PaneContent Detail(DashboardSnapshot snapshot, DashboardViewState view, int height)
     {
         JobExecution? job = view.SelectedHistoryJob(snapshot);
@@ -58,14 +79,10 @@ internal static class HistoryPane
         {
             if (detail.FailingStep is not null) lines.Add(PaneLine.Text(" Failing step: " + detail.FailingStep, Color.Red));
             else if (detail.Result is not (JobResult.Succeeded or JobResult.SucceededWithIssues)) lines.Add(PaneLine.Text(" Failing step: unknown", Color.Grey));
-            if (detail.LogExcerpt is { } excerpt)
-            {
-                int remaining = Math.Max(0, height - 3 - lines.Count);
-                string[] excerptLines = excerpt.Split('\n');
-                foreach (string line in excerptLines.Skip(view.HistoryOffset).Take(remaining))
-                    lines.Add(PaneLine.Text(" " + line.TrimEnd('\r'), line.Contains("error", StringComparison.OrdinalIgnoreCase) ? Color.Red : Color.Grey));
-            }
-            else lines.Add(PaneLine.Text(" No log excerpt is available.", Color.Grey));
+            JobStep[] slower = detail.Steps.Where(step => step.Slower == true).ToArray();
+            // The list can start below the visible part.
+            if (slower.Length > 0) lines.Add(PaneLine.Text(" Slower than usual: " + string.Join(", ", slower.OrderByDescending(step => Took(step) - step.Average).Take(3).Select(step => step.Name)) + (slower.Length > 3 ? $" +{slower.Length - 3} more" : ""), Color.Yellow));
+            lines.AddRange(Body(detail).Skip(view.HistoryOffset).Take(Math.Max(0, height - 3 - lines.Count)));
         }
         if (height >= 7) lines.Add(PaneLine.Text(" Esc back  ↑/↓ scroll  [X] rerun failed jobs", Color.Grey));
         return new PaneContent("Run details [H] close", lines, height);

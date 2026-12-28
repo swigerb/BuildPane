@@ -21,6 +21,7 @@ internal static class RegistrationInput
 
     internal static void WorkflowHint(CommandOutput output, RunnerProfile runner)
     {
+        if (output.JsonMode) return;
         string labels = string.Join(", ", RunnerLabels.Effective(runner.Labels).Select(Quote));
         if (runner.RunnerGroup is { } group)
         {
@@ -44,7 +45,7 @@ internal static class RegistrationInput
     {
         if (stdin)
         {
-            if (!output.InputRedirected) throw new BuildPaneException("Token input must be redirected to standard input.");
+            if (!output.InputRedirected) throw new BuildPaneException("Token input must be redirected to standard input.") { Code = ErrorCodes.InvalidArgument };
             string value = await output.Input.ReadToEndAsync(cancellationToken);
             if (string.IsNullOrWhiteSpace(value)) throw new BuildPaneException($"{kind} token from standard input is empty.");
             return new SecretValue(value.Trim());
@@ -52,11 +53,11 @@ internal static class RegistrationInput
         return null;
     }
 
-    internal static async Task<AddRunnerRequest> RequestAsync(CommandOutput output, AddSettings settings, IGitHubClient github, IAppPaths paths, IConfigStore config, bool wizard, CancellationToken cancellationToken)
+    internal static async Task<AddRunnerRequest> RequestAsync(CommandOutput output, RegistrationSettings settings, string? target, IGitHubClient github, IAppPaths paths, IConfigStore config, bool wizard, CancellationToken cancellationToken)
     {
         SecretValue? token = await TokenAsync(output, settings.TokenStdin, cancellationToken);
         bool interactive = CommandHelpers.Interactive(output);
-        string? target = settings.Organization ?? settings.Target;
+        target = settings.Organization ?? target;
         RunnerScope scope = settings.Organization is not null ? RunnerScope.Organization
             : CommandHelpers.Parse(settings.Scope, RunnerScope.Repository);
         if (wizard && interactive)
@@ -70,26 +71,10 @@ internal static class RegistrationInput
             }
         }
         string name = settings.Name ?? (wizard && interactive ? await output.Console.AskAsync<string>("Runner name:", cancellationToken)
-            : target is not null ? target.Split('/')[^1] : throw new BuildPaneException("A runner name or target is required."));
+            : target is not null ? target.Split('/')[^1] : throw new BuildPaneException("A runner name or target is required. Use --repo or --org, and --name for another name than the target's.") { Code = ErrorCodes.InputRequired });
         target = CommandHelpers.Required(target, "A repository (owner/repo) or organization is required. Use --repo or --org.");
         string? directory = await DirectoryAsync(output, settings.Directory, name, paths, config, wizard, interactive, cancellationToken);
-        if (scope == RunnerScope.Repository)
-        {
-            var visibility = await github.GetVisibilityAsync(target, settings.GitHubUrl, cancellationToken);
-            if (visibility == RepositoryVisibility.Public)
-            {
-                if (!settings.AllowPublic)
-                {
-                    if (!interactive) throw new BuildPaneException(PublicWarning + " Pass --allow-public to explicitly confirm.");
-                    if (!await output.Console.ConfirmAsync(PublicWarning + " Continue?", false, cancellationToken))
-                        throw new BuildPaneException("Public repository registration was not confirmed.");
-                }
-                else output.ErrorLine(PublicWarning);
-            }
-            else if (visibility == RepositoryVisibility.Unknown)
-                output.ErrorLine("Repository visibility is unknown. Use a private repository you trust; public repositories can execute untrusted code on this machine.");
-        }
-        else output.ErrorLine(OrganizationWarning);
+        await ConfirmAsync(output, scope, target, settings.GitHubUrl, settings.AllowPublic, github, cancellationToken);
         bool ephemeral = settings.Ephemeral;
         if (wizard && interactive && !ephemeral)
             ephemeral = await output.Console.ConfirmAsync("Recycle this runner after one job (ephemeral)? Unattended recycling requires authenticated gh.", false, cancellationToken);
@@ -97,20 +82,37 @@ internal static class RegistrationInput
         string? labels = settings.Labels;
         if (wizard && interactive && labels is null)
             labels = await output.Console.PromptAsync(new TextPrompt<string>("Runner labels (comma-separated, optional):").AllowEmpty(), cancellationToken);
-        if (token is null && interactive && !settings.TokenStdin &&
-            await output.Console.ConfirmAsync("Enter a registration token manually? Otherwise authenticated gh is used.", false, cancellationToken))
-        {
-            var prompt = new TextPrompt<string>("Registration token:").Secret();
-            token = new SecretValue(await output.Console.PromptAsync(prompt, cancellationToken));
-        }
+        if (token is null && interactive) token = await AskTokenAsync(output, cancellationToken);
         return new()
         {
             Name = name, Scope = scope, Target = target, GitHubUrl = settings.GitHubUrl,
-            Labels = labels?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [],
+            Labels = Labels(labels),
             RunnerGroup = settings.Group, InstallDirectory = directory, WorkDirectory = settings.WorkDirectory,
             Ephemeral = ephemeral, Replace = settings.Replace, RegistrationToken = token,
         };
     }
+
+    /// <summary>Warns about who can run code on this machine. Fails when a public repository is not accepted.</summary>
+    internal static async Task ConfirmAsync(CommandOutput output, RunnerScope scope, string target, string gitHubUrl, bool allowPublic, IGitHubClient github, CancellationToken cancellationToken)
+    {
+        if (scope == RunnerScope.Organization) { output.ErrorLine(OrganizationWarning); return; }
+        RepositoryVisibility visibility = await github.GetVisibilityAsync(target, gitHubUrl, cancellationToken);
+        if (visibility == RepositoryVisibility.Unknown)
+            output.ErrorLine("Repository visibility is unknown. Use a private repository you trust; public repositories can execute untrusted code on this machine.");
+        if (visibility != RepositoryVisibility.Public) return;
+        if (allowPublic) { output.ErrorLine(PublicWarning); return; }
+        if (!CommandHelpers.Interactive(output)) throw new BuildPaneException(PublicWarning + " Pass --allow-public to explicitly confirm.") { Code = ErrorCodes.InputRequired };
+        if (!await output.Console.ConfirmAsync(PublicWarning + " Continue?", false, cancellationToken))
+            throw new BuildPaneException("Public repository registration was not confirmed.");
+    }
+
+    internal static async Task<SecretValue?> AskTokenAsync(CommandOutput output, CancellationToken cancellationToken)
+    {
+        if (!await output.Console.ConfirmAsync("Enter a registration token manually? Otherwise authenticated gh is used.", false, cancellationToken)) return null;
+        return new SecretValue(await output.Console.PromptAsync(new TextPrompt<string>("Registration token:").Secret(), cancellationToken));
+    }
+
+    internal static string[] Labels(string? text) => text?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
 
     private static async Task<string?> DirectoryAsync(CommandOutput output, string? directory, string name, IAppPaths paths, IConfigStore config, bool wizard, bool interactive, CancellationToken cancellationToken)
     {
@@ -124,8 +126,8 @@ internal static class RegistrationInput
         }
         while (directory.Any(char.IsWhiteSpace))
         {
-            string message = "Runner installation paths cannot contain whitespace: " + directory;
-            if (!wizard || !interactive) throw new BuildPaneException(message);
+            string message = "Runner installation paths cannot contain whitespace: " + directory + ". Pass another one with --directory.";
+            if (!wizard || !interactive) throw new BuildPaneException(message) { Code = ErrorCodes.InputRequired };
             output.ErrorLine(message);
             explicitDirectory = true;
             directory = Path.GetFullPath(await output.Console.AskAsync<string>("Runner installation directory without whitespace:", cancellationToken));

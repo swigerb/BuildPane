@@ -27,6 +27,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         var commands = new List<(DashboardCommand Request, Task<DashboardCommandResult> Task)>();
         Task? historyTask = null;
         Task? rerunTask = null;
+        Task<((string, Guid) Target, DashboardCommandResult Result)?>? processTask = null;
         var buildTasks = new List<Task>();
         Task monitor = builds is null ? Task.CompletedTask : Task.Run(() => builds.Monitor.RunAsync(linked.Token), CancellationToken.None);
         bool quitSent = false;
@@ -38,8 +39,9 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             builds?.Monitor.QueueAlerts(snapshot.Runners) is { Count: > 0 } queue ? snapshot with { Alerts = [.. snapshot.Alerts, .. queue] } : snapshot;
         void Notify()
         {
-            foreach (string notification in notifier.Poll(source.Current, time.GetUtcNow()))
-                console.Profile.Out.Writer.Write($"\e]9;{notification}\a");
+            DashboardSnapshot snapshot = WithQueueAlerts(source.Current);
+            foreach (JobNotice notice in notifier.Poll(snapshot, time.GetUtcNow(), elsewhere: snapshot.DesktopNotifications))
+                console.Profile.Out.Writer.Write($"\e]9;{notice.TerminalText}\a");
         }
         try
         {
@@ -55,6 +57,16 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     foreach (DashboardCommand command in hotkeys.Poll(source.Current, view))
                     {
                         commands.Add(Send(command, linked.Token));
+                    }
+                    if (processTask is { IsCompleted: true })
+                    {
+                        if (await processTask is { } loaded) view.Processes.Update(loaded.Target, loaded.Result);
+                        processTask = null;
+                    }
+                    if (processTask is null && view.Processes.RefreshDue(time.GetUtcNow()))
+                    {
+                        view.Processes.RefreshStarted(time.GetUtcNow());
+                        processTask = LoadProcessesAsync(view.Processes.Target!.Value, linked.Token);
                     }
                     foreach (Guid id in hotkeys.HistoryRequests)
                     {
@@ -180,7 +192,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         {
             try
             {
-                var jobs = await Task.Run(() => history!.QueryAsync(new() { Id = selected.Id, Limit = 1, IncludeExcerpt = true }, token), token);
+                var jobs = await Task.Run(() => history!.QueryAsync(new() { Id = selected.Id, Limit = 1, IncludeExcerpt = true, IncludeSteps = true }, token), token);
                 view.SetHistoryDetail(selected.Id, jobs.Count == 0 ? null : jobs[0], jobs.Count == 0 ? "No history is available for this run." : null);
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
@@ -188,6 +200,13 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 view.SetHistoryDetail(selected.Id, null, "Could not load run history: " + exception.Message);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        async Task<((string, Guid) Target, DashboardCommandResult Result)?> LoadProcessesAsync((string RunnerId, Guid JobId) target, CancellationToken token)
+        {
+            try { return (target, await source.SendAsync(new(DashboardCommandKind.ListProcesses, target.RunnerId, JobId: target.JobId), token)); }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { return (target, new(false, exception.Message)); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return null; }
         }
 
         async Task RerunAsync(Guid id, long run, CancellationToken token)

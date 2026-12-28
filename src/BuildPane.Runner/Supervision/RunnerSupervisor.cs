@@ -559,6 +559,13 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                         state = state with { LastJob = current };
                         if (signal is StepOutputSignal or StepStartedSignal or StepCompletedSignal) QueueLateSave(current, jobCapture);
                     }
+                    else if (last && signal is (StepStartedSignal or StepCompletedSignal))
+                    {
+                        // The end of the last steps is often read after the runner reported the job's result.
+                        jobCapture.Job = current;
+                        state = state with { LastJob = current };
+                        QueueLateSave(current, jobCapture);
+                    }
                     else if (live) state = state with { CurrentJob = current };
                 }
             }
@@ -576,7 +583,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             lock (gate)
             {
                 jobCapture.PendingSave = null;
-                JobExecution current = (jobCapture.Job ?? job) with { LogExcerpt = jobCapture.Excerpt(services.Redactor) };
+                JobExecution current = jobCapture.Job ?? job;
+                if (current.Result is not (JobResult.Succeeded or JobResult.SucceededWithIssues)) current = current with { LogExcerpt = jobCapture.Excerpt(services.Redactor) };
                 jobCapture.Job = current;
                 if (state.LastJob?.Id == job.Id) state = state with { LastJob = current };
                 QueueSave(current);

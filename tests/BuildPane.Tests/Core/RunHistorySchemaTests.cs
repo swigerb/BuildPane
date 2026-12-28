@@ -61,7 +61,7 @@ public sealed class RunHistorySchemaTests : IDisposable
             }
         }
         finally { foreach (var store in stores) store.Dispose(); }
-        Assert.Equal(2L, await ExecuteAsync("PRAGMA user_version"));
+        Assert.Equal(3L, await ExecuteAsync("PRAGMA user_version"));
         Assert.Equal("wal", await ExecuteAsync("PRAGMA journal_mode"));
     }
 
@@ -91,7 +91,7 @@ public sealed class RunHistorySchemaTests : IDisposable
         Assert.Equal(1L, await ExecuteAsync("PRAGMA user_version"));
         await transaction.RollbackAsync(cancel);
         Assert.Empty(await store.QueryAsync(new(), cancel));
-        Assert.Equal(2L, await ExecuteAsync("PRAGMA user_version"));
+        Assert.Equal(3L, await ExecuteAsync("PRAGMA user_version"));
     }
 
     [Fact]

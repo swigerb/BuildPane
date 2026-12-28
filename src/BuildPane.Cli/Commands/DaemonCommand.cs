@@ -8,7 +8,7 @@ using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log, bool? service = null, IAppPaths? paths = null) : BuildPaneCommand<WatchSettings>(outputService)
+public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, ILogHub log, bool? service = null, IAppPaths? paths = null, DesktopNotifier? notifier = null) : BuildPaneCommand<WatchSettings>(outputService)
 {
     internal const int ConfigurationExitCode = 78;
 
@@ -21,13 +21,13 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
         {
             await using IDashboardSource existing = current.Source!;
             if (!managed)
-                throw new BuildPaneException("A daemon is already running.");
+                throw new BuildPaneException("A daemon is already running.") { Code = ErrorCodes.Daemon };
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             Task drain = DrainLogsAsync(existing, linked.Token);
             try
             {
                 string? reason = await existing.Completion.WaitAsync(cancellationToken);
-                if (reason != BridgeProtocol.ShutdownReason) throw new BuildPaneException(string.IsNullOrWhiteSpace(reason) ? BridgeProtocol.FailureReason : reason);
+                if (reason != BridgeProtocol.ShutdownReason) throw new BuildPaneException(string.IsNullOrWhiteSpace(reason) ? BridgeProtocol.FailureReason : reason) { Code = ErrorCodes.Daemon };
             }
             finally
             {
@@ -38,7 +38,7 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
             return 0;
         }
         if (current.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
-            throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.");
+            throw new BuildPaneException(current.Message ?? "Could not connect to the daemon.") { Code = ErrorCodes.Daemon };
         try
         {
             await host.RunAsync(async (source, token) =>
@@ -46,6 +46,7 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
             Task server = bridge.ServeAsync(source, linked.Token);
             Task stream = new PlainTextStreamer(Output.Writer, source, settings.Json).RunAsync(linked.Token);
+            Task notifications = notifier?.RunAsync(linked.Token) ?? Task.CompletedTask;
             try
             {
                 log.Publish(null, LogSource.BuildPane, LogSeverity.Info, "Daemon started.");
@@ -58,13 +59,14 @@ public sealed class DaemonCommand(CommandOutput outputService, IRunnerBridge bri
                 await linked.CancelAsync();
                 try { await Task.WhenAll(server, stream); }
                 catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+                finally { await notifications; }
             }
         }, cancellationToken);
         }
         catch (ConfigException error)
         {
             log.Publish(null, LogSource.BuildPane, LogSeverity.Error, error.Message);
-            Output.ErrorLine(error.Message);
+            Output.Failure(error.Code, error.Message);
             if (!managed) return 1;
             // launchd has no exit-status exclusions; zero is the only non-restarting exit.
             return OperatingSystem.IsMacOS() ? 0 : ConfigurationExitCode;

@@ -7,7 +7,7 @@ using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class RunnerImportSettings : CommandSettings
+public sealed class RunnerImportSettings : GlobalSettings
 {
     [CommandArgument(0, "<folder>")]
     [Description("Folder of an installed and registered runner.")]
@@ -55,7 +55,7 @@ public sealed class RunnerImportCommand(CommandOutput outputService, IRunnerImpo
         if (registration is null) missing.Add("repository or organization URL (--url)");
         if (work is null) missing.Add("work directory (--work-directory)");
         if (labels is null) missing.Add("custom labels (--labels, \"\" for none)");
-        if (missing.Count > 0) throw new BuildPaneException($"Could not read the runner's {string.Join(", ", missing)}. Pass the options shown.");
+        if (missing.Count > 0) throw new BuildPaneException($"Could not read the runner's {string.Join(", ", missing)}. Pass the options shown.") { Code = ErrorCodes.InputRequired };
 
         await RegistrationInput.WarnAsync(Output, registration!, github, cancellationToken);
         ImportResult result = await importer.ImportAsync(new()

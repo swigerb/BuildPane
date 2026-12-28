@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" Visible="false" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="ModelContextProtocol.Core" />
     <PackageReference Include="Spectre.Console" />
@@ -27,5 +28,31 @@
     <ProjectReference Include="..\BuildPane.Core\BuildPane.Core.csproj" />
     <ProjectReference Include="..\BuildPane.Platform\BuildPane.Platform.csproj" />
     <ProjectReference Include="..\BuildPane.Runner\BuildPane.Runner.csproj" />
+  </ItemGroup>
+
+  <!-- A self-contained application also distributes the .NET runtime, whose notices come with its runtime pack. -->
+  <Target Name="PublishThirdPartyNotices" AfterTargets="Publish" DependsOnTargets="ResolveFrameworkReferences" Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <NoticesRuntimePack Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <NoticesRuntimeDirectory>@(NoticesRuntimePack->'%(PackageDirectory)')</NoticesRuntimeDirectory>
+      <NoticesRuntimeVersion>@(NoticesRuntimePack->'%(NuGetPackageVersion)')</NoticesRuntimeVersion>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(NoticesRuntimeDirectory)/THIRD-PARTY-NOTICES.TXT')" Text="The .NET runtime pack has no THIRD-PARTY-NOTICES.TXT." />
+    <PropertyGroup>
+      <NoticesText>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../THIRD-PARTY-NOTICES.txt'))</NoticesText>
+      <NoticesText>$(NoticesText)
+===============================================================================
+.NET Runtime $(NoticesRuntimeVersion)
+===============================================================================
+
+$([System.IO.File]::ReadAllText('$(NoticesRuntimeDirectory)/LICENSE.TXT'))
+$([System.IO.File]::ReadAllText('$(NoticesRuntimeDirectory)/THIRD-PARTY-NOTICES.TXT'))</NoticesText>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(PublishDir)THIRD-PARTY-NOTICES.txt" Lines="$([MSBuild]::Escape($(NoticesText)))" Overwrite="true" Encoding="UTF-8" />
+  </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="agent-guide.md" LogicalName="agent-guide.md" />
   </ItemGroup>
 </Project>
