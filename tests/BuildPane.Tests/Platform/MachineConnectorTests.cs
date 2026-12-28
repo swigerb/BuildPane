@@ -248,16 +248,16 @@ public sealed class MachineConnectorTests
     }
 
     /// <summary>
-    /// An administrator who signs in through SSH is elevated, and the daemon normally is not. GitHub's Windows machines run
+    /// An administrator's terminal or SSH session is elevated, and the daemon normally is not. GitHub's Windows machines run
     /// tests elevated, and a pipe that belongs to the user and not to the Administrators group is what such a daemon has.
     /// </summary>
     [Fact(Timeout = 60_000)]
-    public async Task On_windows_an_elevated_relay_reaches_a_daemon_that_is_not_elevated()
+    public async Task On_windows_an_elevated_client_reaches_a_daemon_that_is_not_elevated()
     {
         if (!OperatingSystem.IsWindows()) { Assert.Skip("Windows elevation only."); return; }
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
         if (Environment.GetEnvironmentVariable("CI") == "true") Assert.NotEqual(identity.User, identity.Owner);
-        string name = "buildpane-test-" + Guid.NewGuid().ToString("N");
+        string directory = Path.Combine(Path.GetTempPath(), "buildpane-test-" + Guid.NewGuid().ToString("N")), name = BridgeTransport.PipeName(directory);
         var security = new PipeSecurity();
         security.SetOwner(identity.User!);
         security.AddAccessRule(new PipeAccessRule(identity.User!, PipeAccessRights.FullControl, AccessControlType.Allow));
@@ -271,12 +271,12 @@ public sealed class MachineConnectorTests
             server.Disconnect();
             accepted = server.WaitForConnectionAsync(TestContext.Current.CancellationToken);
         }
-        await using Stream relay = await BridgeTransport.ConnectSameUserAsync(name, TestContext.Current.CancellationToken);
+        await using Stream client = await BridgeTransport.ConnectAsync(directory, directory, TestContext.Current.CancellationToken);
         await accepted;
         // The pipe has no buffer, so a write waits for its reader.
         byte[] received = new byte[2];
         Task reading = server.ReadExactlyAsync(received, TestContext.Current.CancellationToken).AsTask();
-        await relay.WriteAsync("hi"u8.ToArray(), TestContext.Current.CancellationToken);
+        await client.WriteAsync("hi"u8.ToArray(), TestContext.Current.CancellationToken);
         await reading;
         Assert.Equal("hi"u8.ToArray(), received);
     }

@@ -38,7 +38,7 @@ public sealed class RunnerBridge(IAppPaths paths, string appVersion, TimeProvide
     {
         if (SocketPathProblem(paths.RuntimeDirectory) is not null)
             return new BridgeConnection(BridgeConnectStatus.NotRunning, Message: "No daemon is running.");
-        (BridgeConnection connection, _) = await OpenAsync(paths.RuntimeDirectory, timeout, false,
+        (BridgeConnection connection, _) = await OpenAsync(paths.RuntimeDirectory, timeout,
             (stream, token) => BridgeClientSource.ConnectAsync(stream, appVersion, time, token), cancellationToken);
         return connection;
     }
@@ -50,7 +50,7 @@ public sealed class RunnerBridge(IAppPaths paths, string appVersion, TimeProvide
         foreach (string directory in RelayDirectories())
         {
             if (SocketPathProblem(directory) is not null) continue;
-            (connection, daemon) = await OpenAsync(directory, TimeSpan.FromSeconds(5), true, (_, _) => Task.FromResult(new BridgeConnection(BridgeConnectStatus.Connected)), cancellationToken);
+            (connection, daemon) = await OpenAsync(directory, TimeSpan.FromSeconds(5), (_, _) => Task.FromResult(new BridgeConnection(BridgeConnectStatus.Connected)), cancellationToken);
             if (connection.Status != BridgeConnectStatus.NotRunning) break;
         }
         string greeting = System.Text.Json.JsonSerializer.Serialize(new RelayGreeting(connection.Status, appVersion, connection.Message), WireJsonContext.Default.RelayGreeting);
@@ -96,7 +96,7 @@ public sealed class RunnerBridge(IAppPaths paths, string appVersion, TimeProvide
     }
 
     /// <summary>Connects and maps every way in which that can fail to a status.</summary>
-    private async Task<(BridgeConnection Connection, Stream? Stream)> OpenAsync(string runtimeDirectory, TimeSpan timeout, bool anyElevation,
+    private async Task<(BridgeConnection Connection, Stream? Stream)> OpenAsync(string runtimeDirectory, TimeSpan timeout,
         Func<Stream, CancellationToken, Task<BridgeConnection>> greet, CancellationToken cancellationToken)
     {
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -109,7 +109,7 @@ public sealed class RunnerBridge(IAppPaths paths, string appVersion, TimeProvide
                     !await WaitForPipeAsync(() => BridgeTransport.PipeExists(paths.DataDirectory), time, cancellationToken, timer.Token))
                     return (new(BridgeConnectStatus.NotRunning, Message: "No daemon is running."), null);
             }
-            Stream stream = await BridgeTransport.ConnectAsync(paths.DataDirectory, runtimeDirectory, timer.Token, anyElevation);
+            Stream stream = await BridgeTransport.ConnectAsync(paths.DataDirectory, runtimeDirectory, timer.Token);
             return (await greet(stream, timer.Token), stream);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
