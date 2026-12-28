@@ -61,6 +61,18 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+It includes Wcwidth (https://github.com/spectreconsole/wcwidth), under the same
+license:
+
+Copyright Patrik Svensson. Phil Scott
+Copyright (c) 2014 Jeff Quast <contact@jeffquast.com>
+
+Markus Kuhn -- 2007-05-26 (Unicode 5.0)
+
+Permission to use, copy, modify, and distribute this software
+for any purpose and without fee is hereby granted. The author
+disclaims all warranties with regard to this software.
+
 ===============================================================================
 ModelContextProtocol.Core
 ===============================================================================
