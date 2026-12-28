@@ -2,7 +2,7 @@
 
 BuildPane publishes self-contained, single-file binaries for Windows x64 and ARM64, Linux x64 and ARM64, and macOS ARM64 and x64. They do not require .NET 11. The .NET global tool is available from [NuGet.org](https://www.nuget.org/packages/BuildPane); installing it requires the .NET 11 SDK.
 
-Download a binary and `SHA256SUMS` from [GitHub Releases](https://github.com/swigerb/BuildPane/releases), verify the archive, and extract it. The executable is `buildpane.exe` on Windows or `buildpane` on Linux/macOS, at the archive root beside `LICENSE`; do not look in a nested directory. The Unix archives preserve the executable bit. Put the binary in a directory on `PATH`.
+Download a binary and `SHA256SUMS` from [GitHub Releases](https://github.com/swigerb/BuildPane/releases), verify the archive, and extract it. The executable is `buildpane.exe` on Windows or `buildpane` on Linux/macOS, at the archive root beside `LICENSE` and `THIRD-PARTY-NOTICES.txt`; do not look in a nested directory. The Unix archives preserve the executable bit. Put the binary in a directory on `PATH`.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
@@ -73,7 +73,7 @@ Before submission, validate the files with `winget validate --manifest <director
 
 ## Homebrew
 
-The release also attaches `buildpane.rb`. This is a formula, not a cask: it selects macOS or Linux, x64 or ARM64, and installs the unsigned executable and license without .NET. The owner can create a tap, for example `swigerb/homebrew-tap`, place the formula at `Formula/buildpane.rb`, and commit it there. The repository does not create or publish a tap. The command `brew install swigerb/tap/buildpane` will work only after the owner publishes that tap; do not rely on it yet. Homebrew may ask users to run `brew trust swigerb/tap/buildpane` first.
+The release also attaches `buildpane.rb`. This is a formula, not a cask: it selects macOS or Linux, x64 or ARM64, and installs the unsigned executable, license and third-party notices without .NET. The owner can create a tap, for example `swigerb/homebrew-tap`, place the formula at `Formula/buildpane.rb`, and commit it there. The repository does not create or publish a tap. The command `brew install swigerb/tap/buildpane` will work only after the owner publishes that tap; do not rely on it yet. Homebrew may ask users to run `brew trust swigerb/tap/buildpane` first.
 
 Homebrew accepts formulae only from a tap, not from a file path. To check a downloaded formula before publishing it, copy it into a local tap:
 

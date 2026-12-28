@@ -191,7 +191,7 @@ If the file is invalid or missing, the problem is logged once and the current ru
 
 `runner remove` first checks that it can get a removal token. It then sets `removing` on the runner and waits for its lock, which the supervisor releases when the listener has exited, before it unregisters and deletes anything. If unregistering fails or the command is interrupted, it clears `removing` and the supervisor starts the runner again. If the command is killed, `removing` stays set, so the runner is not started; the supervisor logs this at its next start, and running `runner remove` again finishes the removal. `runner list` shows such a runner as `Removing`.
 
-Changes are not followed while the supervising process itself is stopping: `runner remove --force` then waits for the drain, and `buildpane stop --force` cancels the jobs.
+Changes are not followed while the supervising process itself is stopping: a runner resumed meanwhile starts the next time, `runner remove --force` waits for the drain, and `buildpane stop --force` cancels the jobs.
 
 ### Ephemeral runners
 

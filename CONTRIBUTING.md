@@ -44,6 +44,10 @@ dotnet test --project tests/BuildPane.Tests --configuration Release --filter-cla
 
 To release, push a SemVer tag beginning with `v` (for example, `v0.1.0` or `v0.1.0-rc.1`) from `main`. [`release.yml`](.github/workflows/release.yml) validates the tag, builds and checks the assets, creates the GitHub Release, and publishes to NuGet last when configured. Versions with a hyphen are GitHub prereleases. Pull-request and manual rehearsals do not publish; they use `0.0.0-rehearsal.<run number>`.
 
+### Dependencies
+
+Every package that ships with BuildPane needs its name and license in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt); a test checks the names. Self-contained builds append the notices of the .NET runtime themselves.
+
 ## Repository layout
 
 | Path | Contains |
@@ -64,6 +68,6 @@ Keep changes focused and add or update tests for changed behavior. Run the Relea
 
 ## Release rehearsal
 
-The Release workflow runs a rehearsal on pull requests that change the workflow, its release scripts, packaging files, .NET project or shared build files, the SDK/feed/solution configuration, or `LICENSE`. It can also be started manually from GitHub Actions. It builds and tests the solution, packs and installs the tool on Windows, Linux and macOS, and runs all six archived binaries on their native operating systems and architectures. It generates checksums, verifies the complete artifact set on all three systems and uploads rehearsal artifacts, but never creates a GitHub Release or publishes to NuGet. Rehearsals use `0.0.0-rehearsal.<run number>` as the package version. New pushes to the same pull request cancel older CI and rehearsal runs; runs on `main` and tags are never canceled by newer runs.
+The Release workflow runs a rehearsal on pull requests that change the workflow, its release scripts, packaging files, .NET project or shared build files, the SDK/feed/solution configuration, `LICENSE` or `THIRD-PARTY-NOTICES.txt`. It can also be started manually from GitHub Actions. It builds and tests the solution, packs and installs the tool on Windows, Linux and macOS, and runs all six archived binaries on their native operating systems and architectures. It generates checksums, verifies the complete artifact set on all three systems and uploads rehearsal artifacts, but never creates a GitHub Release or publishes to NuGet. Rehearsals use `0.0.0-rehearsal.<run number>` as the package version. New pushes to the same pull request cancel older CI and rehearsal runs; runs on `main` and tags are never canceled by newer runs.
 
 To release, push a SemVer tag on `main` (for example, `v1.2.3` or `v1.2.3-rc.1`). The workflow publishes a GitHub Release with generated notes and verifies its assets afterward, before optionally publishing to NuGet. Set the repository variable `NUGET_USER` to the NuGet.org profile name and configure a NuGet.org trusted publishing policy for repository `swigerb/BuildPane` and workflow `release.yml`. An unset variable skips NuGet with a warning; it does not block the GitHub Release. When configured, the workflow verifies that the exact published package is available from NuGet.org.
