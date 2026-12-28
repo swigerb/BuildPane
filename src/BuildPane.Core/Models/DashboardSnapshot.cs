@@ -35,6 +35,18 @@ public sealed record DashboardSnapshot
     /// </summary>
     public string? LatestRunnerVersion { get; init; }
 
+    /// <summary>How long the versions of paused and stopped runners are supported, where GitHub says so.</summary>
+    public IReadOnlyList<RunnerSupport> RunnerSupport { get; init; } = [];
+
+    /// <summary>What to do about paused and stopped runners that are or soon will be too old.</summary>
+    public IEnumerable<(string RunnerId, string Text)> SupportWarnings()
+    {
+        foreach (RunnerSupport support in RunnerSupport)
+            // Without supervision nothing is known about a runner, because it is stopped.
+            if (Models.RunnerSupport.Applies(Runners.FirstOrDefault(runner => runner.RunnerId == support.RunnerId)?.Status ?? RunnerStatus.Stopped) && support.Warning(CapturedAt) is { } text)
+                yield return (support.RunnerId, text);
+    }
+
     /// <summary>What the daemon sends desktop notifications for, so that dashboards don't repeat them. Null when it sends none.</summary>
     public NotificationSettings? DesktopNotifications { get; init; }
 

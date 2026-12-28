@@ -50,6 +50,7 @@ public sealed record BuildPaneSettings
     public int HistoryRetentionDays { get; init; } = 365;
 
     public MinuteMultipliers MinuteMultipliers { get; init; } = new();
+    public MinutePrices MinutePrices { get; init; } = new();
 
     /// <summary>
     /// More repositories to list builds for, besides those of configured runners: <c>owner/repo</c>, or
@@ -58,6 +59,7 @@ public sealed record BuildPaneSettings
     public IReadOnlyList<string> Repositories { get; init; } = [];
 
     public AlertSettings Alerts { get; init; } = new();
+    public ColorTheme Theme { get; init; }
 }
 
 /// <summary>Cost of a minute relative to a 2-core Linux x64 hosted runner. The defaults are round numbers; GitHub's
@@ -67,4 +69,26 @@ public sealed record MinuteMultipliers
     public decimal Linux { get; init; } = 1m;
     public decimal Windows { get; init; } = 2m;
     public decimal MacOS { get; init; } = 10m;
+}
+
+/// <summary>US dollars for a minute on GitHub's standard runners. A price that is not set follows <see cref="Published"/>,
+/// so a saved configuration does not keep outdated defaults.</summary>
+public sealed record MinutePrices
+{
+    /// <summary>GitHub's prices for private repositories as of 2026-12-25:
+    /// https://docs.github.com/en/billing/reference/actions-runner-pricing</summary>
+    public static MinutePrices Published { get; } = new() { Linux = 0.006m, LinuxArm = 0.005m, Windows = 0.010m, WindowsArm = 0.010m, MacOS = 0.062m };
+
+    public decimal? Linux { get; init; }
+    public decimal? LinuxArm { get; init; }
+    public decimal? Windows { get; init; }
+    public decimal? WindowsArm { get; init; }
+    public decimal? MacOS { get; init; }
+
+    /// <summary>These prices, with the published ones where nothing is set.</summary>
+    public MinutePrices Effective() => new()
+    {
+        Linux = Linux ?? Published.Linux, LinuxArm = LinuxArm ?? Published.LinuxArm, Windows = Windows ?? Published.Windows,
+        WindowsArm = WindowsArm ?? Published.WindowsArm, MacOS = MacOS ?? Published.MacOS,
+    };
 }

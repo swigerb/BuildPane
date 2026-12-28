@@ -84,11 +84,12 @@ internal static class JsonOutput
         return json;
     }
 
-    /// <param name="multipliers">Null when the configuration could not be read.</param>
-    internal static JsonObject Statistics(RunHistorySummary summary, MinuteMultipliers? multipliers)
+    /// <param name="settings">Null when the configuration could not be read.</param>
+    internal static JsonObject Statistics(RunHistorySummary summary, BuildPaneSettings? settings)
     {
         JsonObject json = JsonSerializer.SerializeToNode(summary, CliJsonContext.Default.RunHistorySummary)!.AsObject();
-        json["minuteMultipliers"] = multipliers is null ? null : JsonSerializer.SerializeToNode(multipliers, CliJsonContext.Default.MinuteMultipliers);
+        json["minuteMultipliers"] = settings is null ? null : JsonSerializer.SerializeToNode(settings.MinuteMultipliers, CliJsonContext.Default.MinuteMultipliers);
+        json["minutePrices"] = settings is null ? null : JsonSerializer.SerializeToNode(settings.MinutePrices.Effective(), CliJsonContext.Default.MinutePrices);
         return json;
     }
 }
@@ -101,6 +102,7 @@ internal static class JsonOutput
 [JsonSerializable(typeof(IReadOnlyList<JobExecution>))]
 [JsonSerializable(typeof(RunHistorySummary))]
 [JsonSerializable(typeof(MinuteMultipliers))]
+[JsonSerializable(typeof(MinutePrices))]
 [JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(JsonArray))]
 [JsonSerializable(typeof(CommandMessage))]

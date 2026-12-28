@@ -3,7 +3,7 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Runner.Supervision;
 
-public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers multipliers, SupervisorServices services) : IRunnerSupervisor
+public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers multipliers, SupervisorServices services, MinutePrices? prices = null) : IRunnerSupervisor
 {
     // Longer than for a stop: a killed listener leaves its session open on GitHub, which can block the next start.
     private static readonly TimeSpan CancelTimeout = TimeSpan.FromSeconds(60);
@@ -435,7 +435,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 (result == JobResult.Canceled ? job.Steps.FirstOrDefault(step => step.Status == StepStatus.Canceled)?.Name : null),
                 LogExcerpt = capture?.Excerpt(services.Redactor) ?? "No job output was captured." };
         }
-        job = job with { Saved = services.Minutes.Estimate(job, multipliers) };
+        job = job with { Saved = services.Minutes.Estimate(job, multipliers, prices ?? new()) };
         if (capture is not null) capture.Job = job;
         state = state with { CurrentJob = null, LastJob = job };
         jobFinished = true;
@@ -515,7 +515,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                     if (jobCapture.Job is not JobExecution job) return;
                     // Late diagnostics may have added lines or masks since the job completed.
                     job = job with { Visibility = visibility, LogExcerpt = job.LogExcerpt is null ? null : jobCapture.Excerpt(services.Redactor) };
-                    job = job with { Saved = services.Minutes.Estimate(job, multipliers) };
+                    job = job with { Saved = services.Minutes.Estimate(job, multipliers, prices ?? new()) };
                     jobCapture.Job = job;
                     if (state.LastJob?.Id == id) state = state with { LastJob = job };
                     QueueSave(job);

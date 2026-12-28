@@ -46,6 +46,14 @@ public interface IGitHubClient
         long runnerId,
         CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<string>?>(null);
 
+    /// <summary>Until when GitHub gives jobs to a runner version, or null when it cannot be asked. Needs admin access to the target.</summary>
+    Task<RunnerVersionSupport?> GetRunnerVersionSupportAsync(
+        RunnerScope scope,
+        string target,
+        string gitHubUrl,
+        string version,
+        CancellationToken cancellationToken = default) => Task.FromResult<RunnerVersionSupport?>(null);
+
     /// <summary>Gets public release metadata through signed-in gh, or returns null when gh is unavailable.</summary>
     Task<string?> GetLatestRunnerReleaseAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
 }

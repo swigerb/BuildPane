@@ -7,7 +7,7 @@ namespace BuildPane.Cli.Dashboard.Panes;
 internal static class HeaderPane
 {
     public static int Height(DashboardSnapshot snapshot, int width, string? notice = null) =>
-        notice is not null || snapshot.Alerts.Count > 0 || width < 100 && HasUpdate(snapshot) ? 3 : 2;
+        notice is not null || snapshot.Alerts.Count > 0 || snapshot.SupportWarnings().Any() || width < 100 && HasUpdate(snapshot) ? 3 : 2;
 
     private static bool HasUpdate(DashboardSnapshot snapshot) =>
         snapshot.Runners.Any(runner => RunnerVersion.IsOutdated(runner.RunnerVersion, snapshot.LatestRunnerVersion) == true);
@@ -30,12 +30,15 @@ internal static class HeaderPane
         string state = draining > 0 && building == draining ? "· Draining" : building > 0 ? "⚙ Building" : recycling > 0 ? "↻ Recycling"
             : listening > 0 ? "● Listening" : offline > 0 ? "✖ Offline" : transition is not null ? $"· {transition}" : paused > 0 ? "‖ Paused" : snapshot.Runners.Count == 0 ? "No runners" : "Runners active";
         Color color = building > 0 ? Color.Yellow : recycling > 0 ? Color.Cyan1
-            : listening > 0 ? Color.Green : offline > 0 ? Color.Red : Color.Grey;
+            : listening > 0 ? Color.Lime : offline > 0 ? Color.Red : Color.Grey;
         string modeText = mode == DashboardMode.Attached ? "Attached to Daemon" : "Local";
         string runtime = Display.Duration(snapshot.Totals.TotalDuration);
         string saved = decimal.Round(snapshot.Totals.LinuxEquivalentMinutesSaved, 0, MidpointRounding.AwayFromZero)
-            .ToString("0", System.Globalization.CultureInfo.InvariantCulture);
-        string stats = width < 75 ? $"{saved} min" : $"Runtime {runtime} | {saved} min saved";
+            .ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min";
+        // Dollars alone would hide older runs, which have only minutes.
+        string shortest = snapshot.Totals is { DollarsSaved: not null, UnpricedRuns: 0 } ? Display.Dollars(snapshot.Totals.DollarsSaved) : saved;
+        if (snapshot.Totals.DollarsSaved is { } dollars) saved += ", " + Display.Dollars(dollars);
+        string stats = width < 75 ? shortest : $"Runtime {runtime} | {saved} saved";
         var branding = new List<Fragment> { new(" BuildPane", Color.Cyan1, true) };
         if (width >= 50)
         {
@@ -48,7 +51,8 @@ internal static class HeaderPane
         int brandingWidth = branding.Sum(fragment => new Segment(fragment.Text).CellCount());
         if (width >= 60)
         {
-            if (brandingWidth + stats.Length + 1 > width) stats = $"{saved} min";
+            if (brandingWidth + stats.Length + 1 > width) stats = $"{saved} saved";
+            if (brandingWidth + stats.Length + 1 > width) stats = shortest;
             if (brandingWidth + stats.Length + 1 <= width) branding.Add(new Fragment(stats, Color.White, Right: true));
         }
         string summary = $" Runners: {snapshot.Runners.Count}  |  ";
@@ -91,14 +95,16 @@ internal static class HeaderPane
         return new PaneContent("", lines, height, false);
     }
 
-    /// <summary>One alert at a time, five seconds each.</summary>
+    /// <summary>One alert or warning at a time, five seconds each.</summary>
     private static string? Alert(DashboardSnapshot snapshot, int width)
     {
-        int count = snapshot.Alerts.Count;
+        string[] warnings = [.. snapshot.SupportWarnings().Select(warning => warning.Text)];
+        int count = snapshot.Alerts.Count + warnings.Length;
         if (count == 0) return null;
         int index = (int)(snapshot.CapturedAt.ToUnixTimeSeconds() / 5 % count);
         string position = count == 1 ? "! " : $"! {index + 1}/{count} ";
-        return position + Display.Alert(snapshot.Alerts[index], Math.Max(0, width - position.Length));
+        int room = Math.Max(0, width - position.Length);
+        return position + (index < snapshot.Alerts.Count ? Display.Alert(snapshot.Alerts[index], room) : PaneContent.Shorten(warnings[index - snapshot.Alerts.Count], room));
     }
 
     private static string Counts(int listening, int building, int draining, int recycling, int offline, int paused, int transitional, string? transition, bool compact, bool empty)

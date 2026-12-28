@@ -114,4 +114,8 @@ public sealed record JobStep(
 /// <summary>What a job would have used on a GitHub-hosted runner.</summary>
 /// <param name="BillableMinutes">Duration rounded up to a whole minute; 0 when nothing would have been billed.</param>
 /// <param name="LinuxEquivalentMinutes"><paramref name="BillableMinutes"/> times the operating system multiplier.</param>
-public sealed record MinutesEstimate(int BillableMinutes, decimal LinuxEquivalentMinutes);
+public sealed record MinutesEstimate(int BillableMinutes, decimal LinuxEquivalentMinutes)
+{
+    /// <summary>US dollars at the prices of that time. Null for runs from before prices were recorded.</summary>
+    public decimal? Dollars { get; init; }
+}

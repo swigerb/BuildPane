@@ -24,7 +24,9 @@ internal static class LogPane
             {
                 LogSeverity.Error => "[ERR]",
                 LogSeverity.Warning => "[WARN]",
-                _ => entry.Source == LogSource.Step ? "[step]" : "",
+                _ when entry.Source == LogSource.Step => "[step]",
+                LogSeverity.Notice => "[note]",
+                _ => "",
             }).PadRight(6) + " ";
             lines.Add(new(new Fragment($" {entry.Timestamp:HH:mm:ss} ", Color.Grey),
                 new Fragment(marker, Color.Grey), new Fragment(entry.Text, color)));
@@ -38,6 +40,6 @@ internal static class LogPane
             new Fragment(width < 75 ? "Live Output" : "Live Output & Diagnostics", Color.Cyan1, true),
             new Fragment($" {scope}", Color.Cyan1),
             new Fragment(view.WarningsOnly ? " [WARN/ERR]" : " [ALL]", Color.Grey),
-            new Fragment(position, view.Paused ? Color.Yellow : Color.Green)));
+            new Fragment(position, view.Paused ? Color.Yellow : Color.Lime)));
     }
 }

@@ -16,10 +16,13 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly JobWatch? watch;
     private readonly JobProcesses? jobProcesses;
     private readonly RunnerReleaseCache? releaseCache;
+    private readonly RunnerSupportReader? support;
     private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DashboardSnapshot current;
     private Task? loop;
     private Task? releaseLoop;
+    private Task? supportLoop;
+    internal static readonly TimeSpan SupportInterval = TimeSpan.FromMinutes(1);
     private readonly CancellationTokenSource cancellation = new();
     private CancellationTokenSource? linked;
     private int started;
@@ -30,27 +33,27 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly object snapshotGate = new();
     private TaskCompletionSource<DashboardCommandResult>? drain;
     private TaskCompletionSource<DashboardCommandResult>? force;
-    private readonly Dictionary<string, string> backgroundErrors = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> backgroundErrors = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, (string Repository, string Workflow, string Key, TimeSpan? Average)> jobAverages = [];
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null)
-        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes, jobProcesses) { }
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null)
+        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes, jobProcesses, support) { }
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses)
-        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes, jobProcesses) { }
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support)
+        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes, jobProcesses, support) { }
 
     public static LocalDashboardSource FromConfigStore(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null)
-        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes, jobProcesses);
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null)
+        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes, jobProcesses, support);
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig? config, IConfigStore? configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses)
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support)
     {
         this.fleet = fleet; this.metrics = metrics; this.history = history; this.log = log;
         this.config = config; this.configStore = configStore; this.time = time;
-        this.jobProcesses = jobProcesses;
+        this.jobProcesses = jobProcesses; this.support = support;
         watch = processes is null ? null : new(processes);
         if (downloader is not null && paths is not null) releaseCache = new(downloader, paths, time);
         current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
@@ -84,6 +87,31 @@ public sealed class LocalDashboardSource : IDashboardSource
         if (releaseCache is not null)
             releaseLoop = Task.Run(() => releaseCache.MonitorAsync(version => UpdateSnapshot(snapshot => snapshot with { LatestRunnerVersion = version }), linked.Token,
                 error => BackgroundError("release", "Runner release monitor unavailable", error)), CancellationToken.None);
+        if (support is not null) supportLoop = Task.Run(() => MonitorSupportAsync(support, settings, linked.Token), CancellationToken.None);
+    }
+
+    /// <summary>GitHub is asked once a day. The short interval notices runners that were paused, updated or added.</summary>
+    private async Task MonitorSupportAsync(RunnerSupportReader support, BuildPaneConfig config, CancellationToken token)
+    {
+        using PeriodicTimer timer = new(SupportInterval, time);
+        try
+        {
+            do
+            {
+                try
+                {
+                    if (configStore is not null) config = await configStore.LoadAsync(token);
+                    HashSet<string> stopped = [.. fleet.States.Where(state => RunnerSupport.Applies(state.Status)).Select(state => state.RunnerId)];
+                    IReadOnlyList<RunnerSupport> found = await support.ReadAsync(config.Runners.Where(runner => stopped.Contains(runner.Id)), token);
+                    UpdateSnapshot(snapshot => snapshot with { RunnerSupport = found });
+                    BackgroundRecovered("support");
+                }
+                catch (ConfigException) { }
+                catch (Exception e) when (e is not OutOfMemoryException && !(e is OperationCanceledException && token.IsCancellationRequested)) { BackgroundError("support", "Runner version check unavailable", e); }
+            }
+            while (await timer.WaitForNextTickAsync(token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     public IAsyncEnumerable<LogEntry> ReadLogsAsync(CancellationToken cancellationToken = default) => log.SubscribeAsync(cancellationToken);
@@ -176,6 +204,7 @@ public sealed class LocalDashboardSource : IDashboardSource
         await cancellation.CancelAsync();
         if (loop is not null) await loop;
         if (releaseLoop is not null) await releaseLoop;
+        if (supportLoop is not null) await supportLoop;
         linked?.Dispose();
         cancellation.Dispose();
     }
@@ -266,5 +295,5 @@ public sealed class LocalDashboardSource : IDashboardSource
         log.Publish(null, LogSource.BuildPane, LogSeverity.Error, message);
     }
 
-    private void BackgroundRecovered(string key) => backgroundErrors.Remove(key);
+    private void BackgroundRecovered(string key) => backgroundErrors.TryRemove(key, out _);
 }

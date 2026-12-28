@@ -183,6 +183,28 @@ public sealed class DashboardTests
     }
 
     [Theory]
+    [InlineData(10, 4)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void A_paused_runner_that_becomes_too_old_is_in_the_header_and_on_its_details(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState paused = snapshot.Runners[0] with { Status = RunnerStatus.Paused, CurrentJob = null };
+        snapshot = snapshot with { Runners = [paused, .. snapshot.Runners.Skip(1)], Alerts = [], RunnerSupport = [new(paused.RunnerId, "2.329.0", Now.AddDays(2))] };
+        foreach (DashboardTab tab in new[] { DashboardTab.Overview, DashboardTab.Runners })
+        {
+            var view = new DashboardViewState();
+            view.SelectTab(tab);
+            string[] lines = Frame(snapshot, view, width, height).Split('\n');
+            Assert.All(lines, line => Assert.True(new Segment(line).CellCount() <= width));
+            if (width < 80) continue;
+            Assert.Contains($"Run 'buildpane runner update {paused.RunnerId}' before", lines[2]);
+            if (tab == DashboardTab.Runners) Assert.Equal(2, lines.Count(line => line.Contains("buildpane runner update", StringComparison.Ordinal)));
+            Assert.DoesNotContain("runner update", Frame(snapshot with { RunnerSupport = [new(paused.RunnerId, "2.329.0", Now.AddDays(8))] }, view, width, height));
+        }
+    }
+
+    [Theory]
     [InlineData(60, 20)]
     [InlineData(80, 24)]
     [InlineData(160, 45)]
@@ -294,7 +316,34 @@ public sealed class DashboardTests
     }
 
     [Theory]
-    [InlineData(69.9, "Green")]
+    [InlineData(60, 20)]
+    [InlineData(80, 24)]
+    [InlineData(160, 45)]
+    public void Header_and_history_show_dollars_without_hiding_runs_that_have_no_price(int width, int height)
+    {
+        DashboardSnapshot snapshot = Snapshot("history");
+        RunHistorySummary totals = new() { TotalRuns = 4, Succeeded = 4, BillableMinutesSaved = 30, LinuxEquivalentMinutesSaved = 60, DollarsSaved = 12.345m };
+        var view = new DashboardViewState();
+        string header = Header(totals);
+        Assert.Contains(width == 60 ? "$12.35" : "60 min, $12.35 saved", header);
+        // Dollars alone would look like everything.
+        header = Header(totals with { UnpricedRuns = 3 });
+        Assert.Contains(width == 60 ? "60 min" : "60 min, $12.35 saved", header);
+        header = Header(totals with { DollarsSaved = null, UnpricedRuns = 4 });
+        Assert.Contains("60 min", header);
+        Assert.DoesNotContain("$", header);
+        view.ToggleHistory();
+        Assert.Contains("60 min, $12.35", Frame(snapshot with { Totals = totals }, view, width, height));
+        string output = Frame(snapshot with { Totals = totals with { DollarsSaved = null, UnpricedRuns = 4 } }, view, width, height);
+        Assert.Contains("60 min, --", output);
+        Assert.Contains("4 older without a price", output);
+        Assert.All(output.Split('\n'), line => Assert.True(new Segment(line).CellCount() <= width));
+
+        string Header(RunHistorySummary value) => Frame(snapshot with { Totals = value }, view, width, height).Split('\n')[0];
+    }
+
+    [Theory]
+    [InlineData(69.9, "Lime")]
     [InlineData(70, "Yellow")]
     [InlineData(89.9, "Yellow")]
     [InlineData(90, "Red")]

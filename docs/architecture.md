@@ -116,6 +116,8 @@ BuildPane starts `bin/Runner.Listener run` directly, not `run.cmd` or `run.sh`. 
 | 7 | Version too old | `Faulted`, suggesting `buildpane runner update` |
 | other | Crash | `BackingOff` |
 
+A runner that is paused or stopped cannot update itself, so BuildPane warns before code 7 happens. `RunnerSupportReader` reads the version from `Runner.Listener.dll` and asks GitHub when that version stops getting jobs (`GET /repos/{owner}/{repo}/actions/runners/deprecations/{version}`, or the same below `/orgs/{org}`), at most once a day for each version, or once an hour while it gets no answer. Answers are kept in `state/runner-support.json`. The process that supervises puts the dates of paused and stopped runners in `DashboardSnapshot.RunnerSupport`; from 7 days before the date, the dashboard, `status` and `doctor` show a warning. Without an answer nothing is shown.
+
 Code 7 is only reported when `ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1`, which BuildPane sets. Exit code 0 from a persistent runner without a requested stop is a crash, unless the registration is gone. Backoff starts at 1 second, doubles up to 5 minutes with jitter, and resets after 5 minutes of healthy connection.
 
 A deleted registration is recognized by its message, because the exit code depends on when the runner notices:
@@ -323,6 +325,7 @@ An unknown enum value cannot be ignored: it makes the whole frame unreadable. `h
 ```text
 billable minutes         = duration rounded up to a whole minute, per job
 Linux-equivalent minutes = billable minutes × multiplier for this operating system
+dollars                  = billable minutes × price for this operating system and processor
 ```
 
 | | Multiplier |
@@ -335,6 +338,16 @@ GitHub rounds each job up. The multipliers weigh the operating systems relative 
 
 Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in every `config.json`. A file with exactly this pair is read as 2 and 10, and saved that way on the next change; any other values are kept. To use the price ratios, enter 1.667 and 10.333. Runs recorded before the change keep the minutes calculated then, so totals can mix both.
 
+The dollar amount uses [GitHub's prices](https://docs.github.com/en/billing/reference/actions-runner-pricing) for standard runners in private repositories, as of 2026-12-25:
+
+| | x64 | Arm |
+| --- | --- | --- |
+| Linux | $0.006 | $0.005 |
+| Windows | $0.010 | $0.010 |
+| macOS | $0.062 | $0.062 |
+
+`settings.minutePrices` changes them (`linux`, `linuxArm`, `windows`, `windowsArm`, `macOS`). A price that is not set stays unset in the file, so it follows the defaults of a later version. The amount is stored with each run and is the price before the usage that a GitHub plan includes. Runs from before prices were recorded keep their minutes and count in `unpricedRuns`; nothing gives them a price later. `dollarsSaved` is `null` when no run that would have been billed has a price. Amounts are added up unrounded.
+
 ## History database
 
 `history.db` is a SQLite database whose `PRAGMA user_version` is the schema version. A newer version than the application knows is refused. Upgrades run in one transaction that takes the write lock first, so they apply completely or not at all, and processes that start together do not repeat them.
@@ -344,6 +357,7 @@ Earlier versions used 1.67 for Windows and 10.33 for macOS and saved them in eve
 | 1 | runs |
 | 2 | failing step, run URL and log excerpt; index on the run ID |
 | 3 | steps, in a table of their own |
+| 4 | dollars saved |
 
 A job is saved several times as its metadata arrives. The columns of version 2 and the steps keep their value when a later save has none. The excerpt holds at most 40 lines and 16 KiB, is redacted before it is saved, and is read only on request, because lists, summaries and snapshots do not need it.
 
@@ -352,6 +366,8 @@ Steps are saved with the job: number, name, result, start and end. Names are red
 Non-successful jobs keep the failing step when known, the run URL and an excerpt favoring errors and warnings. `buildpane logs <run-id>` shows all matching jobs; `buildpane logs --last-failed` shows the latest failed job. `buildpane rerun <run-id>` and the dashboard's `X` action rerun failed jobs with `gh run rerun --failed`; the dashboard asks for confirmation. `gh` must be installed and authenticated. History follows `settings.historyRetentionDays` (default `365`; `0` keeps it forever).
 
 The dashboard is organized into tabs, listed in `DashboardTabs`: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them and number keys jump to one. Each tab keeps its own selection and log scroll position, and leaving a tab cancels a pending confirmation. The bar shortens its names on narrow terminals, never wraps, and disappears when there are too few rows. A tab can show the number of things that need attention; on Runners these are runners that are retrying, unregistered or faulted, or that have a job alert, and on Builds the alerts about queued jobs. The Runners tab has its own selection, which its output pane, `R`, `D` and `C` follow; `Enter` focuses that runner on Overview.
+
+Panes use the colors of the dark theme, which stand for a meaning such as success or a caution. `Palette` replaces them in the finished output with those of `settings.theme`, so a pane never has to know the theme, and a new color needs an entry there. Text has a contrast of at least 4.5 to 1 with its background, or 7 to 1 in the high contrast theme. Color must never be the only difference between two states. `TerminalBackground` asks the terminal for its background color (`OSC 11`) before the dashboard opens, except for the `dark` and `light` themes. The answer arrives as key presses. A second question that every terminal answers ends the wait, which is half a second at most. An answer that comes later, whole or in pieces, is dropped for 10 seconds so that it cannot act as hotkeys, and keys that the user types meanwhile are kept. Commands that only print, such as `stats`, never ask, because reading the answer would take what the user already typed for the shell. Without an answer, `COLORFGBG` decides, and otherwise the background counts as dark.
 
 The Builds tab shows what GitHub reports, not what BuildPane supervises. `BuildsMonitor` polls in the dashboard's own process, attached or local, so the daemon needs no GitHub access for it and the daemon protocol does not carry it. `GitHubBuildsClient` makes every request with `gh api --include`:
 

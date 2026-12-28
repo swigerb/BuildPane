@@ -61,7 +61,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane startup status` | Inspect startup registration and health | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
-Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; errors and other messages go to stderr as JSON, one object per line. `--no-input` makes any command fail instead of asking. [Command line for scripts](https://github.com/swigerb/BuildPane/blob/main/docs/cli.md) lists exit codes, error codes and what each command changes, and `buildpane --skill` prints a guide for AI agents.
+Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard, for example with a screen reader. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; errors and other messages go to stderr as JSON, one object per line. `--no-input` makes any command fail instead of asking. [Command line for scripts](https://github.com/swigerb/BuildPane/blob/main/docs/cli.md) lists exit codes, error codes and what each command changes, and `buildpane --skill` prints a guide for AI agents.
 
 `buildpane history <run-id>` shows the steps of a run's jobs next to their average in up to 20 earlier runs of the same job, and marks the ones that took much longer: at least half as long again, and 10 seconds more. With `--json`, a job without `steps` ran before BuildPane recorded them. The lists in `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns` leave out `steps`. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
 
@@ -100,6 +100,10 @@ BuildPane points out jobs that may need you, in the header, the runner lists, `b
 
 `0` turns an alert off, and a changed setting applies without a restart. The runner passes on output in blocks, so a job that prints very little can look silent; raise `stuckMinutes` if that happens. The last two need a signed-in `gh`. Jobs for GitHub-hosted runners, such as `ubuntu-latest`, are left out; a larger hosted runner with a name of your own cannot be told apart from a self-hosted one.
 
+### Paused runners that become too old
+
+GitHub gives jobs to a runner version only until 63 days after a newer version came out. A runner that listens updates itself, but a paused or stopped one doesn't. From a week before that date, the dashboard, `buildpane status` and `buildpane doctor` name the runner, the date and the command to run: `buildpane runner update <runner>`. BuildPane asks GitHub for the date once a day with `gh`, and shows nothing when GitHub gives none.
+
 ### Dashboard keys
 
 In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
@@ -117,6 +121,23 @@ The active job shows known steps, elapsed time and a historical average when ava
 `doctor` allows up to 15 seconds to measure `_work` and warns if the measurement times out or the folders are missing or unreadable. `status` keeps its fallback scan short.
 
 If `buildpane runner remove <runner>` cannot delete the installation folder, close anything using it and retry. A runner that BuildPane is supervising finishes its job first; `--force` cancels the job. Use `--local-only` to remove local configuration without unregistering from GitHub.
+
+### Colors
+
+The dashboard and the charts of `buildpane stats` follow `settings.theme` in `config.json`:
+
+```json
+{ "settings": { "theme": "light" } }
+```
+
+| Theme | Use |
+| --- | --- |
+| `auto` | The default: `light` when the terminal says that its background is light, otherwise `dark`. `stats` only knows this when the terminal sets `COLORFGBG` |
+| `dark`, `light` | For a dark or a light background, whatever the terminal says |
+| `high-contrast` | Stronger colors, for the background that the terminal reports |
+| `colorblind` | Blue for success and orange for failure instead of green and red, for the background that the terminal reports |
+
+Every status also has a sign or a word, so nothing depends on color. Set the environment variable `NO_COLOR` to turn colors off. A changed theme applies the next time you open the dashboard.
 
 ### Several runners at once
 
@@ -176,6 +197,6 @@ Existing job hooks still run and their nonzero exit codes block jobs by default.
 
 ## History and stats
 
-Press `H` in the dashboard to open the History tab, with recent runs and repository statistics. The header shows wall-clock runtime and estimated minutes saved. `buildpane stats` separates runtime, rounded billable minutes and Linux-equivalent minutes saved overall and per repository; `--json` preserves those fields and includes the configured multipliers (`minuteMultipliers` is `null` when configuration cannot be read). Statistics remain available when configuration is invalid. The defaults are Linux 1x, Windows 2x and macOS 10x, configurable under `settings.minuteMultipliers`. These are estimates; GitHub's published prices give slightly different ratios, and public or skipped jobs count as zero. Visibility is refreshed after five minutes; if a lookup fails, BuildPane retries it and keeps unknown visibility counted as private unless a later lookup confirms it is public.
+Press `H` in the dashboard to open the History tab, with recent runs and repository statistics. The header shows wall-clock runtime and estimated minutes and US dollars saved. `buildpane stats` separates runtime, rounded billable minutes and Linux-equivalent minutes saved overall and per repository; `--json` preserves those fields and includes the configured multipliers (`minuteMultipliers` is `null` when configuration cannot be read). Statistics remain available when configuration is invalid. The defaults are Linux 1x, Windows 2x and macOS 10x, configurable under `settings.minuteMultipliers`. Dollars use GitHub's prices for standard runners as of 2026-12-25; change them under `settings.minutePrices` with `linux`, `linuxArm`, `windows`, `windowsArm` and `macOS`, in dollars per minute, and restart the daemon. Each run keeps the amount calculated when it ran, and older runs without one are counted separately. These are estimates before the usage your plan includes; GitHub's published prices give slightly different ratios, and public or skipped jobs count as zero. Visibility is refreshed after five minutes; if a lookup fails, BuildPane retries it and keeps unknown visibility counted as private unless a later lookup confirms it is public.
 
 ![BuildPane history and statistics view](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-history.svg)

@@ -13,7 +13,7 @@ internal static class JobPane
         int available = Math.Max(0, height - (height >= 3 ? 2 : 1));
         if (runner is null)
         {
-            lines.Add(PaneLine.Text(" Listening for Jobs", Color.Green, true));
+            lines.Add(PaneLine.Text(" Listening for Jobs", Color.Lime, true));
             lines.Add(PaneLine.Text(" No runners configured."));
             lines.Add(PaneLine.Text(" Add a runner with buildpane init."));
         }
@@ -42,7 +42,7 @@ internal static class JobPane
                 int nameBudget = Math.Max(0, contentWidth - fixedWidth - PaneContent.Cells(averageText));
                 string jobName = PaneContent.Shorten(job.JobName, nameBudget);
                 var timing = new List<Fragment> { new(prefix, Color.White, true), new(jobName, Color.White, true),
-                    new(elapsedText, average is { } expected && elapsed > expected + TimeSpan.FromTicks(expected.Ticks / 2) ? Color.Yellow : Color.White, true) };
+                    new(elapsedText, averageText.Length > 0 && average is { } expected && elapsed > expected + TimeSpan.FromTicks(expected.Ticks / 2) ? Color.Yellow : Color.White, true) };
                 if (averageText.Length > 0) timing.Add(new Fragment(averageText, Color.Grey));
                 if (runText.Length > 0)
                 {

@@ -23,6 +23,7 @@ public sealed class StatusCommand(CommandOutput outputService, StatusReader read
                     return new string?[] { runner.Name, runner.Target, state?.Status.ToString() ?? (runner.Paused ? "Paused" : "Stopped"), state?.CurrentJob?.JobName };
                 }));
             foreach (JobAlert alert in snapshot!.Alerts) Output.Line("! " + Display.Alert(alert));
+            foreach ((_, string warning) in snapshot.SupportWarnings()) Output.Line($"! {warning}.");
             if (snapshot.Host is { } host)
                 Output.Table(["CPU", "Memory", "Disk"], [new string?[] { host.CpuPercent is { } cpu ? $"{cpu:0.#}%" : null,
                     host.MemoryUsedBytes is { } used && host.MemoryTotalBytes is { } total

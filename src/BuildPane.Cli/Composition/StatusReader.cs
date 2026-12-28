@@ -2,12 +2,13 @@ using BuildPane.Cli.Commands;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using BuildPane.Runner.Builds;
+using BuildPane.Runner.Distribution;
 
 namespace BuildPane.Cli.Composition;
 
 /// <summary>Reads what <c>buildpane status</c> shows, with or without a daemon.</summary>
 public sealed class StatusReader(IConfigStore config, IRunnerBridge bridge, IHostMetricsProvider metrics, IAppPaths paths, TimeProvider time,
-    IBuildsClient builds, IRunHistoryStore history)
+    IBuildsClient builds, IRunHistoryStore history, RunnerSupportReader? support = null)
 {
     private static readonly TimeSpan QueueTimeout = TimeSpan.FromSeconds(10);
 
@@ -45,8 +46,22 @@ public sealed class StatusReader(IConfigStore config, IRunnerBridge bridge, IHos
             .Select(runner => new RunnerState { RunnerId = runner.Id, Name = runner.Name, Target = runner.Target, Status = RunnerStatus.Paused, ChangedAt = snapshot.CapturedAt, Labels = runner.Labels, Ephemeral = runner.Ephemeral })] };
         (IReadOnlyList<JobAlert> queue, string? problem) = await QueueAlertsAsync(configuration, snapshot.Runners, cancellationToken);
         snapshot = snapshot with { Alerts = [.. snapshot.Alerts, .. queue] };
+        snapshot = snapshot with { RunnerSupport = await SupportAsync(configuration, snapshot, cancellationToken) };
         long? workBytes = CommandHelpers.MeasuredWorkSize(configuration, snapshot) ?? await CommandHelpers.WorkSizeAsync(configuration, cancellationToken);
         return (new StatusOutput(source is not null, configuration.Runners, snapshot, workBytes), source?.Mode, problem);
+    }
+
+    private async Task<IReadOnlyList<RunnerSupport>> SupportAsync(BuildPaneConfig configuration, DashboardSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        if (support is null) return snapshot.RunnerSupport;
+        using var limit = new CancellationTokenSource(QueueTimeout, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
+        try
+        {
+            return await support.ReadAsync(configuration.Runners.Where(runner => runner.Enabled && runner.Removing is null &&
+                RunnerSupport.Applies(snapshot.Runners.FirstOrDefault(state => state.RunnerId == runner.Id)?.Status ?? RunnerStatus.Stopped)), linked.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return snapshot.RunnerSupport; }
     }
 
     /// <summary>Works without <c>gh</c>: then there are no alerts about queued jobs, and nothing to report.</summary>
