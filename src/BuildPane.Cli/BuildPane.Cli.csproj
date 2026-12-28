@@ -52,4 +52,7 @@ $([System.IO.File]::ReadAllText('$(NoticesRuntimeDirectory)/THIRD-PARTY-NOTICES.
     </PropertyGroup>
     <WriteLinesToFile File="$(PublishDir)THIRD-PARTY-NOTICES.txt" Lines="$([MSBuild]::Escape($(NoticesText)))" Overwrite="true" Encoding="UTF-8" />
   </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="agent-guide.md" LogicalName="agent-guide.md" />
+  </ItemGroup>
 </Project>

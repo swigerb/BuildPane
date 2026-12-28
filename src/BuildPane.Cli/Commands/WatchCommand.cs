@@ -7,10 +7,11 @@ using Spectre.Console.Cli;
 namespace BuildPane.Cli.Commands;
 
 public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, IKeyReader keys, TimeProvider time,
-    ShutdownSignals signals, IConfigStore? config = null, IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null) : BuildPaneCommand<WatchSettings>(outputService)
+    ShutdownSignals signals, IConfigStore? config = null, IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null) : BuildPaneCommand<DashboardSettings>(outputService)
 {
-    protected override async Task<int> RunAsync(WatchSettings settings, CancellationToken cancellationToken)
+    protected override async Task<int> RunAsync(DashboardSettings settings, CancellationToken cancellationToken)
     {
+        if (settings.Skill) { Output.Writer.Write(AgentGuide.Text); return 0; }
         var connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (connection.Status == BridgeConnectStatus.Connected)
         {
@@ -19,7 +20,7 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
             return 0;
         }
         if (connection.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
-            throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.");
+            throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.") { Code = ErrorCodes.Daemon };
         using var notice = cancellationToken.Register(() =>
         {
             if (settings.NoTui && !settings.Json)

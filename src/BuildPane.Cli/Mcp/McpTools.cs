@@ -132,7 +132,7 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
         [Description("GitHub workflow run id, called runId in the run history; the latest failed job when omitted.")] long? runId = null,
         CancellationToken cancellationToken = default) => RunAsync(async () =>
     {
-        if (runId is <= 0) throw new BuildPaneException("runId must be a positive GitHub workflow run ID.");
+        if (runId is <= 0) throw new BuildPaneException("runId must be a positive GitHub workflow run ID.") { Code = ErrorCodes.InvalidArgument };
         var jobs = await history.QueryAsync(runId is null
             ? new() { Result = JobResult.Failed, Limit = 1, IncludeExcerpt = true }
             : new() { RunId = runId, Limit = MaxRuns, IncludeExcerpt = true }, cancellationToken);
@@ -154,11 +154,11 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
         return McpContent.Create(redactor, JsonOutput.Statistics(summary, multipliers));
     }, cancellationToken);
 
-    private Task<CallToolResult> PauseRunnerAsync([Description("Runner id.")] string runner, CancellationToken cancellationToken) => ActAsync(() =>
-        RunnerPauseControl.ApplyAsync(config, bridge, time, supervisorLock, runner, true, cancellationToken), cancellationToken);
+    private Task<CallToolResult> PauseRunnerAsync([Description("Runner id.")] string runner, CancellationToken cancellationToken) => ActAsync(async () =>
+        (await RunnerPauseControl.ApplyAsync(config, bridge, time, supervisorLock, runner, true, cancellationToken)).Message!, cancellationToken);
 
-    private Task<CallToolResult> ResumeRunnerAsync([Description("Runner id.")] string runner, CancellationToken cancellationToken) => ActAsync(() =>
-        RunnerPauseControl.ApplyAsync(config, bridge, time, supervisorLock, runner, false, cancellationToken), cancellationToken);
+    private Task<CallToolResult> ResumeRunnerAsync([Description("Runner id.")] string runner, CancellationToken cancellationToken) => ActAsync(async () =>
+        (await RunnerPauseControl.ApplyAsync(config, bridge, time, supervisorLock, runner, false, cancellationToken)).Message!, cancellationToken);
 
     private Task<CallToolResult> RestartRunnerAsync([Description("Runner id.")] string runner, CancellationToken cancellationToken) => ActAsync(async () =>
     {
@@ -183,7 +183,7 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
         CancellationToken cancellationToken) => ActAsync(async () =>
     {
         // Without an id the daemon would cancel whatever runs.
-        if (jobId == Guid.Empty) throw new BuildPaneException("jobId must be the id of a job from get_current_job.");
+        if (jobId == Guid.Empty) throw new BuildPaneException("jobId must be the id of a job from get_current_job.") { Code = ErrorCodes.InvalidArgument };
         await SendAsync(new(DashboardCommandKind.CancelJob, runner, JobId: jobId), cancellationToken);
         return $"Canceling the job on {runner}.";
     }, cancellationToken);
@@ -211,7 +211,7 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
     {
         await using IDashboardSource source = await ConnectAsync(cancellationToken);
         DashboardCommandResult result = await source.SendAsync(command, cancellationToken);
-        if (!result.Accepted) throw new BuildPaneException(result.Message ?? "The daemon did not accept the command.");
+        if (!result.Accepted) throw new BuildPaneException(result.Message ?? "The daemon did not accept the command.") { Code = ErrorCodes.Daemon };
     }
 
     /// <param name="live">Also accept its runners: one that was taken out of the configuration finishes its job first.</param>
@@ -219,14 +219,14 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
     {
         if (runner is null || live?.Runners.Any(state => state.RunnerId == runner) is true) return;
         if (!(await config.LoadAsync(cancellationToken)).Runners.Any(profile => profile.Id == runner))
-            throw new BuildPaneException("Unknown runner. Use an id from list_runners.");
+            throw new BuildPaneException("Unknown runner. Use an id from list_runners.") { Code = ErrorCodes.NotFound };
     }
 
     private async Task<IDashboardSource> ConnectAsync(CancellationToken cancellationToken)
     {
         BridgeConnection connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (connection.Status == BridgeConnectStatus.NotRunning) throw new BuildPaneException(NoDaemon());
-        return connection.Source ?? throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.");
+        return connection.Source ?? throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.") { Code = ErrorCodes.Daemon };
     }
 
     private string NoDaemon() => supervisorLock.IsHeld()
@@ -260,7 +260,7 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
     }
 
     private static int Range(int value, int maximum, string name) =>
-        value < 1 ? throw new BuildPaneException($"{name} must be positive.") : Math.Min(value, maximum);
+        value < 1 ? throw new BuildPaneException($"{name} must be positive.") { Code = ErrorCodes.InvalidArgument } : Math.Min(value, maximum);
 
     private static RunHistoryQuery Query(int limit, string? repository, string? runner, string? result, string? since) => new()
     {
@@ -268,6 +268,6 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
         Repository = repository,
         RunnerId = runner,
         Result = result is null ? null : CommandHelpers.Parse(result, JobResult.Unknown),
-        Since = since is null ? null : DateTimeOffset.TryParse(since, CultureInfo.InvariantCulture, out var date) ? date : throw new BuildPaneException("since must be a date."),
+        Since = since is null ? null : DateTimeOffset.TryParse(since, CultureInfo.InvariantCulture, out var date) ? date : throw new BuildPaneException("since must be a date.") { Code = ErrorCodes.InvalidArgument },
     };
 }

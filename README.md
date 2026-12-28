@@ -42,10 +42,10 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane` / `buildpane watch` | Open the dashboard; attach to a daemon if one is running | Yes (`watch`; the default command also accepts it) |
 | `buildpane init` | Set up a runner interactively | No |
 | `buildpane runner discover` | Find repositories whose workflows use self-hosted runners, and add runners for them | Yes |
-| `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | No |
+| `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | Yes |
 | `buildpane runner import <folder>` | Take over a runner that is already installed and registered | No |
-| `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | No |
-| `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | No |
+| `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | Yes |
+| `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | Yes |
 | `buildpane runner list` | List configured runners | Yes |
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
 | `buildpane stop` | Drain jobs and stop the daemon; `--force` cancels jobs | No |
@@ -55,13 +55,14 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | `buildpane builds` | List recent GitHub Actions runs on any runner; `--active` shows only unfinished ones, `--repository` another repository | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
 | `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts focused on the failure; a run ID shows all matching jobs | Yes |
-| `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | No |
+| `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | Yes |
 | `buildpane mcp` | Serve AI assistants through the Model Context Protocol; see [AI assistants](#ai-assistants) | No |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
-Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; diagnostics go to stderr.
+Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; errors and other messages go to stderr as JSON, one object per line. `--no-input` makes any command fail instead of asking. [Command line for scripts](https://github.com/swigerb/BuildPane/blob/main/docs/cli.md) lists exit codes, error codes and what each command changes, and `buildpane --skill` prints a guide for AI agents.
+
 `buildpane history <run-id>` shows the steps of a run's jobs next to their average in up to 20 earlier runs of the same job, and marks the ones that took much longer: at least half as long again, and 10 seconds more. With `--json`, a job without `steps` ran before BuildPane recorded them. The lists in `history --json`, `logs --json` and `status --json`'s `snapshot.recentRuns` leave out `steps`. `status --json` still includes `currentJob.steps` when a job is active and `lastJob.steps` when a completed job is available, even if either list is empty.
 
 BuildPane can notify you about jobs. All of it is off initially; turn it on under `notifications` in `config.json`, without a restart of the daemon:

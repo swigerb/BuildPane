@@ -4,9 +4,9 @@ using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class StartupDisableCommand(CommandOutput outputService, IStartupManager startup) : BuildPaneCommand<EmptyCommandSettings>(outputService)
+public sealed class StartupDisableCommand(CommandOutput outputService, IStartupManager startup) : BuildPaneCommand<GlobalSettings>(outputService)
 {
-    protected override async Task<int> RunAsync(EmptyCommandSettings settings, CancellationToken cancellationToken)
+    protected override async Task<int> RunAsync(GlobalSettings settings, CancellationToken cancellationToken)
     {
         await startup.DisableAsync(cancellationToken);
         Output.Line("Startup disabled.");

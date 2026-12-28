@@ -3,7 +3,20 @@ using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public class OutputSettings : CommandSettings
+/// <summary>Options that every command has.</summary>
+public class GlobalSettings : CommandSettings
+{
+    [CommandOption("--no-input")]
+    [Description("Never ask; fail and name the option that supplies the answer.")]
+    public bool NoInput { get; init; }
+}
+
+public interface IJsonSettings
+{
+    bool Json { get; }
+}
+
+public class OutputSettings : GlobalSettings, IJsonSettings
 {
     [CommandOption("--json")]
     [Description("Write clean JSON to standard output.")]
@@ -43,6 +56,13 @@ public class WatchSettings : OutputSettings
     public bool Notify { get; init; }
 }
 
+public sealed class DashboardSettings : WatchSettings
+{
+    [CommandOption("--skill")]
+    [Description("Print a short guide for AI agents that use this command line, and exit.")]
+    public bool Skill { get; init; }
+}
+
 public sealed class StartSettings : WatchSettings
 {
     [CommandOption("--watch")]
@@ -50,7 +70,7 @@ public sealed class StartSettings : WatchSettings
     public bool Watch { get; init; }
 }
 
-public sealed class StopSettings : CommandSettings
+public sealed class StopSettings : GlobalSettings
 {
     [CommandOption("--force")]
     [Description("Cancel active jobs instead of draining them.")]
@@ -76,7 +96,7 @@ public sealed class CleanSettings : OutputSettings
     public bool DryRun { get; init; }
 }
 
-public abstract class RegistrationSettings : CommandSettings
+public abstract class RegistrationSettings : GlobalSettings
 {
     [CommandOption("--name")]
     [Description("Runner name.")]
@@ -127,8 +147,12 @@ public abstract class RegistrationSettings : CommandSettings
     public bool TokenStdin { get; init; }
 }
 
-public sealed class AddSettings : RegistrationSettings
+public sealed class AddSettings : RegistrationSettings, IJsonSettings
 {
+    [CommandOption("--json")]
+    [Description("Write clean JSON to standard output.")]
+    public bool Json { get; init; }
+
     [CommandOption("--repo|--repository|--target")]
     [Description("Repository (owner/repo) or organization. Repeat it to add a runner for each one.")]
     public string[] Targets { get; init; } = [];
@@ -160,7 +184,7 @@ public sealed class InitSettings : RegistrationSettings
     public string? Startup { get; init; }
 }
 
-public class RunnerIdSettings : CommandSettings
+public class RunnerIdSettings : OutputSettings
 {
     [CommandArgument(0, "<runner>")]
     [Description("Configured runner id.")]
@@ -226,14 +250,14 @@ public sealed class LogsSettings : OutputSettings
     public bool LastFailed { get; init; }
 }
 
-public sealed class RerunSettings : CommandSettings
+public sealed class RerunSettings : OutputSettings
 {
     [CommandArgument(0, "<run-id>")]
     [Description("GitHub workflow run ID.")]
     public required string RunId { get; init; }
 }
 
-public sealed class StartupEnableSettings : CommandSettings
+public sealed class StartupEnableSettings : GlobalSettings
 {
     [CommandOption("--mode")]
     [Description("interactive or background.")]

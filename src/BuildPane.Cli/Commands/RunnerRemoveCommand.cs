@@ -12,7 +12,8 @@ public sealed class RunnerRemoveCommand(CommandOutput outputService, IRunnerMana
         await manager.RemoveAsync(settings.Runner, token, settings.LocalOnly, settings.Force ? StopMode.CancelJobs : StopMode.Drain,
             () => Output.Line(settings.Force ? $"Stopping {settings.Runner} and canceling its active job."
                 : $"Stopping {settings.Runner}; an active job finishes first. Press Ctrl+C to keep the runner, or use --force to cancel the job."), cancellationToken);
-        Output.Line($"Removed {settings.Runner}.");
+        if (settings.Json) Output.Json(new RunnerActionOutput(settings.Runner, "removed"));
+        else Output.Line($"Removed {settings.Runner}.");
         return 0;
     }
 }

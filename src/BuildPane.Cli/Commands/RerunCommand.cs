@@ -7,7 +7,8 @@ public sealed class RerunCommand(CommandOutput output, RerunService rerun) : Bui
     protected override async Task<int> RunAsync(RerunSettings settings, CancellationToken cancellationToken)
     {
         await rerun.RerunAsync(settings.RunId, cancellationToken);
-        Output.Line("Requested rerun of failed jobs.");
+        if (settings.Json) Output.Json(new RerunOutput(CommandHelpers.RunId(settings.RunId), "requested"));
+        else Output.Line("Requested rerun of failed jobs.");
         return 0;
     }
 }

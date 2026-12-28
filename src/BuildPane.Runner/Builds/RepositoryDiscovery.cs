@@ -57,13 +57,13 @@ public sealed class RepositoryDiscovery(IProcessRunner processes, ISecretRedacto
             result = await processes.RunAsync(new("gh", ["api", "graphql", "--hostname", host, "-f", "query=" + Query, "-F", "first=" + count.ToString(CultureInfo.InvariantCulture),
                 "-f", "path=HEAD:.github/workflows", .. after]), Timeout, cancellationToken);
         }
-        catch (Win32Exception) { throw new BuildPaneException("GitHub CLI (gh) is not installed; get it from https://cli.github.com."); }
+        catch (Win32Exception) { throw new BuildPaneException("GitHub CLI (gh) is not installed; get it from https://cli.github.com.") { Code = ErrorCodes.GitHub }; }
         catch (TimeoutException) { throw new UnavailableException("GitHub did not answer in time."); }
 
         string detail = redactor.Redact(result.StandardError.Trim().Split('\n')[0].Trim());
         // gh exits with 4 when it has no credentials for the host.
         if (result.ExitCode == 4 || detail.Contains("HTTP 401", StringComparison.Ordinal))
-            throw new BuildPaneException($"GitHub CLI (gh) is not signed in to {host}; run gh auth login --hostname {host}.");
+            throw new BuildPaneException($"GitHub CLI (gh) is not signed in to {host}; run gh auth login --hostname {host}.") { Code = ErrorCodes.GitHub };
         try
         {
             using JsonDocument document = JsonDocument.Parse(result.StandardOutput);
@@ -76,8 +76,8 @@ public sealed class RepositoryDiscovery(IProcessRunner processes, ISecretRedacto
             detail = error ?? detail;
         }
         catch (JsonException) { }
-        catch (Exception error) when (error is KeyNotFoundException or InvalidOperationException) { throw new BuildPaneException("GitHub returned an unexpected answer."); }
-        if (detail.Contains("rate limit", StringComparison.OrdinalIgnoreCase)) throw new BuildPaneException("GitHub's request limit is used up. Try again later.");
+        catch (Exception error) when (error is KeyNotFoundException or InvalidOperationException) { throw new BuildPaneException("GitHub returned an unexpected answer.") { Code = ErrorCodes.GitHub }; }
+        if (detail.Contains("rate limit", StringComparison.OrdinalIgnoreCase)) throw new BuildPaneException("GitHub's request limit is used up. Try again later.") { Code = ErrorCodes.GitHub };
         throw new UnavailableException("GitHub could not list the repositories" + (detail.Length == 0 ? "." : ": " + detail));
     }
 

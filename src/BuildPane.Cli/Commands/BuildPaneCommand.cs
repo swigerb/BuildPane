@@ -6,21 +6,24 @@ using Spectre.Console.Cli;
 
 namespace BuildPane.Cli.Commands;
 
-public abstract class BuildPaneCommand<T>(CommandOutput output) : AsyncCommand<T> where T : CommandSettings
+public abstract class BuildPaneCommand<T>(CommandOutput output) : AsyncCommand<T> where T : GlobalSettings
 {
     protected CommandOutput Output { get; } = output;
 
     public sealed override async Task<int> ExecuteAsync(CommandContext context, T settings, CancellationToken cancellationToken)
     {
+        Output.NoInput = settings.NoInput;
+        Output.JsonMode = settings is IJsonSettings { Json: true };
         try { return await RunAsync(settings, cancellationToken); }
         catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested)
         {
             if (this is WatchCommand or DaemonCommand) return 0;
-            if (!string.IsNullOrWhiteSpace(error.Message) && !error.Message.Equals("The operation was canceled.", StringComparison.Ordinal) &&
+            if (Output.JsonMode) Output.Failure(ErrorCodes.Canceled, error.Message);
+            else if (!string.IsNullOrWhiteSpace(error.Message) && !error.Message.Equals("The operation was canceled.", StringComparison.Ordinal) &&
                 !error.Message.Equals("A task was canceled.", StringComparison.Ordinal)) Output.ErrorLine(error.Message);
             return 130;
         }
-        catch (BuildPaneException error) { Output.ErrorLine(error.Message); return 1; }
+        catch (BuildPaneException error) { Output.Failure(error.Code, error.Message); return 1; }
     }
 
     protected abstract Task<int> RunAsync(T settings, CancellationToken cancellationToken);
@@ -30,18 +33,18 @@ internal static class CommandHelpers
 {
     internal sealed record WorkSizeResult(long? Bytes, bool TimedOut = false);
 
-    internal static bool Interactive(CommandOutput output) => output.Console.Profile.Capabilities.Interactive;
+    internal static bool Interactive(CommandOutput output) => !output.NoInput && !output.JsonMode && output.Console.Profile.Capabilities.Interactive;
 
     internal static string Required(string? value, string message) =>
         !string.IsNullOrWhiteSpace(value) ? value : throw new BuildPaneException(message);
 
     internal static T Parse<T>(string? value, T fallback) where T : struct, Enum =>
         value is null ? fallback : Enum.TryParse(value, true, out T result) && Enum.IsDefined(result) ? result
-            : throw new BuildPaneException($"Invalid value '{value}'. Expected {string.Join(", ", Enum.GetNames<T>())}.");
+            : throw new BuildPaneException($"Invalid value '{value}'. Expected {string.Join(", ", Enum.GetNames<T>())}.") { Code = ErrorCodes.InvalidArgument };
 
     internal static long RunId(string text) =>
         long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long id) && id > 0 ? id
-            : throw new BuildPaneException("Run ID must be a positive GitHub workflow run ID.");
+            : throw new BuildPaneException("Run ID must be a positive GitHub workflow run ID.") { Code = ErrorCodes.InvalidArgument };
 
     internal static string Duration(TimeSpan duration) => FormattableString.Invariant($"{duration.TotalSeconds:0.#}s");
 

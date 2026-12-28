@@ -17,7 +17,7 @@ public sealed class RunnerBatch(CommandOutput output, IRunnerManager manager, IG
     internal async Task<bool> AddAsync(IReadOnlyList<(RunnerScope Scope, string Target)> targets, int count, string? name, AddRunnerRequest template, bool allowPublic,
         Func<string, IReadOnlyList<string>>? labels, CancellationToken cancellationToken)
     {
-        int failed = 0;
+        List<FailedRunner> failed = [];
         List<(RunnerScope Scope, string Target)> accepted = [];
         // All questions come first, because the downloads after them can take a while.
         foreach ((RunnerScope Scope, string Target) target in targets)
@@ -30,7 +30,7 @@ public sealed class RunnerBatch(CommandOutput output, IRunnerManager manager, IG
             }
             catch (BuildPaneException error)
             {
-                failed += count;
+                failed.Add(new(null, target.Target, error.Code, error.Message));
                 output.ErrorLine($"Not added to {target.Target}: {error.Message}");
             }
         }
@@ -44,33 +44,41 @@ public sealed class RunnerBatch(CommandOutput output, IRunnerManager manager, IG
                 requests.Add(template with { Name = free, Scope = scope, Target = target, Labels = [.. template.Labels.Concat(own).Distinct(StringComparer.OrdinalIgnoreCase)] });
         }
 
-        List<RunnerProfile> added = [];
+        List<ProvisioningResult> added = [];
         foreach (AddRunnerRequest request in requests)
         {
             try
             {
                 ProvisioningResult result = await RegistrationInput.ProgressAsync(output, progress => manager.AddAsync(request, progress, cancellationToken));
-                added.Add(result.Profile);
+                added.Add(result);
                 output.Line($"Added {result.Profile.Name} ({result.Profile.Id}) for {result.Profile.Target}, runner {result.RunnerVersion}.");
                 if (result.Hooks.Message is not null) output.ErrorLine(result.Hooks.Message);
             }
             catch (Exception error) when (error is BuildPaneException or IOException or UnauthorizedAccessException or HttpRequestException or TimeoutException or Win32Exception ||
                 error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
-                failed++;
+                failed.Add(new(request.Name, request.Target, (error as BuildPaneException)?.Code ?? ErrorCodes.Failed, error.Message));
                 output.ErrorLine($"Could not add {request.Name} for {request.Target}: {error.Message}");
             }
         }
-        output.Line($"{added.Count} of {added.Count + failed} runners added.");
+        int wanted = targets.Count * count;
+        string summary = $"{added.Count} of {wanted} runners added.";
+        if (output.JsonMode)
+        {
+            output.Json(new AddOutput([.. added.Select(AddedRunner.From)], failed));
+            if (failed.Count > 0) output.Failure(added.Count > 0 ? ErrorCodes.Partial : failed[0].Code, summary);
+            return failed.Count == 0;
+        }
+        output.Line(summary);
         if (added.Count == 0) return false;
         SupervisorHint(output, supervisorLock, added.Count == 1 ? "runner" : "runners");
         // Runners with the same labels need the same line.
-        foreach (IGrouping<string, RunnerProfile> group in added.GroupBy(runner => string.Join(',', runner.Labels), StringComparer.OrdinalIgnoreCase))
+        foreach (IGrouping<string, RunnerProfile> group in added.Select(result => result.Profile).GroupBy(runner => string.Join(',', runner.Labels), StringComparer.OrdinalIgnoreCase))
         {
             if (targets.Count > 1) output.Line($"For {string.Join(", ", group.Select(runner => runner.Target).Distinct(StringComparer.OrdinalIgnoreCase))}:");
             RegistrationInput.WorkflowHint(output, group.First());
         }
-        return failed == 0;
+        return failed.Count == 0;
     }
 
     internal static void SupervisorHint(CommandOutput output, ISupervisorLock supervisorLock, string runners)

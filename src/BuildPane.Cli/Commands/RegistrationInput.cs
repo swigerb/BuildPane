@@ -21,6 +21,7 @@ internal static class RegistrationInput
 
     internal static void WorkflowHint(CommandOutput output, RunnerProfile runner)
     {
+        if (output.JsonMode) return;
         string labels = string.Join(", ", RunnerLabels.Effective(runner.Labels).Select(Quote));
         if (runner.RunnerGroup is { } group)
         {
@@ -44,7 +45,7 @@ internal static class RegistrationInput
     {
         if (stdin)
         {
-            if (!output.InputRedirected) throw new BuildPaneException("Token input must be redirected to standard input.");
+            if (!output.InputRedirected) throw new BuildPaneException("Token input must be redirected to standard input.") { Code = ErrorCodes.InvalidArgument };
             string value = await output.Input.ReadToEndAsync(cancellationToken);
             if (string.IsNullOrWhiteSpace(value)) throw new BuildPaneException($"{kind} token from standard input is empty.");
             return new SecretValue(value.Trim());
@@ -70,7 +71,7 @@ internal static class RegistrationInput
             }
         }
         string name = settings.Name ?? (wizard && interactive ? await output.Console.AskAsync<string>("Runner name:", cancellationToken)
-            : target is not null ? target.Split('/')[^1] : throw new BuildPaneException("A runner name or target is required."));
+            : target is not null ? target.Split('/')[^1] : throw new BuildPaneException("A runner name or target is required.") { Code = ErrorCodes.InputRequired });
         target = CommandHelpers.Required(target, "A repository (owner/repo) or organization is required. Use --repo or --org.");
         string? directory = await DirectoryAsync(output, settings.Directory, name, paths, config, wizard, interactive, cancellationToken);
         await ConfirmAsync(output, scope, target, settings.GitHubUrl, settings.AllowPublic, github, cancellationToken);
@@ -100,7 +101,7 @@ internal static class RegistrationInput
             output.ErrorLine("Repository visibility is unknown. Use a private repository you trust; public repositories can execute untrusted code on this machine.");
         if (visibility != RepositoryVisibility.Public) return;
         if (allowPublic) { output.ErrorLine(PublicWarning); return; }
-        if (!CommandHelpers.Interactive(output)) throw new BuildPaneException(PublicWarning + " Pass --allow-public to explicitly confirm.");
+        if (!CommandHelpers.Interactive(output)) throw new BuildPaneException(PublicWarning + " Pass --allow-public to explicitly confirm.") { Code = ErrorCodes.InputRequired };
         if (!await output.Console.ConfirmAsync(PublicWarning + " Continue?", false, cancellationToken))
             throw new BuildPaneException("Public repository registration was not confirmed.");
     }
@@ -125,7 +126,7 @@ internal static class RegistrationInput
         }
         while (directory.Any(char.IsWhiteSpace))
         {
-            string message = "Runner installation paths cannot contain whitespace: " + directory;
+            string message = "Runner installation paths cannot contain whitespace: " + directory + ". Pass another one with --directory.";
             if (!wizard || !interactive) throw new BuildPaneException(message);
             output.ErrorLine(message);
             explicitDirectory = true;

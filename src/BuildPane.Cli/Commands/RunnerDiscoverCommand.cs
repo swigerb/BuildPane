@@ -11,8 +11,8 @@ public sealed class RunnerDiscoverCommand(CommandOutput outputService, IReposito
 {
     protected override async Task<int> RunAsync(DiscoverSettings settings, CancellationToken cancellationToken)
     {
-        if (settings.Limit < 1) throw new BuildPaneException("--limit must be positive.");
-        if (!Uri.TryCreate(settings.GitHubUrl, UriKind.Absolute, out _)) throw new BuildPaneException("--url must be a URL such as https://github.com.");
+        if (settings.Limit < 1) throw new BuildPaneException("--limit must be positive.") { Code = ErrorCodes.InvalidArgument };
+        if (!Uri.TryCreate(settings.GitHubUrl, UriKind.Absolute, out _)) throw new BuildPaneException("--url must be a URL such as https://github.com.") { Code = ErrorCodes.InvalidArgument };
         DiscoveryResult result = await discovery.FindAsync(settings.GitHubUrl, settings.Limit, cancellationToken);
         RunnerProfile[] runners = [.. (await config.LoadAsync(cancellationToken)).Runners.Where(runner => runner.Enabled && runner.Removing is null)];
         DiscoveredOutput[] found = [.. result.Repositories.Select(item => new DiscoveredOutput(item.Repository.ToString(), item.Visibility, item.CanAdminister, item.Use, item.Labels,
@@ -25,7 +25,7 @@ public sealed class RunnerDiscoverCommand(CommandOutput outputService, IReposito
                 item.Repository, item.Visibility.ToString(), item.SelfHosted.ToString(), string.Join(", ", item.Labels),
                 item.Runners.Count > 0 ? string.Join(", ", item.Runners) : item.CanAdminister ? "None" : "None (needs an administrator)",
             }));
-        if (result.Problem is not null) Output.ErrorLine(result.Problem);
+        if (result.Problem is not null) Output.Failure(ErrorCodes.GitHub, result.Problem);
         if (result.More) Output.ErrorLine($"Only {result.Checked} repositories were checked, those with the newest pushes first. Use --limit to check more.");
         int exit = result.Problem is null ? 0 : 1;
         if (settings.Json) return exit;

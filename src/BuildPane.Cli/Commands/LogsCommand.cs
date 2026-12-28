@@ -9,8 +9,8 @@ public sealed class LogsCommand(CommandOutput output, IRunHistoryStore history) 
 {
     protected override async Task<int> RunAsync(LogsSettings settings, CancellationToken cancellationToken)
     {
-        if (settings.LastFailed && settings.RunId is not null) throw new BuildPaneException("Specify either a run ID or --last-failed, not both.");
-        if (!settings.LastFailed && settings.RunId is null) throw new BuildPaneException("Specify a run ID or --last-failed.");
+        if (settings.LastFailed && settings.RunId is not null) throw new BuildPaneException("Specify either a run ID or --last-failed, not both.") { Code = ErrorCodes.InvalidArgument };
+        if (!settings.LastFailed && settings.RunId is null) throw new BuildPaneException("Specify a run ID or --last-failed.") { Code = ErrorCodes.InvalidArgument };
         long? run = null;
         if (settings.RunId is not null)
         {

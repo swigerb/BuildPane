@@ -8,7 +8,8 @@ public sealed class RunnerUpdateCommand(CommandOutput outputService, IRunnerMana
     protected override async Task<int> RunAsync(RunnerIdSettings settings, CancellationToken cancellationToken)
     {
         string version = await RegistrationInput.ProgressAsync(Output, progress => manager.UpdateAsync(settings.Runner, progress, cancellationToken));
-        Output.Line($"{settings.Runner}: {version}");
+        if (settings.Json) Output.Json(new RunnerActionOutput(settings.Runner, "updated", Version: version));
+        else Output.Line($"{settings.Runner}: {version}");
         return 0;
     }
 }

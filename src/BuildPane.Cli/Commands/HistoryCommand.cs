@@ -40,9 +40,9 @@ public sealed class HistoryCommand(CommandOutput outputService, IRunHistoryStore
 
     internal static RunHistoryQuery Query(HistorySettings settings, int defaultLimit)
     {
-        if (settings.Limit is < 1) throw new BuildPaneException("--limit must be positive.");
+        if (settings.Limit is < 1) throw new BuildPaneException("--limit must be positive.") { Code = ErrorCodes.InvalidArgument };
         DateTimeOffset? since = settings.Since is null ? null : DateTimeOffset.TryParse(settings.Since, out var date) ? date
-            : throw new BuildPaneException("--since must be a date.");
+            : throw new BuildPaneException("--since must be a date.") { Code = ErrorCodes.InvalidArgument };
         return new() { Limit = settings.Limit ?? defaultLimit, Repository = settings.Repository, RunnerId = settings.Runner,
             Result = settings.Result is null ? null : CommandHelpers.Parse<JobResult>(settings.Result, JobResult.Unknown), Since = since };
     }
