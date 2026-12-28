@@ -31,6 +31,8 @@ internal static class LogPane
             lines.Add(new(new Fragment($" {entry.Timestamp:HH:mm:ss} ", Color.Grey),
                 new Fragment(marker, Color.Grey), new Fragment(entry.Text, color)));
         }
+        if (lines.Count == 0 && view.Machines.Find(runner?.RunnerId) is var (machine, _))
+            lines.Add(PaneLine.Text($" For live output run: buildpane watch --machine {machine.Profile.Name}", Color.Grey));
         int scopeBudget = width < 75 ? 12 : width < 100 ? 14 : 35;
         string name = runner?.Name ?? "";
         if (name.Length > scopeBudget) name = name[..(scopeBudget - 1)] + "…";

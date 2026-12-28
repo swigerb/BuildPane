@@ -40,6 +40,7 @@ Run `buildpane --help` to see the available commands. The GitHub CLI (`gh`) is o
 | Command | What it does | `--json` |
 | --- | --- | --- |
 | `buildpane` / `buildpane watch` | Open the dashboard; attach to a daemon if one is running | Yes (`watch`; the default command also accepts it) |
+| `buildpane watch --machine <name>` | Show another machine; see [Several machines in one view](#several-machines-in-one-view) | Yes |
 | `buildpane init` | Set up a runner interactively | No |
 | `buildpane runner discover` | Find repositories whose workflows use self-hosted runners, and add runners for them | Yes |
 | `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | Yes |
@@ -112,6 +113,8 @@ Canceling one job stops it the way a runner shutdown does, because GitHub can on
 
 `T` on Overview or Runners lists the processes of the focused runner's job, with CPU, memory, running time and command line. Select one with `↑`/`↓`; `K` ends it and everything it started after asking, for example when a build tool hangs. The step that ran it usually fails, and the job goes on as its workflow says. The runner's own processes are not in the list. Known secrets are removed from command lines. Processes that a container or a service runs for the job are not part of it, and Windows and macOS hide the command lines of processes that belong to other users.
 
+The Machines tab lists this computer and [your other machines](#several-machines-in-one-view). `Enter` shows the runners of the selected one.
+
 The Runners tab shows the CPU and memory that each busy runner and its job use, and `status --json` has them as `cpuPercent` (of all cores) and `memoryBytes`. Command lines are never in the JSON.
 
 The active job shows known steps, elapsed time and a historical average when available. Run numbers link to GitHub in supported terminals; the fleet shows each runner's current job or idle state. `[runner update]` appears when a newer GitHub Actions runner release is known; the background check is cached for a day and never blocks startup.
@@ -151,6 +154,28 @@ buildpane runner add --repo you/api --count 3
 Several runners get numbered names such as `api-1`. Numbers that are taken are skipped, so repeating the command adds more. If one runner cannot be added, the others are kept, the error says why, and the command returns `1`. Each public repository shows the security warning and needs its own confirmation, or `--allow-public` for all of them.
 
 `buildpane runner discover` lists your repositories whose workflows ask for a self-hosted runner, with the labels they use and the runners here that serve them. In a terminal, you can then pick repositories and add a runner for each. It needs a signed-in `gh`, and checks the workflow files on the default branch of the 200 repositories with the newest pushes; `--limit` checks more. `Possible` means that an expression or a runner group decides. Reusable workflows from other repositories are not followed.
+
+### Several machines in one view
+
+The Machines tab shows the runners of your other machines, such as a WSL distribution or a build server that you reach with SSH. List them in `config.json` on the computer you look from:
+
+```json
+{
+  "machines": [
+    { "name": "linux", "wsl": "Ubuntu" },
+    { "name": "build-vm", "ssh": "me@build-vm" },
+    { "name": "mac", "ssh": "mac-mini", "command": "/Users/me/.dotnet/tools/buildpane" }
+  ]
+}
+```
+
+`wsl` is the name of a distribution on this computer, and `ssh` a host, `user@host` or a name from `~/.ssh/config`. `command` is needed only when `buildpane` is not on the `PATH` there. The other machine needs BuildPane with a running daemon (`buildpane start`); no port has to be opened for it.
+
+BuildPane never asks for a password. Set up a key for SSH and connect once with `ssh <host>`, so that the host is known. It also doesn't start a WSL distribution that isn't running.
+
+Machines that answer add their runners to the Runners tab as `linux/api-1`. A machine that doesn't is shown with the reason and tried again after 5 seconds, then less and less often up to every 5 minutes; `Enter` on the Machines tab tries at once. For the whole dashboard of one machine with live output, run `buildpane watch --machine linux`, which also works with `--no-tui` and `--json`.
+
+Other machines are view only: pausing, restarting and canceling work only on the machine itself. The Builds tab, the notifications and the totals are those of this computer. Changes to `machines` apply the next time you open the dashboard.
 
 ### Take over an existing runner
 

@@ -1,3 +1,4 @@
+using BuildPane.Cli.Machines;
 using BuildPane.Core.Models;
 using Spectre.Console;
 using Spectre.Console.Rendering;
@@ -15,7 +16,7 @@ internal static class RunnersPane
         int available = Math.Max(1, height - (height >= 3 ? 2 : 1));
         int contentWidth = Math.Max(0, width - (height >= 3 && width >= 3 ? 2 : 0));
         int selected = view.RunnerIndexFor(snapshot);
-        List<PaneLine> details = available >= 8 ? Details(snapshot, snapshot.Runners[selected], contentWidth) : [];
+        List<PaneLine> details = available >= 8 ? Details(snapshot, view, snapshot.Runners[selected], contentWidth) : [];
         bool hint = available >= 5;
         int rows = Math.Max(1, available - details.Count - (hint ? 1 : 0));
         int start = Math.Max(0, Math.Min(selected - rows / 2, snapshot.Runners.Count - rows));
@@ -51,7 +52,7 @@ internal static class RunnersPane
             new Fragment(elapsed, Color.Grey, Right: true));
     }
 
-    private static List<PaneLine> Details(DashboardSnapshot snapshot, RunnerState runner, int width)
+    private static List<PaneLine> Details(DashboardSnapshot snapshot, DashboardViewState view, RunnerState runner, int width)
     {
         string version = runner.RunnerVersion is null ? "" : $"  |  v{runner.RunnerVersion}";
         string kind = runner.Ephemeral ? "  |  ephemeral" : "";
@@ -63,8 +64,11 @@ internal static class RunnersPane
         if (runner.Message is not null) lines.Add(PaneLine.Text(PaneContent.Shorten($" {runner.Message}", width), Color.Yellow));
         foreach (JobAlert alert in snapshot.Alerts.Where(alert => alert.RunnerId == runner.RunnerId).Take(2))
             lines.Add(PaneLine.Text(" ! " + Display.AlertText(alert.Reason, alert, Math.Max(0, width - 3)), Color.Yellow));
-        foreach ((_, string warning) in snapshot.SupportWarnings().Where(warning => warning.RunnerId == runner.RunnerId))
-            lines.Add(PaneLine.Text(PaneContent.Shorten(" ! " + warning, width), Color.Yellow));
+        (MachineState Machine, string Id)? other = view.Machines.Find(runner.RunnerId);
+        DashboardSnapshot source = other is var (machine, _) ? machine.Snapshot! with { CapturedAt = snapshot.CapturedAt } : snapshot;
+        foreach ((_, string warning) in source.SupportWarnings().Where(warning => warning.RunnerId == (other?.Id ?? runner.RunnerId)))
+            lines.Add(PaneLine.Text(PaneContent.Shorten(" ! " + (other is null ? "" : $"On {other.Value.Machine.Profile.Name}: ") + warning, width), Color.Yellow));
+        if (other is not null) lines.Add(PaneLine.Text(PaneContent.Shorten($" View only. Live output: buildpane watch --machine {other.Value.Machine.Profile.Name}", width), Color.Grey));
         return lines;
     }
 

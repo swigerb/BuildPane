@@ -1,5 +1,6 @@
 using BuildPane.Cli.Composition;
 using BuildPane.Cli.Dashboard;
+using BuildPane.Cli.Machines;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using Spectre.Console.Cli;
@@ -7,16 +8,22 @@ using Spectre.Console.Cli;
 namespace BuildPane.Cli.Commands;
 
 public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge bridge, SupervisionHost host, IKeyReader keys, TimeProvider time,
-    ShutdownSignals signals, IConfigStore? config = null, IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null) : BuildPaneCommand<DashboardSettings>(outputService)
+    ShutdownSignals signals, IConfigStore? config = null, IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null, IMachineConnector? connector = null) : BuildPaneCommand<DashboardSettings>(outputService)
 {
     protected override async Task<int> RunAsync(DashboardSettings settings, CancellationToken cancellationToken)
     {
         if (settings.Skill) { Output.Writer.Write(AgentGuide.Text); return 0; }
+        if (settings.Machine is not null)
+        {
+            await using IDashboardSource other = await ConnectAsync(settings.Machine, settings.Json, cancellationToken);
+            await DisplayAsync(Output, other, settings, keys, time, cancellationToken, config, machine: settings.Machine);
+            return 0;
+        }
         var connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (connection.Status == BridgeConnectStatus.Connected)
         {
             await using IDashboardSource source = connection.Source!;
-            await DisplayAsync(Output, source, settings, keys, time, cancellationToken, config, history, rerun, builds);
+            await DisplayAsync(Output, source, settings, keys, time, cancellationToken, config, history, rerun, builds, connector);
             return 0;
         }
         if (connection.Status is not (BridgeConnectStatus.NotRunning or BridgeConnectStatus.Unresponsive))
@@ -30,12 +37,24 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         {
             if (settings.NoTui && !settings.Json) Output.ErrorLine("Canceling active jobs.");
         });
-        await host.RunAsync((source, token) => DisplayAsync(Output, source, settings, keys, time, token, config, history, rerun, builds), cancellationToken);
+        await host.RunAsync((source, token) => DisplayAsync(Output, source, settings, keys, time, token, config, history, rerun, builds, connector), cancellationToken);
         return 0;
     }
 
+    private async Task<ViewOnlySource> ConnectAsync(string name, bool json, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<MachineProfile> machines = config is null ? [] : (await config.LoadAsync(cancellationToken)).Machines;
+        MachineProfile machine = machines.FirstOrDefault(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new BuildPaneException($"No machine is named '{name}'. " + (machines.Count == 0 ? "List it under \"machines\" in config.json first."
+                : $"config.json has: {string.Join(", ", machines.Select(item => item.Name))}.")) { Code = ErrorCodes.NotFound };
+        if (!json && CommandHelpers.Interactive(Output)) Output.ErrorLine($"Connecting to {machine.Name}...");
+        MachineConnection connection = await connector!.ConnectAsync(machine, cancellationToken);
+        return connection.Source is { } source ? new(source, machine.Name)
+            : throw new BuildPaneException($"Could not connect to {machine.Name}: {connection.Message}") { Code = ErrorCodes.Daemon };
+    }
+
     internal static async Task DisplayAsync(CommandOutput output, IDashboardSource source, WatchSettings settings, IKeyReader keys, TimeProvider time, CancellationToken cancellationToken, IConfigStore? config = null,
-        IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null)
+        IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null, IMachineConnector? connector = null, string? machine = null)
     {
         string? reason;
         if (settings.NoTui || settings.Json || !CommandHelpers.Interactive(output))
@@ -50,6 +69,7 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
             MinuteMultipliers? multipliers = null;
             NotificationSettings? notifications = null;
             ColorTheme theme = ColorTheme.Auto;
+            MachinesAccess machines = new(Name: machine);
             if (config is not null)
             {
                 try
@@ -59,13 +79,14 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
                     multipliers = configured.Settings.MinuteMultipliers;
                     notifications = configured.Notifications;
                     theme = configured.Settings.Theme;
+                    if (machine is null && connector is not null && configured.Machines.Count > 0) machines = new(new(configured.Machines, connector, time));
                 }
-                catch (ConfigException) when (source.Mode == DashboardMode.Attached) { }
+                catch (ConfigException exception) when (source.Mode == DashboardMode.Attached) { if (machine is null) machines = new(Problem: exception.Message); }
             }
             if (output.OutputRedirected) notifications = null;
             else if (settings.Notify) notifications = (notifications ?? new()) with { OnComplete = true };
             (Palette palette, keys) = await TerminalBackground.PaletteAsync(output, keys, theme, cancellationToken);
-            try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines, multipliers, notifications, history, rerun, builds, palette).RunAsync(cancellationToken); }
+            try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines, multipliers, notifications, history, rerun, builds, palette, machines).RunAsync(cancellationToken); }
             catch (IOException)
             {
                 if (source.Mode == DashboardMode.Attached) return;

@@ -12,7 +12,7 @@ internal static class HeaderPane
     private static bool HasUpdate(DashboardSnapshot snapshot) =>
         snapshot.Runners.Any(runner => RunnerVersion.IsOutdated(runner.RunnerVersion, snapshot.LatestRunnerVersion) == true);
 
-    public static IRenderable Render(DashboardSnapshot snapshot, DashboardMode mode, int width, string? notice = null)
+    public static IRenderable Render(DashboardSnapshot snapshot, DashboardMode mode, int width, string? notice = null, string? machine = null)
     {
         int height = Height(snapshot, width, notice);
         bool update = HasUpdate(snapshot);
@@ -31,7 +31,7 @@ internal static class HeaderPane
             : listening > 0 ? "● Listening" : offline > 0 ? "✖ Offline" : transition is not null ? $"· {transition}" : paused > 0 ? "‖ Paused" : snapshot.Runners.Count == 0 ? "No runners" : "Runners active";
         Color color = building > 0 ? Color.Yellow : recycling > 0 ? Color.Cyan1
             : listening > 0 ? Color.Lime : offline > 0 ? Color.Red : Color.Grey;
-        string modeText = mode == DashboardMode.Attached ? "Attached to Daemon" : "Local";
+        string modeText = machine is not null ? $"{machine} (view only)" : mode == DashboardMode.Attached ? "Attached to Daemon" : "Local";
         string runtime = Display.Duration(snapshot.Totals.TotalDuration);
         string saved = decimal.Round(snapshot.Totals.LinuxEquivalentMinutesSaved, 0, MidpointRounding.AwayFromZero)
             .ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min";

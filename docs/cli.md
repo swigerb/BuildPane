@@ -46,7 +46,7 @@ Messages are for people and can change. Codes keep their meaning:
 
 | Command | `--json` | Changes |
 | --- | --- | --- |
-| `watch` | Stream | Supervises the runners unless a daemon does |
+| `watch` | Stream | Supervises the runners unless a daemon does; nothing with `--machine` |
 | `daemon` | Stream | Supervises the runners |
 | `start` | Yes | Starts the daemon |
 | `stop` | No | Stops the daemon after active jobs; `--force` cancels them |
@@ -67,6 +67,7 @@ Messages are for people and can change. Codes keep their meaning:
 | `logs` | Yes | Nothing |
 | `stats` | Yes | Nothing |
 | `rerun` | Yes | Reruns failed jobs on GitHub |
+| `relay` | No | Nothing; connects a dashboard on another machine to the daemon here |
 | `mcp` | No | Only what the assistant asks for and `mcp.allowActions` permits |
 | `startup enable` | No | Starts BuildPane with the system |
 | `startup disable` | No | Undoes that |
