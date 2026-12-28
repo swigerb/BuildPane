@@ -199,7 +199,7 @@ An ephemeral runner deletes its registration after one job, so every cycle needs
 
 ### Only one supervisor
 
-Whoever supervises, a daemon or a local `watch`, holds an operating system lock on `state/supervisor.lock`, and one lock per runner directory in case two BuildPane homes point at it. Locks vanish with their process.
+Whoever supervises, a daemon or a local `watch`, holds an operating system lock on `state/supervisor.lock`, and one lock per runner directory in case two BuildPane homes point at it. Locks vanish with their process. A second lock, `state/supervisor.follows.lock`, says that the supervisor loads added runners and lets go of removed ones. Version 0.2 doesn't take it, so after an update `runner remove` can tell that such a supervisor is still running, and asks for a restart instead of waiting forever.
 
 | Command | Daemon reachable | Nothing running | Lock held, daemon unreachable |
 | --- | --- | --- | --- |

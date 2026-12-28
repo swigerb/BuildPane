@@ -33,7 +33,32 @@ public sealed class SupervisorLock(IAppPaths paths, string? runnerLockDirectory 
         return runnerLockDirectory;
     }
 
-    public IDisposable? TryAcquire() => Acquire(Path.Combine(paths.StateDirectory, "supervisor.lock"));
+    private string HomeLock => Path.Combine(paths.StateDirectory, "supervisor.lock");
+    /// <summary>Held together with the home lock, by versions that follow the configuration.</summary>
+    private string FollowsLock => Path.Combine(paths.StateDirectory, "supervisor.follows.lock");
+
+    public IDisposable? TryAcquire()
+    {
+        FileStream? home = Acquire(HomeLock);
+        if (home is null) return null;
+        try
+        {
+            // Only another process that is just checking this lock can be in the way, and it lets go at once.
+            FileStream? follows = Acquire(FollowsLock);
+            for (int attempt = 0; follows is null && attempt < 100; attempt++)
+            {
+                Thread.Sleep(10);
+                follows = Acquire(FollowsLock);
+            }
+            return new HomeLease(home, follows);
+        }
+        catch
+        {
+            home.Dispose();
+            throw;
+        }
+    }
+
     public IDisposable? TryAcquireRunner(RunnerProfile profile)
     {
         string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile.InstallDirectory));
@@ -53,8 +78,24 @@ public sealed class SupervisorLock(IAppPaths paths, string? runnerLockDirectory 
     }
     public bool IsHeld()
     {
-        using IDisposable? lease = TryAcquire();
+        using IDisposable? lease = Acquire(HomeLock);
         return lease is null;
+    }
+
+    public bool FollowsConfiguration()
+    {
+        if (!IsHeld()) return false;
+        using IDisposable? lease = Acquire(FollowsLock);
+        return lease is null;
+    }
+
+    private sealed class HomeLease(FileStream home, FileStream? follows) : IDisposable
+    {
+        public void Dispose()
+        {
+            follows?.Dispose();
+            home.Dispose();
+        }
     }
 
     private static FileStream? Acquire(string path)
