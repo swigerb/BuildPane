@@ -49,6 +49,7 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
             int logBufferLines = 2000;
             MinuteMultipliers? multipliers = null;
             NotificationSettings? notifications = null;
+            ColorTheme theme = ColorTheme.Auto;
             if (config is not null)
             {
                 try
@@ -57,12 +58,14 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
                     logBufferLines = configured.Settings.LogBufferLines;
                     multipliers = configured.Settings.MinuteMultipliers;
                     notifications = configured.Notifications;
+                    theme = configured.Settings.Theme;
                 }
                 catch (ConfigException) when (source.Mode == DashboardMode.Attached) { }
             }
             if (output.OutputRedirected) notifications = null;
             else if (settings.Notify) notifications = (notifications ?? new()) with { OnComplete = true };
-            try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines, multipliers, notifications, history, rerun, builds).RunAsync(cancellationToken); }
+            (Palette palette, keys) = await TerminalBackground.PaletteAsync(output, keys, theme, cancellationToken);
+            try { reason = await new DashboardApp(output.Console, source, keys, time, logBufferLines, multipliers, notifications, history, rerun, builds, palette).RunAsync(cancellationToken); }
             catch (IOException)
             {
                 if (source.Mode == DashboardMode.Attached) return;

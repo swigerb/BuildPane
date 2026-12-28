@@ -45,6 +45,21 @@ public sealed class GitHubClient(IProcessRunner processes, HttpClient http, ISec
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or TimeoutException or IOException or JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
     }
 
+    public async Task<RunnerVersionSupport?> GetRunnerVersionSupportAsync(RunnerScope scope, string target, string gitHubUrl, string version, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            string path = $"{(scope == RunnerScope.Repository ? "repos" : "orgs")}/{target}/actions/runners/deprecations/{version}";
+            ProcessResult result = await processes.RunAsync(new("gh", ["api", "--hostname", new Uri(gitHubUrl).Host, path]), TimeSpan.FromSeconds(4), cancellationToken);
+            if (result.ExitCode != 0) return null;
+            using JsonDocument document = JsonDocument.Parse(result.StandardOutput);
+            // Null means that no end is scheduled. A missing value would be an answer of another kind.
+            JsonElement end = document.RootElement.GetProperty("runtime_deprecates_at");
+            return new(end.ValueKind == JsonValueKind.Null ? null : end.GetDateTimeOffset());
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or TimeoutException or IOException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { return null; }
+    }
+
     public async Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default)
     {
         if (await GetCliStatusAsync(gitHubUrl, cancellationToken) != GitHubCliStatus.Authenticated)

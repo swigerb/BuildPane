@@ -90,6 +90,23 @@ public sealed class GitHubClientTests
         Assert.Null(await github.GetRunnerLabelsAsync(RunnerScope.Repository, "octo/api", "https://github.com", 23, TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [InlineData(RunnerScope.Repository, "octo/api", """{"runner_version":"2.329.0","runtime_deprecates_at":"2026-09-01T00:00:00Z"}""", true, "2026-09-01")]
+    [InlineData(RunnerScope.Organization, "octo", """{"runner_version":"2.329.0","registration_deprecates_at":null,"runtime_deprecates_at":null}""", true, null)]
+    [InlineData(RunnerScope.Repository, "octo/api", """{"runner_version":"2.329.0"}""", false, null)]
+    [InlineData(RunnerScope.Repository, "octo/api", """{"runtime_deprecates_at":"soon"}""", false, null)]
+    [InlineData(RunnerScope.Repository, "octo/api", "[]", false, null)]
+    [InlineData(RunnerScope.Repository, "octo/api", "", false, null)]
+    public async Task The_end_of_a_runner_version_is_read_or_unknown(RunnerScope scope, string target, string answer, bool known, string? end)
+    {
+        var processes = new Processes { Authenticated = true, Visibility = answer };
+        using var client = new HttpClient(new Handler());
+        RunnerVersionSupport? support = await new GitHubClient(processes, client, new SecretRedactor()).GetRunnerVersionSupportAsync(scope, target, "https://github.com", "2.329.0", TestContext.Current.CancellationToken);
+        Assert.Equal(known, support is not null);
+        Assert.Equal(end, support?.EndsAt?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Contains($"{(scope == RunnerScope.Repository ? "repos" : "orgs")}/{target}/actions/runners/deprecations/2.329.0", processes.LastArguments);
+    }
+
     private sealed class Handler(HttpStatusCode status = HttpStatusCode.NotFound, string body = "") : HttpMessageHandler
     {
         public string? UserAgent { get; private set; }

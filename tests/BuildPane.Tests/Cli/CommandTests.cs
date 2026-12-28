@@ -499,6 +499,40 @@ public sealed partial class CommandTests
         Assert.Contains("! Slow: build on configured.", setup.Console.Output[start..]);
     }
 
+    [Theory]
+    [InlineData(ColorTheme.Auto, "10")]
+    [InlineData(ColorTheme.Light, "22")]
+    [InlineData(ColorTheme.Colorblind, "75")]
+    public async Task Stats_charts_use_the_theme(ColorTheme theme, string color)
+    {
+        using var setup = new Setup();
+        setup.Config.Configuration = setup.Config.Configuration with { Settings = new() { Theme = theme } };
+        setup.Console.SupportsAnsi(true).Colors(ColorSystem.TrueColor).EmitAnsiSequences();
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains($"\e[38;5;{color}m", setup.Console.Output);
+    }
+
+    [Fact]
+    public async Task Status_warns_about_a_paused_runner_that_becomes_too_old()
+    {
+        using var setup = new Setup();
+        RunnerProfile runner = setup.Config.Configuration.Runners[0] with { Paused = true, InstallDirectory = Path.Combine(setup.Paths.DataDirectory, "runner") };
+        setup.Config.Configuration = setup.Config.Configuration with { Runners = [runner] };
+        Directory.CreateDirectory(Path.Combine(runner.InstallDirectory, "bin"));
+        // Any library has a version.
+        File.Copy(typeof(CommandTests).Assembly.Location, Path.Combine(runner.InstallDirectory, "bin", "Runner.Listener.dll"));
+        string version = typeof(CommandTests).Assembly.GetName().Version!.ToString(3);
+        setup.GitHub.Support = new(DateTimeOffset.UnixEpoch);
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status", "--json"], TestContext.Current.CancellationToken)).ExitCode);
+        using var status = JsonDocument.Parse(setup.Console.Output);
+        JsonElement support = Assert.Single(status.RootElement.GetProperty("snapshot").GetProperty("runnerSupport").EnumerateArray());
+        Assert.Equal((runner.Id, version), (support.GetProperty("runnerId").GetString(), support.GetProperty("version").GetString()));
+        Assert.Equal(DateTimeOffset.UnixEpoch, support.GetProperty("endsAt").GetDateTimeOffset());
+        int start = setup.Console.Output.Length;
+        Assert.Equal(0, (await setup.Tester.RunAsync(["status"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains($"! Run 'buildpane runner update {runner.Id}'", setup.Console.Output[start..]);
+    }
+
     [Fact]
     public async Task Status_history_and_stats_json_is_clean()
     {
@@ -669,10 +703,10 @@ public sealed partial class CommandTests
         setup.History.Summary = new()
         {
             TotalRuns = 3, Succeeded = 2, Failed = 1, AverageDuration = TimeSpan.FromSeconds(20),
-            TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2, LinuxEquivalentMinutesSaved = 20,
-            Repositories = [new("octo/api", 3, 2, 1, TimeSpan.FromSeconds(20), 20) { TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2 }],
+            TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2, LinuxEquivalentMinutesSaved = 20, DollarsSaved = 1234.5m, UnpricedRuns = 2,
+            Repositories = [new("octo/api", 3, 2, 1, TimeSpan.FromSeconds(20), 20) { TotalDuration = TimeSpan.FromSeconds(61), BillableMinutesSaved = 2, DollarsSaved = 0.004m }],
         };
-        setup.Config.Configuration = setup.Config.Configuration with { Settings = new() { MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m } } };
+        setup.Config.Configuration = setup.Config.Configuration with { Settings = new() { MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m }, MinutePrices = new() { Windows = 0.5m } } };
         Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
         string output = setup.Console.Output;
         Assert.Contains("Wall-clock runtime", output);
@@ -682,6 +716,10 @@ public sealed partial class CommandTests
         Assert.Contains("Linux 1.5x", output);
         Assert.Contains("Windows 3x", output);
         Assert.Contains("macOS 8x", output);
+        Assert.Contains("$1,234.50", output);
+        Assert.Contains("<$0.01", output);
+        Assert.Contains("Linux $0.006 (Arm $0.005)  Windows $0.5 (Arm $0.010)", output);
+        Assert.Contains("2 older runs have no price", output);
         Assert.Contains("octo/api", output);
         int start = setup.Console.Output.Length;
         Assert.Equal(0, (await setup.Tester.RunAsync(["stats", "--json"], TestContext.Current.CancellationToken)).ExitCode);
@@ -694,6 +732,10 @@ public sealed partial class CommandTests
         Assert.Equal(1.5m, totals.GetProperty("minuteMultipliers").GetProperty("linux").GetDecimal());
         Assert.Equal(3, totals.GetProperty("minuteMultipliers").GetProperty("windows").GetDecimal());
         Assert.Equal(8, totals.GetProperty("minuteMultipliers").GetProperty("macOS").GetDecimal());
+        Assert.Equal(1234.5m, totals.GetProperty("dollarsSaved").GetDecimal());
+        Assert.Equal(2, totals.GetProperty("unpricedRuns").GetInt32());
+        Assert.Equal(0.5m, totals.GetProperty("minutePrices").GetProperty("windows").GetDecimal());
+        Assert.Equal(0.062m, totals.GetProperty("minutePrices").GetProperty("macOS").GetDecimal());
         JsonElement repository = totals.GetProperty("repositories")[0];
         Assert.Equal("00:01:01", repository.GetProperty("totalDuration").GetString());
         Assert.Equal(2, repository.GetProperty("billableMinutesSaved").GetInt32());
@@ -1041,6 +1083,8 @@ public sealed partial class CommandTests
         internal RepositoryVisibility Visibility { get; set; } = RepositoryVisibility.Unknown;
         internal int VisibilityCalls { get; private set; }
         internal GitHubCliStatus Status { get; set; } = GitHubCliStatus.Authenticated;
+        internal RunnerVersionSupport? Support { get; set; }
+        public Task<RunnerVersionSupport?> GetRunnerVersionSupportAsync(RunnerScope scope, string target, string gitHubUrl, string version, CancellationToken cancellationToken = default) => Task.FromResult(Support);
         public Task<GitHubCliStatus> GetCliStatusAsync(string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(Status);
         public Task<SecretValue> CreateRunnerTokenAsync(RunnerTokenKind kind, RunnerScope scope, string target, string gitHubUrl, CancellationToken cancellationToken = default) => Task.FromResult(new SecretValue("fake"));
         public Task<RepositoryVisibility> GetVisibilityAsync(string repository, string gitHubUrl, CancellationToken cancellationToken = default)

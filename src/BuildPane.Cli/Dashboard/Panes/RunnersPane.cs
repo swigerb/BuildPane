@@ -63,6 +63,8 @@ internal static class RunnersPane
         if (runner.Message is not null) lines.Add(PaneLine.Text(PaneContent.Shorten($" {runner.Message}", width), Color.Yellow));
         foreach (JobAlert alert in snapshot.Alerts.Where(alert => alert.RunnerId == runner.RunnerId).Take(2))
             lines.Add(PaneLine.Text(" ! " + Display.AlertText(alert.Reason, alert, Math.Max(0, width - 3)), Color.Yellow));
+        foreach ((_, string warning) in snapshot.SupportWarnings().Where(warning => warning.RunnerId == runner.RunnerId))
+            lines.Add(PaneLine.Text(PaneContent.Shorten(" ! " + warning, width), Color.Yellow));
         return lines;
     }
 

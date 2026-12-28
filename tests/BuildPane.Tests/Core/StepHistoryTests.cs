@@ -97,11 +97,11 @@ public sealed class StepHistoryTests : IDisposable
     {
         JobExecution job = Job(1, ("a", 1)) with { LogExcerpt = "kept", FailingStep = "a" };
         await store.SaveAsync(job, cancel);
-        await ScalarAsync("DROP TABLE steps; PRAGMA user_version=2; SELECT 0");
+        await ScalarAsync("DROP TABLE steps; ALTER TABLE runs DROP COLUMN dollars; PRAGMA user_version=2; SELECT 0");
         using var upgraded = new SqliteRunHistoryStore(paths);
         JobExecution read = Assert.Single(await upgraded.QueryAsync(new() { IncludeSteps = true, IncludeExcerpt = true }, cancel));
         Assert.Equal((job.Id, "kept", "a", 0), (read.Id, read.LogExcerpt, read.FailingStep, read.Steps.Count));
-        Assert.Equal(3L, await ScalarAsync("PRAGMA user_version"));
+        Assert.Equal(4L, await ScalarAsync("PRAGMA user_version"));
         await upgraded.SaveAsync(job, cancel);
         Assert.Single(Assert.Single(await upgraded.QueryAsync(new() { IncludeSteps = true }, cancel)).Steps);
     }

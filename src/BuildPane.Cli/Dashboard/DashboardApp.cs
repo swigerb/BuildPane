@@ -13,7 +13,7 @@ public sealed record BuildsAccess(BuildsMonitor Monitor, IBuildsClient Client, B
 
 public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000,
     MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null, IRunHistoryStore? history = null, RerunService? rerun = null,
-    BuildsAccess? builds = null)
+    BuildsAccess? builds = null, Palette? palette = null)
 {
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
@@ -33,7 +33,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         bool quitSent = false;
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
-        IRenderable Render() => DashboardView.Render(WithQueueAlerts(source.Current), view, console.Profile.Width, console.Profile.Height, time.GetUtcNow());
+        IRenderable Render() => (palette ?? Palette.Dark).Apply(DashboardView.Render(WithQueueAlerts(source.Current), view, console.Profile.Width, console.Profile.Height, time.GetUtcNow()));
         // The daemon has no GitHub access, so whoever shows the alerts about queued jobs works them out.
         DashboardSnapshot WithQueueAlerts(DashboardSnapshot snapshot) =>
             builds?.Monitor.QueueAlerts(snapshot.Runners) is { Count: > 0 } queue ? snapshot with { Alerts = [.. snapshot.Alerts, .. queue] } : snapshot;

@@ -61,8 +61,26 @@ public sealed class RunHistorySchemaTests : IDisposable
             }
         }
         finally { foreach (var store in stores) store.Dispose(); }
-        Assert.Equal(3L, await ExecuteAsync("PRAGMA user_version"));
+        Assert.Equal(4L, await ExecuteAsync("PRAGMA user_version"));
         Assert.Equal("wal", await ExecuteAsync("PRAGMA journal_mode"));
+    }
+
+    [Fact]
+    public async Task Totals_have_the_dollars_of_priced_runs_and_count_the_others()
+    {
+        using var store = new SqliteRunHistoryStore(paths);
+        Assert.Equal(0, (await store.SummarizeAsync(new(), cancel)).DollarsSaved);
+        await store.SaveAsync(Job(JobResult.Succeeded, 0, 90) with { Saved = new(2, 4) }, cancel);
+        Assert.Null((await store.SummarizeAsync(new(), cancel)).DollarsSaved);
+        await store.SaveAsync(Job(JobResult.Succeeded, 5, 90) with { Repository = "o/new", Saved = new(2, 4) { Dollars = 0.012m } }, cancel);
+        await store.SaveAsync(Job(JobResult.Succeeded, 10, 90) with { Repository = "o/new", Saved = new(1, 2) { Dollars = 0.5m } }, cancel);
+        await store.SaveAsync(Job(JobResult.Skipped, 15, 1) with { Repository = "o/public", Saved = new(0, 0) }, cancel);
+        RunHistorySummary summary = await store.SummarizeAsync(new(), cancel);
+        Assert.Equal(0.512m, summary.DollarsSaved);
+        Assert.Equal(1, summary.UnpricedRuns);
+        Assert.Equal(0.512m, summary.Repositories.Single(repository => repository.Repository == "o/new").DollarsSaved);
+        Assert.Equal(0, summary.Repositories.Single(repository => repository.Repository == "o/public").DollarsSaved);
+        Assert.Null(summary.Repositories.Single(repository => repository.UnpricedRuns == 1).DollarsSaved);
     }
 
     [Fact]
@@ -91,7 +109,7 @@ public sealed class RunHistorySchemaTests : IDisposable
         Assert.Equal(1L, await ExecuteAsync("PRAGMA user_version"));
         await transaction.RollbackAsync(cancel);
         Assert.Empty(await store.QueryAsync(new(), cancel));
-        Assert.Equal(3L, await ExecuteAsync("PRAGMA user_version"));
+        Assert.Equal(4L, await ExecuteAsync("PRAGMA user_version"));
     }
 
     [Fact]
@@ -154,6 +172,8 @@ public sealed class RunHistorySchemaTests : IDisposable
         RepositorySummary repository = Assert.Single(summary.Repositories, value => value.Repository == "o/r");
         Assert.Equal(TimeSpan.FromSeconds(120), repository.TotalDuration);
         Assert.Equal(3, repository.BillableMinutesSaved);
+        Assert.Null(repository.DollarsSaved);
+        Assert.Equal(2, repository.UnpricedRuns);
         Assert.Equal(6, repository.LinuxEquivalentMinutesSaved);
     }
 
