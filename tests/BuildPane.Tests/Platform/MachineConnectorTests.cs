@@ -145,15 +145,18 @@ public sealed class MachineConnectorTests
     public async Task Noise_without_end_and_silence_are_given_up_on()
     {
         using var stop = new CancellationTokenSource();
-        var noise = new Pipes(async (_, output) => 
+        var noise = new Pipes(async (_, output) =>
         {
             // Writing to a closed pipe in memory does not fail, so this stops when the connector is done with it.
             while (!stop.IsCancellationRequested) await output.WriteAsync(Encoding.ASCII.GetBytes("noise\n"), TestContext.Current.CancellationToken);
             return (0, "");
         });
-        Assert.Equal(MachineStatus.Unreachable, (await Connector(noise).ConnectAsync(Ssh, TestContext.Current.CancellationToken)).Status);
-        Assert.True(noise.Last!.Disposed);
-        await stop.CancelAsync();
+        try
+        {
+            Assert.Equal(MachineStatus.Unreachable, (await Connector(noise).ConnectAsync(Ssh, TestContext.Current.CancellationToken)).Status);
+            Assert.True(noise.Last!.Disposed);
+        }
+        finally { await stop.CancelAsync(); }
 
         var time = new FakeTimeProvider();
         var silence = new Pipes((_, _) => new TaskCompletionSource<(int, string)>().Task);
