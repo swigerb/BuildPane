@@ -129,7 +129,6 @@ public sealed class JobProcessesTests
         finally { if (!shell.HasExited) shell.Kill(true); }
     }
 
-    /// <summary>Listener 1 with worker 2 and helper 6; the job runs 3 with 4 below it, and 7.</summary>
     [Fact]
     public void The_time_of_an_ended_child_counts_only_from_the_last_sample()
     {
@@ -148,6 +147,7 @@ public sealed class JobProcessesTests
         Assert.Equal(TimeSpan.Zero, waiting.Used(waiting.Find(1)!.Value, before));
     }
 
+    /// <summary>Listener 1 with worker 2 and helper 6; the job runs 3 with 4 below it, and 7.</summary>
     private sealed class System : IProcessSampler, IProcessControl
     {
         private static readonly Dictionary<int, string> Names = new() { [1] = "Runner.Listener", [2] = "Runner.Worker", [3] = "bash", [4] = "cc", [5] = "old", [6] = "conhost", [7] = "node", [9] = "browser" };

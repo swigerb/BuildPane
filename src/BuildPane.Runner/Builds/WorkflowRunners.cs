@@ -107,7 +107,7 @@ internal static partial class WorkflowRunners
     private static partial Regex Expression();
     [GeneratedRegex(@"(?<![\w-])self-hosted(?![\w-])", RegexOptions.IgnoreCase)]
     private static partial Regex SelfHosted();
-    [GeneratedRegex("""^\s*["']?matrix["']?\s*:""")]
+    [GeneratedRegex("""(^|[{,])\s*["']?matrix["']?\s*:""")]
     private static partial Regex MatrixKey();
     [GeneratedRegex(@"^(ubuntu|windows|macos)-|-latest$", RegexOptions.IgnoreCase)]
     private static partial Regex HostedPart();

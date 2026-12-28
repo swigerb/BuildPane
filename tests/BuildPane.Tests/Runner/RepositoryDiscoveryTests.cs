@@ -37,6 +37,8 @@ public sealed class RepositoryDiscoveryTests
     [InlineData("name: Deploy to the self-hosted server\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo self-hosted", SelfHostedUse.No, "")]
     [InlineData("runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    name: self-hosted", SelfHostedUse.No, "")]
     [InlineData("runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        include:\n          - os: self-hosted", SelfHostedUse.Yes, "")]
+    [InlineData("runs-on: ${{ matrix.os }}\n    strategy: { matrix: { os: [self-hosted, ubuntu-latest] } }", SelfHostedUse.Yes, "")]
+    [InlineData("runs-on: ${{ matrix.os }}\n    strategy: { matrix: \"${{ fromJSON(needs.a.outputs.b) }}\" }", SelfHostedUse.Possible, "")]
     [InlineData("name: self-hosted is only a word here", SelfHostedUse.No, "")]
     [InlineData("runs-on:", SelfHostedUse.No, "")]
     [InlineData("runs-on: [", SelfHostedUse.No, "")]
