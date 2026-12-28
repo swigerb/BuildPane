@@ -36,7 +36,7 @@ try {
     Assert-Content $formula 'class Buildpane < Formula'
     Assert-Content $formula '  version "0.1.0-rc.1"'
     Assert-Content $formula 'bin.install "buildpane"'
-    Assert-Content $formula 'prefix.install "LICENSE"'
+    Assert-Content $formula 'prefix.install "LICENSE", "THIRD-PARTY-NOTICES.txt"'
     Assert-Content $formula 'assert_match version.to_s'
     foreach ($rid in $rids) {
         $name = if ($rid.StartsWith('win-')) { "buildpane-$version-$rid.zip" } else { "buildpane-$version-$rid.tar.gz" }

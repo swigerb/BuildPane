@@ -15,6 +15,7 @@ on:
       - 'nuget.config'
       - 'BuildPane.slnx'
       - 'LICENSE'
+      - 'THIRD-PARTY-NOTICES.txt'
   workflow_dispatch:
 
 permissions:
@@ -135,10 +136,10 @@ jobs:
           cp LICENSE publish/LICENSE
           if [[ "$RID" == win-* ]]; then
             test -f publish/buildpane.exe
-            (cd publish && 7z a "../dist/buildpane-$VERSION-$RID.zip" buildpane.exe LICENSE)
+            (cd publish && 7z a "../dist/buildpane-$VERSION-$RID.zip" buildpane.exe LICENSE THIRD-PARTY-NOTICES.txt)
           else
             test -f publish/buildpane
-            tar -czf "dist/buildpane-$VERSION-$RID.tar.gz" -C publish buildpane LICENSE
+            tar -czf "dist/buildpane-$VERSION-$RID.tar.gz" -C publish buildpane LICENSE THIRD-PARTY-NOTICES.txt
           fi
       - name: Smoke test the archived binary natively
         shell: pwsh
@@ -221,16 +222,19 @@ jobs:
             archive="buildpane-$VERSION-$rid.$extension"
             test -s "$archive"
             if [[ "$rid" == win-* ]]; then
-              diff -u <(printf 'LICENSE\nbuildpane.exe\n') <(unzip -Z1 "$archive" | sort)
+              diff -u <(printf 'LICENSE\nTHIRD-PARTY-NOTICES.txt\nbuildpane.exe\n') <(unzip -Z1 "$archive" | sort)
               unzip -p "$archive" LICENSE | grep 'MIT License' >/dev/null
+              unzip -p "$archive" THIRD-PARTY-NOTICES.txt | grep '^\.NET Runtime ' >/dev/null
             else
-              diff -u <(printf 'LICENSE\nbuildpane\n') <(tar -tzf "$archive" | sort)
+              diff -u <(printf 'LICENSE\nTHIRD-PARTY-NOTICES.txt\nbuildpane\n') <(tar -tzf "$archive" | sort)
               tar -xOzf "$archive" LICENSE | grep 'MIT License' >/dev/null
+              tar -xOzf "$archive" THIRD-PARTY-NOTICES.txt | grep '^\.NET Runtime ' >/dev/null
               tar -tvzf "$archive" | grep -E '^-rwx[^ ]* .* buildpane$' >/dev/null
             fi
           done
           test "$(find . -maxdepth 1 -type f -name 'buildpane-*' | wc -l)" -eq 6
           test "$(find . -maxdepth 1 -type f -name '*.nupkg' | wc -l)" -eq 1
+          unzip -p ./*.nupkg THIRD-PARTY-NOTICES.txt | grep 'ModelContextProtocol.Core' >/dev/null
           sha256sum buildpane-* *.nupkg > SHA256SUMS
           sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

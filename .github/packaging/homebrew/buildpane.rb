@@ -26,7 +26,7 @@ class Buildpane < Formula
 
   def install
     bin.install "buildpane"
-    prefix.install "LICENSE"
+    prefix.install "LICENSE", "THIRD-PARTY-NOTICES.txt"
   end
 
   test do

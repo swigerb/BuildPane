@@ -71,6 +71,9 @@ try {
     Write-Archive
     Assert-Failure 'Missing MIT LICENSE' $rid
     Set-Content -LiteralPath (Join-Path $source 'LICENSE') -Value 'MIT License'
+    Write-Archive
+    Assert-Failure 'Missing THIRD-PARTY-NOTICES.txt' $rid
+    Set-Content -LiteralPath (Join-Path $source 'THIRD-PARTY-NOTICES.txt') -Value '.NET Runtime'
     if (-not $IsWindows) {
         & chmod 644 (Join-Path $source $executable)
         if ($LASTEXITCODE -ne 0) { throw "chmod exited $LASTEXITCODE" }
