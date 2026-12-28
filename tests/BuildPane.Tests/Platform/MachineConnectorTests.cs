@@ -270,9 +270,11 @@ public sealed class MachineConnectorTests
         }
         await using Stream relay = await BridgeTransport.ConnectSameUserAsync(name, TestContext.Current.CancellationToken);
         await accepted;
-        await relay.WriteAsync("hi"u8.ToArray(), TestContext.Current.CancellationToken);
+        // The pipe has no buffer, so a write waits for its reader.
         byte[] received = new byte[2];
-        await server.ReadExactlyAsync(received, TestContext.Current.CancellationToken);
+        Task reading = server.ReadExactlyAsync(received, TestContext.Current.CancellationToken).AsTask();
+        await relay.WriteAsync("hi"u8.ToArray(), TestContext.Current.CancellationToken);
+        await reading;
         Assert.Equal("hi"u8.ToArray(), received);
     }
 
