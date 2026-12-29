@@ -325,6 +325,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # For the attestation: a short-lived signing identity, and storing the result.
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -344,6 +348,10 @@ jobs:
             packaging/winget/*.yaml
             packaging/homebrew/*.rb
           fail_on_unmatched_files: true
+      - name: Record that these files were built here
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
 
   nuget:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.validate.outputs.nuget == 'true'
@@ -378,6 +386,9 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [validate, github]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      attestations: read
     strategy:
       fail-fast: false
       matrix:
@@ -398,6 +409,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "$TAG" --repo "$GH_REPO" --pattern 'buildpane-*.zip' --pattern 'buildpane-*.tar.gz' --pattern 'BuildPane.*.nupkg' --pattern 'SHA256SUMS' --dir dist
+          for file in dist/*; do gh attestation verify "$file" --repo "$GH_REPO" --signer-workflow "$GH_REPO/.github/workflows/release.yml"; done
       - name: Verify and smoke test the published assets
         shell: pwsh
         env:

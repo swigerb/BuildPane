@@ -14,7 +14,7 @@ BuildPane manages GitHub's official `actions/runner` on Windows, macOS and Linux
 
 ## Quickstart
 
-Download the self-contained binary for your operating system and architecture from [GitHub Releases](https://github.com/swigerb/BuildPane/releases). No .NET installation is needed. Extract it and put `buildpane` (`buildpane.exe` on Windows) on your `PATH`. To verify the download, compare its SHA-256 checksum with `SHA256SUMS` from the same release.
+Download the self-contained binary for your operating system and architecture from [GitHub Releases](https://github.com/swigerb/BuildPane/releases). No .NET installation is needed. Extract it and put `buildpane` (`buildpane.exe` on Windows) on your `PATH`. To verify the download, compare its SHA-256 checksum with `SHA256SUMS` from the same release. From version 0.3, `gh attestation verify <file> --repo swigerb/BuildPane` also proves that the file was built from this repository by its release workflow.
 
 The binaries aren't [code-signed](https://github.com/swigerb/BuildPane/blob/main/docs/signing.md) yet. After verifying the checksum, on macOS you can clear the browser's quarantine flag with `xattr -d com.apple.quarantine buildpane`; on Windows, SmartScreen may warn—choose **More info**, then **Run anyway**.
 
@@ -88,7 +88,7 @@ BuildPane can notify you about jobs. All of it is off initially; turn it on unde
 { "notifications": { "onFailure": true, "onComplete": false, "onAlert": true } }
 ```
 
-`onFailure` is for failed jobs, `onComplete` for every finished job and `onAlert` for the [job alerts](#job-alerts) below. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it cannot show them, for example because Windows notifications are turned off, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
+`onFailure` is for jobs that failed or ended without a clear result, for example because the runner crashed, `onComplete` for every finished job and `onAlert` for the [job alerts](#job-alerts) below. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it cannot show them, for example because Windows notifications are turned off, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
 
 `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
