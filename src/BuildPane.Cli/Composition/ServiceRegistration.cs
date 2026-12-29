@@ -12,6 +12,7 @@ using BuildPane.Core.Redaction;
 using BuildPane.Platform.Ipc;
 using BuildPane.Platform.Metrics;
 using BuildPane.Platform.Notifications;
+using BuildPane.Platform.Power;
 using BuildPane.Platform.Processes;
 using BuildPane.Platform.Startup;
 using BuildPane.Runner.Builds;
@@ -81,8 +82,9 @@ public static class ServiceRegistration
         services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
             sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>()));
+            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>(), sp.GetRequiredService<IKeepAwake>()));
         services.AddSingleton<IDesktopNotifications>(sp => new DesktopNotifications(sp.GetRequiredService<IProcessRunner>()));
+        services.AddSingleton<IKeepAwake, KeepAwake>();
         services.AddSingleton<DesktopNotifier>();
         services.AddSingleton<SupervisionHost>();
         services.AddSingleton<ShutdownSignals>();

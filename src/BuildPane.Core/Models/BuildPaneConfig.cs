@@ -47,6 +47,8 @@ public sealed record BuildPaneSettings
 
     public int LowDiskThresholdGigabytes { get; init; } = 10;
     public int MetricsIntervalSeconds { get; init; } = 2;
+    /// <summary>Keep the machine from going to sleep by itself while a job runs.</summary>
+    public bool KeepAwake { get; init; } = true;
     public int LogBufferLines { get; init; } = 2000;
 
     /// <summary>0 keeps history forever.</summary>

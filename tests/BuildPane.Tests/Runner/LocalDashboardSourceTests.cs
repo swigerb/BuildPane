@@ -452,6 +452,50 @@ public sealed class LocalDashboardSourceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    [Fact]
+    public async Task The_pc_stays_awake_only_while_a_job_runs_and_the_setting_allows_it()
+    {
+        var fleet = new Fleet();
+        fleet.Change();
+        var awake = new Awake();
+        var log = new LogHub(new SecretRedactor(), TimeProvider.System);
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var config = new MemoryConfig();
+        var source = LocalDashboardSource.FromConfigStore(fleet, new Metrics(), new FailingHistory(), log, config, "1", time, keepAwake: awake);
+        await source.StartAsync(TestContext.Current.CancellationToken);
+        async Task Until(bool expected)
+        {
+            for (int i = 0; i < 500 && awake.Current != expected; i++) { time.Advance(TimeSpan.FromSeconds(2)); await Task.Delay(10, TestContext.Current.CancellationToken); }
+            Assert.Equal(expected, awake.Current);
+        }
+        await Until(false);
+        fleet.Job = new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "build", StartedAt = time.GetUtcNow() };
+        await Until(true);
+        config.Value = config.Value with { Settings = new() { KeepAwake = false } };
+        await Until(false);
+        config.Value = config.Value with { Settings = new() };
+        await Until(true);
+        fleet.Job = null;
+        await Until(false);
+        fleet.Job = new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "build", StartedAt = time.GetUtcNow() };
+        await Until(true);
+        await source.DisposeAsync();
+        Assert.False(awake.Current);
+    }
+
+    private sealed class MemoryConfig : IConfigStore
+    {
+        internal BuildPaneConfig Value { get; set; } = new();
+        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Value);
+        public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default) => Task.FromResult(Value = update(Value));
+    }
+
+    private sealed class Awake : IKeepAwake
+    {
+        internal bool? Current;
+        public ValueTask<string?> SetAsync(bool awake) { Current = awake; return ValueTask.FromResult<string?>(null); }
+    }
+
     private sealed class Metrics : IHostMetricsProvider
     {
         internal volatile bool Fail;

@@ -202,6 +202,10 @@ If the file is invalid or missing, the problem is logged once and the current ru
 
 Changes are not followed while the supervising process itself is stopping: a runner resumed meanwhile starts the next time, `runner remove --force` waits for the drain, and `buildpane stop --force` cancels the jobs.
 
+### Keeping the machine awake
+
+`LocalDashboardSource` asks `IKeepAwake` on every update, so within seconds of a job starting or ending. Windows gets a power request (`PowerRequestSystemRequired` and `PowerRequestExecutionRequired`), which goes away with the process. macOS and Linux run `caffeinate -i cat` or `systemd-inhibit --what=idle cat`: `cat` ends when its input closes, so a killed daemon leaves nothing behind. Only the idle lock is taken, because the sleep lock would also refuse the Sleep that a user chooses. A missing helper is not an error; a refusal is logged once for each job.
+
 ### Ephemeral runners
 
 An ephemeral runner deletes its registration after one job, so every cycle needs a new token. BuildPane requests it from `gh` immediately before registering. If `gh` is missing, signed out or lacks permission, the runner enters `NeedsRegistration` with instructions and is not retried in a loop. Setup warns about this in advance. A manually entered token covers only the first registration.

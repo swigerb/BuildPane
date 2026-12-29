@@ -117,6 +117,12 @@ BuildPane points out jobs that may need you, in the header, the runner lists, `b
 
 `0` turns an alert off, and a changed setting applies without a restart. The runner passes on output in blocks, so a job that prints very little can look silent; raise `stuckMinutes` if that happens. The last two need a signed-in `gh`. Jobs for GitHub-hosted runners, such as `ubuntu-latest`, are left out; a larger hosted runner with a name of your own cannot be told apart from a self-hosted one.
 
+### Sleep
+
+While a job runs, BuildPane keeps the computer from going to sleep by itself. The screen can still turn off, and closing the lid or choosing Sleep works as always. `"keepAwake": false` under `settings` turns this off without a restart.
+
+Windows ends such requests about 5 minutes after the sleep timeout on laptops with Modern Standby that run on battery. On Linux this needs systemd, and a desktop with its own sleep timer may not follow it.
+
 ### Paused runners that become too old
 
 GitHub gives jobs to a runner version only until 63 days after a newer version came out. A runner that listens updates itself, but a paused or stopped one doesn't. From a week before that date, the dashboard, `buildpane status` and `buildpane doctor` name the runner, the date and the command to run: `buildpane runner update <runner>`. BuildPane asks GitHub for the date once a day with `gh`, and shows nothing when GitHub gives none.
