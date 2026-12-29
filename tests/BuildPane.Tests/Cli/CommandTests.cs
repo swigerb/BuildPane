@@ -96,6 +96,7 @@ public sealed partial class CommandTests
         Assert.Equal(int.MaxValue, setup.History.Query.Limit);
         Assert.True(setup.History.Query.IncludeExcerpt);
         Assert.Equal(0, (await setup.Tester.RunAsync(["logs", "--last-failed"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("jobs.log", setup.Console.Output);
         Assert.Equal(JobResult.Failed, setup.History.Query!.Result);
         Assert.Equal(1, setup.History.Query.Limit);
         Assert.True(setup.History.Query.IncludeExcerpt);

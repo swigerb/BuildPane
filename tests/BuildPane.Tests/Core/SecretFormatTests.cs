@@ -32,7 +32,7 @@ public sealed class SecretFormatTests
     public void Masks_known_formats_wherever_they_stand(string secret, string masked)
     {
         var redactor = new SecretRedactor();
-        foreach (string pattern in new[] { "{0}", "using {0} now", "[\"{0}\"]", "a={0}", "({0})", "end {0}", "{\"text\":\"one\\n{0}\"}" })
+        foreach (string pattern in new[] { "{0}", "using {0} now", "[\"{0}\"]", "a={0}", "({0})", "end {0}", "{\"text\":\"one\\n{0}\"}", "\\u0022{0}\\u0022" })
         {
             string clean = redactor.Redact(pattern.Replace("{0}", secret, StringComparison.Ordinal));
             Assert.Equal(pattern.Replace("{0}", masked, StringComparison.Ordinal), clean);
@@ -94,9 +94,9 @@ public sealed class SecretFormatTests
     {
         var key = new PrivateKeyLines();
         var redactor = new SecretRedactor();
-        foreach (string kind in new[] { "RSA ", "PGP " })
+        foreach ((string kind, string tail) in new[] { ("RSA ", "Qm9vaw=="), ("PGP ", "=Qm9v"), ("", "Qm9v") })
         {
-            string all = string.Join('\n', Key(kind, "\n").Split('\n').Select(line => redactor.Redact(key.Mask(pattern.Replace("{0}", line, StringComparison.Ordinal)))));
+            string all = string.Join('\n', Key(kind, "\n", tail).Split('\n').Select(line => redactor.Redact(key.Mask(pattern.Replace("{0}", line, StringComparison.Ordinal)))));
             Assert.DoesNotContain("PRIVATE KEY", all, StringComparison.Ordinal);
             Assert.DoesNotContain(Letters[..10], all, StringComparison.Ordinal);
             Assert.DoesNotContain("Qm9v", all, StringComparison.Ordinal);
@@ -124,11 +124,11 @@ public sealed class SecretFormatTests
         Assert.Equal("Done", key.Mask("Done"));
     }
 
-    private static string Key(string kind, string line)
+    private static string Key(string kind, string line, string tail = "Qm9vaw==")
     {
         string block = kind == "PGP " ? " BLOCK" : "";
         var text = new StringBuilder("-----BEGIN " + kind + "PRIVATE KEY" + block + "-----" + line);
         for (int index = 0; index < 5; index++) text.Append(Letters).Append(line);
-        return text.Append("Qm9vaw==").Append(line).Append("-----END " + kind + "PRIVATE KEY" + block + "-----").ToString();
+        return text.Append(tail).Append(line).Append("-----END " + kind + "PRIVATE KEY" + block + "-----").ToString();
     }
 }

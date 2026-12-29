@@ -23,7 +23,7 @@ public sealed class SecretRedactor : ISecretRedactor
     private static readonly Regex Formats = new(
         @"(?<keep>\bsig=)(?:[A-Za-z0-9%+/=_-]|" + Escaped + "){20,}|"
         + @"(?<keep>\bhooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]{20,}|"
-        + @"(?<keep>\\[nrt]|\b)(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b"
+        + @"(?<keep>\\[nrt]|\\u[0-9A-Fa-f]{4}|\b)(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b"
         + @"|npm_[A-Za-z0-9]{36}\b"
         + @"|oy2[a-z0-9]{43}\b"
         + @"|xox[a-z]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}"

@@ -70,13 +70,13 @@ internal sealed class WorkFolderSizeCache : IDisposable
         if (entry.Measured is not { } measured) return true;
         TimeSpan age = time.GetElapsedTime(measured);
         if (age < interval) return false;
-        // Cleaning removes whole checkouts, which shows in the folder itself.
+        // Cleaning removes checkouts, which shows in the folder itself, or in the checkout if a file in it could not be removed.
         return entry.Changed || age >= IdleInterval || working.Contains(path) || entry.Written != Written(path);
     }
 
     private static DateTime? Written(string path)
     {
-        try { return Directory.GetLastWriteTimeUtc(path); }
+        try { return new DirectoryInfo(path).EnumerateDirectories().Select(directory => directory.LastWriteTimeUtc).Append(Directory.GetLastWriteTimeUtc(path)).Max(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
     }
 

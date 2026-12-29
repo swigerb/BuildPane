@@ -5,7 +5,7 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Commands;
 
-public sealed class LogsCommand(CommandOutput output, IRunHistoryStore history) : BuildPaneCommand<LogsSettings>(output)
+public sealed class LogsCommand(CommandOutput output, IRunHistoryStore history, IAppPaths paths) : BuildPaneCommand<LogsSettings>(output)
 {
     protected override async Task<int> RunAsync(LogsSettings settings, CancellationToken cancellationToken)
     {
@@ -32,6 +32,7 @@ public sealed class LogsCommand(CommandOutput output, IRunHistoryStore history) 
                     foreach (string line in job.LogExcerpt.ReplaceLineEndings("\n").Split('\n')) Output.Line(line);
             }
         }
+        if (!settings.Json) Output.Line($"Log files: {paths.LogsDirectory} (daemon.log: BuildPane's messages, jobs.log: the latest job output)");
         return 0;
     }
 }

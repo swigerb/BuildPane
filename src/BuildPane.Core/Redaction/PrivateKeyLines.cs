@@ -19,6 +19,7 @@ public sealed class PrivateKeyLines
     private static readonly char[] Around = [' ', '\t', '+', '-', '>', '#', '"', '\'', '\\', ',', ';'];
     private int left;
     private int other;
+    private bool afterFullLine;
 
     public string Mask(string line)
     {
@@ -27,6 +28,7 @@ public sealed class PrivateKeyLines
         {
             left = End.IsMatch(line, begin.Index) ? 0 : MaxLines;
             other = 0;
+            afterFullLine = false;
             // The redactor masks the header, and a key that is on one line.
             return line;
         }
@@ -38,12 +40,14 @@ public sealed class PrivateKeyLines
             return Body.Replace(line[..end.Index], "***") + "***" + line[(end.Index + end.Length)..];
         }
         string masked = Body.Replace(line, "***");
-        if (masked.Length != line.Length) { other = 0; return masked; }
+        bool last = afterFullLine;
+        afterFullLine = masked != line;
+        if (afterFullLine) { other = 0; return masked; }
         string text = line.Trim(Around);
         if (text.EndsWith("\\n", StringComparison.Ordinal)) text = text[..^2];
         // Line numbers, times and names of containers stand in front.
-        text = text[(text.LastIndexOfAny([' ', '\t', '|']) + 1)..];
-        if (text.Length > 0 && (line.AsSpan().Trim().Length == text.Length || text.EndsWith('=')) && text.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '/' or '='))
+        text = text[(text.LastIndexOfAny([' ', '\t', '|']) + 1)..].Trim(Around);
+        if (text.Length > 0 && (line.AsSpan().Trim().Length == text.Length || last || text.EndsWith('=') || text.StartsWith('=')) && text.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '/' or '='))
         {
             other = 0;
             return line.Replace(text, "***", StringComparison.Ordinal);
