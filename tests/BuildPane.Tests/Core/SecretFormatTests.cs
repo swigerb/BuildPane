@@ -122,8 +122,6 @@ public sealed class SecretFormatTests
     [InlineData(@"{\u0022Authorization\u0022:\u0022Bearer SECRET\u0022, \u0022next\u0022:1}")]
     [InlineData(@"{\u0022api_key\u0022:\u0022SECRET with space SECRET\u0022, \u0022next\u0022:1}")]
     [InlineData(@"{\u0022redis_secret\u0022:\u0022host:6380,password=SECRET,ssl=True\u0022, \u0022next\u0022:1}")]
-    [InlineData(@"{\u0022password\u0022:\u0022ab\\\u0022SECRET\u0022, \u0022next\u0022:1}")]
-    [InlineData(@"{\u0022password\u0022:\u0022ab\\u0022SECRET\u0022, \u0022next\u0022:1}")]
     [InlineData(@"{\u0022password\u0022:\u0022SECRET\\\\\u0022, \u0022next\u0022:1}")]
     [InlineData(@"{\\u0022password\\u0022:\\u0022SECRET\\u0022, \u0022next\u0022:1}")]
     [InlineData(@"{\u0022Authorization\u0022:\u0022Digest username=x,response=SECRET\u0022, \u0022next\u0022:1}")]
@@ -135,6 +133,27 @@ public sealed class SecretFormatTests
         string text = new SecretRedactor().Redact(pattern.Replace("SECRET", Letters[..24], StringComparison.Ordinal));
         Assert.DoesNotContain(Letters[..24], text, StringComparison.Ordinal);
         Assert.Contains(@"\u0022next\u0022:1", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(@"{\u0022password\u0022:\u0022ab\\\u0022SECRET\u0022}")]
+    [InlineData(@"{\u0022password\u0022:\u0022ab\\u0022SECRET\u0022}")]
+    [InlineData(@"run SecretsDir=\u0022C:\\certs\\\u0022 password=\u0022SECRET\u0022 x")]
+    [InlineData(@"{\\\u0022password\\\u0022:\\\u0022ab\\\\\\\\\\\u0022,\\\u0022token\\\u0022:\\\u0022SECRET\\\u0022}")]
+    [InlineData(@"$passwords = \u0022a\u0022,\u0022SECRET\u0022 x")]
+    [InlineData(@"token: \u0022a\u0022,SECRET")]
+    public void Masks_the_rest_when_the_end_of_an_escaped_value_is_not_clear(string pattern) =>
+        Assert.DoesNotContain(Letters[..24], new SecretRedactor().Redact(pattern.Replace("SECRET", Letters[..24], StringComparison.Ordinal)), StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData(@"\u0022password\u0022:\u0022x\u0022, ")]
+    [InlineData(@"password=\u0022ab\\\u0022")]
+    [InlineData(@"password=\u0022ab\u0022,")]
+    public void Long_lines_take_linear_time(string part)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        new SecretRedactor().Redact(string.Concat(Enumerable.Repeat(part, 1_000_000 / part.Length)));
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
     }
 
     [Fact]
