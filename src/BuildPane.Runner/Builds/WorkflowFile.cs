@@ -1,5 +1,6 @@
 using BuildPane.Core.Models;
 using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.RepresentationModel;
 
 namespace BuildPane.Runner.Builds;
@@ -14,7 +15,7 @@ internal static class WorkflowFile
     {
         try
         {
-            if (TooDeep(text)) return null;
+            if (Unusual(text)) return null;
             var stream = new YamlStream();
             stream.Load(new StringReader(text));
             if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlMappingNode root) return null;
@@ -57,15 +58,27 @@ internal static class WorkflowFile
     private static string? Text(YamlMappingNode? node, string name) =>
         node is not null && Child(node, name) is YamlScalarNode { Value: { } value } scalar && !(scalar.Style == ScalarStyle.Plain && value is "" or "~" or "null") ? value : null;
 
-    /// <summary>The tree is built by recursion, and a stack overflow would end the process.</summary>
-    private static bool TooDeep(string text)
+    /// <summary>
+    /// The tree is built by recursion, and a stack overflow would end the process. A key that is not plain text is
+    /// hashed with all that it refers to, which a few aliases can make endless. Workflows have neither.
+    /// </summary>
+    private static bool Unusual(string text)
     {
         var parser = new Parser(new StringReader(text));
-        int depth = 0;
+        // For each open collection, whether the next node in it is a key; null in a list.
+        var open = new Stack<bool?>();
         while (parser.MoveNext())
         {
-            depth += parser.Current!.NestingIncrease;
-            if (depth > MaxDepth) return true;
+            if (parser.Current is MappingEnd or SequenceEnd) { open.Pop(); continue; }
+            if (parser.Current is not (Scalar or AnchorAlias or MappingStart or SequenceStart)) continue;
+            if (open.TryPop(out bool? key))
+            {
+                if (key == true && parser.Current is not Scalar) return true;
+                open.Push(!key);
+            }
+            if (parser.Current is MappingStart) open.Push(true);
+            else if (parser.Current is SequenceStart) open.Push(null);
+            if (open.Count > MaxDepth) return true;
         }
         return false;
     }

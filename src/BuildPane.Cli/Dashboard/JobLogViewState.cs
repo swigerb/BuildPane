@@ -14,6 +14,7 @@ public sealed class JobLogViewState
 
     private object? id;
     private bool failed;
+    private bool loading;
 
     /// <summary>Null while it is read, and when there is none.</summary>
     public IReadOnlyList<JobLogLine>? Lines { get; private set; }
@@ -40,6 +41,7 @@ public sealed class JobLogViewState
     {
         Close();
         (this.id, Title, this.failed, Page) = (id, title, failed, page);
+        loading = true;
         Message = page is null ? "Reading the log..." : "Getting the log from GitHub...";
     }
 
@@ -59,6 +61,7 @@ public sealed class JobLogViewState
     {
         // The answer can arrive after the view was closed or opened for another job.
         if (!Equals(id, job)) return;
+        loading = false;
         Lines = lines;
         Message = message;
         // What failed is what the log of a failed job is opened for.
@@ -104,7 +107,7 @@ public sealed class JobLogViewState
     /// <summary>Goes to the next (1) or previous (-1) error.</summary>
     public void FindError(int direction) => Find(direction, line => line.IsError, "##[error]", "The log has no errors.");
 
-    public void Say(string message) { if (Lines is not null) Message = message; }
+    public void Say(string message) { if (!loading) Message = message; }
 
     private void Find(int direction, Func<JobLogLine, bool> matches, string text, string none)
     {

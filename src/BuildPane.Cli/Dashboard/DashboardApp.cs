@@ -273,11 +273,11 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         {
             try
             {
-                if (jobLogs is null) { view.JobLog.Set(job.Id, null, machines?.Name is { } name ? $"The log is on {name}. Run 'buildpane logs' there." : "Logs are unavailable."); return; }
+                if (jobLogs is null) { answers.Enqueue(() => view.JobLog.Set(job.Id, null, machines?.Name is { } name ? $"The log is on {name}. Run 'buildpane logs' there." : "Logs are unavailable.")); return; }
                 IReadOnlyList<JobLogLine>? lines = await Task.Run(() => jobLogs.ReadAsync(job, token), token);
-                view.JobLog.Set(job.Id, lines, lines is null ? "No full log was kept for this job." : lines.Count == 0 ? "The log is empty." : null);
+                answers.Enqueue(() => view.JobLog.Set(job.Id, lines, lines is null ? "No full log was kept for this job." : lines.Count == 0 ? "The log is empty." : null));
             }
-            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { view.JobLog.Set(job.Id, null, "Could not read the log: " + exception.Message); }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { answers.Enqueue(() => view.JobLog.Set(job.Id, null, "Could not read the log: " + exception.Message)); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         }
 
@@ -297,7 +297,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
             answers.Enqueue(() => view.Builds.Start.Accept(request, available, workflow, error));
             if (request.Inputs is null) return;
-            view.SetNotice(error is null ? $"Started {request.Workflow!.Name} on {request.Branch}." : "The workflow did not start.");
+            view.SetNotice(error ?? $"Started {request.Workflow!.Name} on {request.Branch}.");
             if (error is not null) return;
             // GitHub lists the new run a moment later.
             for (int attempt = 0; attempt < 2; attempt++)

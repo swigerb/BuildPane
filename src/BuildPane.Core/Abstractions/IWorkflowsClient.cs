@@ -11,6 +11,6 @@ public interface IWorkflowsClient
     /// <summary>The same workflow as another branch has it, which can have other inputs. Null when it cannot be started there.</summary>
     Task<ManualWorkflow?> GetOnBranchAsync(GitHubRepository repository, ManualWorkflow workflow, string branch, CancellationToken cancellationToken = default);
 
-    /// <returns>The ID of the new run, or null when GitHub does not say, as older GitHub Enterprise servers don't.</returns>
+    /// <returns>The ID of the new run, or null when GitHub does not say, as GitHub Enterprise servers don't.</returns>
     Task<long?> StartAsync(GitHubRepository repository, ManualWorkflow workflow, string branch, IReadOnlyDictionary<string, string> inputs, CancellationToken cancellationToken = default);
 }

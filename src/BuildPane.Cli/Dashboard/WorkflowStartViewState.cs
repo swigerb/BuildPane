@@ -44,8 +44,28 @@ public sealed class WorkflowStartViewState
     /// <summary>Whether an answer from GitHub is awaited.</summary>
     public bool Busy { get; private set; }
 
-    /// <summary>False when the terminal has no room for the question, which must not be answered then.</summary>
-    public bool Visible { get; set; } = true;
+    /// <summary>First row of the summary above the question, which can be longer than the terminal is high.</summary>
+    public int Top { get; private set; }
+
+    /// <summary>Whether everything that would start has been on the screen, so that the question can be answered.</summary>
+    public bool Seen { get; private set; }
+    private int seen;
+    private int summaryRows;
+    private int summaryRoom;
+
+    /// <summary>Called for each frame with the size of the summary and the rows that it has. Returns the first row to draw.</summary>
+    public int ShowSummary(int rows, int room)
+    {
+        // Another width breaks the lines differently.
+        if (rows != summaryRows) (seen, Top) = (0, 0);
+        (summaryRows, summaryRoom) = (rows, room);
+        Top = Math.Clamp(Top, 0, Math.Max(0, rows - room));
+        if (Top <= seen) seen = Math.Max(seen, Top + room);
+        Seen = room > 0 && seen >= rows;
+        return Top;
+    }
+
+    private void ResetSummary() { Seen = false; seen = summaryRows = summaryRoom = Top = 0; }
 
     /// <summary>In the form: the branch, the inputs, and the row that starts the workflow.</summary>
     public int Rows => Step switch
@@ -123,6 +143,7 @@ public sealed class WorkflowStartViewState
 
     public void Move(int delta)
     {
+        if (Step == StartStep.Confirm) { Top = Math.Clamp(Top + Math.Clamp(delta, -Math.Max(1, summaryRoom), Math.Max(1, summaryRoom)), 0, Math.Max(0, summaryRows - summaryRoom)); return; }
         if (Input is not null || Rows == 0) return;
         bool branch = Step == StartStep.Form && Selected == 0;
         Selected = Math.Clamp(Selected + delta, 0, Rows - 1);
@@ -185,7 +206,7 @@ public sealed class WorkflowStartViewState
 
     public void Confirm()
     {
-        if (Step != StartStep.Confirm || Busy || !Visible) return;
+        if (Step != StartStep.Confirm || Busy || !Seen) return;
         Message = "Starting...";
         Ask(new(0, Repository!, Workflow, Branch, Inputs));
     }
@@ -209,10 +230,19 @@ public sealed class WorkflowStartViewState
         else if (workflow is not null)
         {
             // What was filled in stays, as far as the other branch has the same inputs.
+            string? edited = SelectedInput?.Name;
+            bool last = Selected == Rows - 1;
             Workflow = workflow;
             readBranch = request.Branch;
             foreach (string name in values.Keys.Where(name => workflow.Inputs.FirstOrDefault(input => input.Name == name) is not { } input || input.Check(values[name]) is not null).ToArray()) values.Remove(name);
-            Selected = Math.Min(Selected, Rows - 1);
+            // Stay on the same input, which can be in another place now.
+            int place = edited is null ? -1 : workflow.Inputs.ToList().FindIndex(input => input.Name == edited);
+            Selected = last ? Rows - 1 : edited is null ? Selected : place + 1;
+            if (Input is not null && edited is not null && (place < 0 || Choices(workflow.Inputs[place]).Count > 0))
+            {
+                Input = null;
+                Message = $"{request.Branch} has " + (place < 0 ? $"no input '{edited}'." : $"fixed values for '{edited}'.");
+            }
         }
         else Message = error ?? $"This workflow can't be started on {request.Branch}: the branch is missing, or has no manual trigger for it.";
         return true;
@@ -241,6 +271,8 @@ public sealed class WorkflowStartViewState
             }
         Message = null;
         Step = StartStep.Confirm;
+        // Y counts only after a frame has shown the question.
+        ResetSummary();
     }
 
     private void ReadBranch()

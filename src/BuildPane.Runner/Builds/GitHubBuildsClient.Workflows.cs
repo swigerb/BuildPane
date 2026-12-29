@@ -8,6 +8,7 @@ namespace BuildPane.Runner.Builds;
 public sealed partial class GitHubBuildsClient
 {
     private const int ConcurrentFiles = 4;
+    private const int MaxWorkflowPages = 5;
 
     public async Task<StartableWorkflows> GetStartableAsync(GitHubRepository repository, CancellationToken cancellationToken = default)
     {
@@ -16,8 +17,11 @@ public sealed partial class GitHubBuildsClient
             !root.TryGetProperty("permissions", out JsonElement permissions) || permissions.TryGetProperty("push", out JsonElement push) && push.ValueKind == JsonValueKind.True));
         if (!canStart) throw new BuildsException(new(BuildsErrorKind.NoAccess, $"Starting workflows takes write access to {repository}, which the account signed in to gh doesn't have.", repository));
         Task<List<string>> branches = GetBranchesAsync(repository, cancellationToken);
-        ManualWorkflow[] active = Parse(repository, await GetAsync(repository, "actions/workflows?per_page=100", cancellationToken), "workflows",
-            item => Text(item, "state") == "active" ? new ManualWorkflow(item.GetProperty("id").GetInt64(), Text(item, "name") ?? "", Text(item, "path") ?? "", []) : null)
+        List<ManualWorkflow?> all = [];
+        for (int page = 1; page <= MaxWorkflowPages && all.Count == (page - 1) * 100; page++)
+            all.AddRange(Parse(repository, await GetAsync(repository, FormattableString.Invariant($"actions/workflows?per_page=100&page={page}"), cancellationToken), "workflows", item =>
+                Text(item, "state") == "active" ? new ManualWorkflow(item.GetProperty("id").GetInt64(), Text(item, "name") ?? "", Text(item, "path") ?? "", []) : null));
+        ManualWorkflow[] active = all
             // GitHub's own workflows, such as the one for Dependabot, have no file.
             .OfType<ManualWorkflow>().Where(workflow => workflow.Path.StartsWith(".github/workflows/", StringComparison.Ordinal)).ToArray();
         var found = new ManualWorkflow?[active.Length];
@@ -35,7 +39,12 @@ public sealed partial class GitHubBuildsClient
         var values = new JsonObject();
         foreach ((string name, string value) in inputs) values[name] = value;
         var body = new JsonObject { ["ref"] = branch, ["inputs"] = values };
-        Answer answer = await SendAsync(repository, FormattableString.Invariant($"actions/workflows/{workflow.Id}/dispatches"), ["-X", "POST", "--input", "-"], cancellationToken, input: body.ToJsonString());
+        // Enterprise servers may not know it yet, and refuse what they don't know.
+        if (repository.Host == "github.com") body["return_run_details"] = true;
+        Answer answer;
+        try { answer = await SendAsync(repository, FormattableString.Invariant($"actions/workflows/{workflow.Id}/dispatches"), ["-X", "POST", "--input", "-"], cancellationToken, input: body.ToJsonString()); }
+        catch (BuildsException error) when (error.Error.Kind == BuildsErrorKind.Unreachable)
+        { throw new BuildsException(error.Error with { Message = error.Message + " The workflow may have started anyway; look at the list of builds before you try again." }) { Status = error.Status }; }
         if (answer.Body.Length == 0) return null;
         try
         {

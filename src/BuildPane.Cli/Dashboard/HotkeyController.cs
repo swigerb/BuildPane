@@ -292,7 +292,9 @@ public sealed class HotkeyController(IKeyReader keys)
         if (start.Step == StartStep.Confirm)
         {
             // Only Y starts it, so a stray Enter does nothing.
-            if (char.ToUpperInvariant(key.KeyChar) == 'Y') start.Confirm();
+            if (char.ToUpperInvariant(key.KeyChar) == 'Y') { if (view.Builds.Visible) start.Confirm(); }
+            else if (key.Key is ConsoleKey.UpArrow or ConsoleKey.PageUp) start.Move(key.Key == ConsoleKey.UpArrow ? -1 : -8);
+            else if (key.Key is ConsoleKey.DownArrow or ConsoleKey.PageDown) start.Move(key.Key == ConsoleKey.DownArrow ? 1 : 8);
             else if (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) == 'N') start.Escape();
             else return !LeavesPane(key);
             return true;

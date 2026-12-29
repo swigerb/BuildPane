@@ -85,11 +85,13 @@ public sealed class WorkflowRunCommand(CommandOutput output, IWorkflowsClient cl
     private async Task<string?> AskAsync(WorkflowInput input, CancellationToken cancellationToken)
     {
         string title = CommandHelpers.Clean(input.Name + (string.IsNullOrWhiteSpace(input.Description) ? "" : $" ({input.Description})"))!;
+        // Spectre would read brackets in a default as its own markup.
+        string standard = string.IsNullOrEmpty(input.Default) ? "" : CommandHelpers.Clean($" [{input.Default}]")!;
         if (input.Type == WorkflowInputType.Boolean)
             return await Output.Console.ConfirmAsync(Markup.Escape(title), input.Default == "true", cancellationToken) ? "true" : "false";
-        var prompt = new TextPrompt<string>(Markup.Escape(title + ":")).Validate(value => input.Check(value) is { } wrong && (value.Length > 0 || input.Default is null) ? ValidationResult.Error(Markup.Escape(CommandHelpers.Clean(wrong)!)) : ValidationResult.Success());
+        var prompt = new TextPrompt<string>(Markup.Escape(title + standard + ":")).Validate(value => input.Check(value) is { } wrong && (value.Length > 0 || input.Default is null) ? ValidationResult.Error(Markup.Escape(CommandHelpers.Clean(wrong)!)) : ValidationResult.Success());
         if (input.Options.Count > 0) Output.Line("  One of: " + string.Join(", ", input.Options));
-        if (!string.IsNullOrEmpty(input.Default)) prompt.DefaultValue(input.Default);
+        if (!string.IsNullOrEmpty(input.Default)) prompt.DefaultValue(input.Default).HideDefaultValue();
         else if (!input.Required) prompt.AllowEmpty();
         string answer = await Output.Console.PromptAsync(prompt, cancellationToken);
         return answer.Length == 0 ? null : answer;

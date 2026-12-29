@@ -28,7 +28,7 @@ public sealed record WorkflowInput(string Name, WorkflowInputType Type)
         {
             WorkflowInputType.Boolean when value is not ("true" or "false") => $"'{Name}' must be true or false.",
             WorkflowInputType.Number when !double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _) => $"'{Name}' must be a number.",
-            WorkflowInputType.Choice or WorkflowInputType.Environment when Options.Count > 0 && !Options.Contains(value) => $"'{Name}' must be one of: {string.Join(", ", Options)}.",
+            WorkflowInputType.Choice or WorkflowInputType.Environment when Options.Count > 0 && !Options.Contains(value, Type == WorkflowInputType.Environment ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal) => $"'{Name}' must be one of: {string.Join(", ", Options)}.",
             _ => null,
         };
     }

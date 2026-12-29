@@ -100,6 +100,10 @@ public sealed partial class BuildsTabTests
         Assert.Contains("Refused.", Frame(view, width, height));
         Assert.Equal("q1 ?xw", start.Value(Release.Inputs[0]));
         Press(view, ConsoleKey.Enter);
+        // Typed ahead, before the question was drawn.
+        Press(view, 'y');
+        Assert.Empty(start.TakeRequests());
+        Frame(view, width, height);
         Press(view, 'y');
         Assert.True(start.Accept(Assert.Single(start.TakeRequests()), null, null, null));
         Assert.False(start.IsOpen);
@@ -116,7 +120,7 @@ public sealed partial class BuildsTabTests
         Press(view, ConsoleKey.DownArrow);
         Press(view, ConsoleKey.Enter);
         Assert.Equal(StartStep.Confirm, view.Builds.Start.Step);
-        Frame(view, 40, 7);
+        Frame(view, 40, 3);
         Press(view, 'y');
         Assert.Empty(view.Builds.Start.TakeRequests());
         Frame(view, 80, 24);
@@ -132,6 +136,69 @@ public sealed partial class BuildsTabTests
         for (int step = 0; step < 2; step++) Press(view, ConsoleKey.Escape);
         Assert.False(view.Builds.Start.IsOpen);
         Assert.Equal(DashboardTab.Builds, view.Tab);
+    }
+
+    [Fact]
+    public void A_long_summary_has_to_be_read_to_the_end()
+    {
+        DashboardViewState view = View();
+        view.Builds.Update(Loaded() with { Repositories = [Api] });
+        Press(view, 'w');
+        WorkflowStartViewState start = view.Builds.Start;
+        ManualWorkflow many = new(6, "Many", ".github/workflows/many.yml", [.. Enumerable.Range(1, 25).Select(number => new WorkflowInput($"input{number}", WorkflowInputType.Text) { Default = number == 20 ? new string('v', 150) + "END" : $"value{number}" })]);
+        start.Accept(start.TakeRequests()[0], Startable with { Workflows = [many] }, null, null);
+        Press(view, ConsoleKey.Enter);
+        for (int page = 0; page < 5; page++) Press(view, ConsoleKey.PageDown);
+        Press(view, ConsoleKey.Enter);
+        string all = Frame(view, 80, 24);
+        Assert.Contains("First read it all", all);
+        Press(view, 'y');
+        Assert.Empty(start.TakeRequests());
+        // Several keys before the next frame skip lines, which then don't count as read.
+        for (int page = 0; page < 9; page++) Press(view, ConsoleKey.PageDown);
+        Assert.Contains("First read it all", Frame(view, 80, 24));
+        for (int page = 0; page < 40; page++) Press(view, ConsoleKey.UpArrow);
+        for (int line = 0; line < 40 && !start.Seen; line++) { all += Frame(view, 80, 24); Press(view, ConsoleKey.DownArrow); }
+        all += Frame(view, 80, 24);
+        for (int number = 1; number <= 25; number++) if (number != 20) Assert.Contains($"value{number}", all);
+        Assert.Contains("END", all);
+        Press(view, 'y');
+        Assert.Single(start.TakeRequests());
+    }
+
+    [Fact]
+    public void An_answer_that_arrives_while_typing_keeps_the_text_with_its_input()
+    {
+        foreach (bool gone in new[] { false, true })
+        {
+            DashboardViewState view = AtForm();
+            WorkflowStartViewState start = view.Builds.Start;
+            Press(view, ConsoleKey.RightArrow);
+            Press(view, ConsoleKey.DownArrow);
+            Press(view, ConsoleKey.Enter);
+            Press(view, 'a');
+            WorkflowInput other = new("other", WorkflowInputType.Text);
+            Assert.True(start.Accept(Assert.Single(start.TakeRequests()), null, Release with { Inputs = gone ? [other] : [other, Release.Inputs[0]] }, null));
+            Assert.Equal(!gone, start.Input is not null);
+            if (gone) Assert.Contains("no input 'version'", Frame(view, 100, 30));
+            else
+            {
+                Press(view, 'b');
+                Press(view, ConsoleKey.Enter);
+                Assert.Equal("ab", start.Value(Release.Inputs[0]));
+            }
+            Assert.Equal("", start.Value(other));
+        }
+    }
+
+    [Fact]
+    public async Task Command_shows_a_default_with_brackets_as_it_is()
+    {
+        var client = new Workflows { Available = Startable with { Workflows = [new(7, "Odd", ".github/workflows/odd.yml", [new("pattern", WorkflowInputType.Text) { Default = "[a-z]+ [red]x" }])] } };
+        var (exit, output, _) = await WorkflowAsync(client, console => { console.Input.PushTextWithEnter(""); console.Input.PushTextWithEnter("y"); }, "run", "odd.yml");
+        Assert.Equal(0, exit);
+        Assert.Contains("pattern [[a-z]+ [red]x]:", output);
+        Assert.Equal("[a-z]+ [red]x", Assert.Single(client.Started).Inputs["pattern"]);
     }
 
     [Fact]
@@ -296,7 +363,8 @@ public sealed partial class BuildsTabTests
     private sealed class Workflows : IWorkflowsClient
     {
         internal List<(ManualWorkflow Workflow, string Branch, IReadOnlyDictionary<string, string> Inputs)> Started { get; } = [];
-        public Task<StartableWorkflows> GetStartableAsync(GitHubRepository repository, CancellationToken cancellationToken = default) => Task.FromResult(Startable);
+        public Task<StartableWorkflows> GetStartableAsync(GitHubRepository repository, CancellationToken cancellationToken = default) => Task.FromResult(Available);
+        internal StartableWorkflows Available { get; init; } = Startable;
         public Task<ManualWorkflow?> GetOnBranchAsync(GitHubRepository repository, ManualWorkflow workflow, string branch, CancellationToken cancellationToken = default) =>
             Task.FromResult(branch == "gone" ? null : workflow);
         public Task<long?> StartAsync(GitHubRepository repository, ManualWorkflow workflow, string branch, IReadOnlyDictionary<string, string> inputs, CancellationToken cancellationToken = default)

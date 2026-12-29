@@ -95,6 +95,9 @@ public sealed class WorkflowsClientTests
         using JsonDocument body = JsonDocument.Parse(call.StandardInput!);
         Assert.Equal("feature/x", body.RootElement.GetProperty("ref").GetString());
         Assert.Equal("1 \"x\"", body.RootElement.GetProperty("inputs").GetProperty("version").GetString());
+        Assert.True(body.RootElement.GetProperty("return_run_details").GetBoolean());
+        gh.Answers["actions/workflows/1/dispatches"] = (502, "");
+        Assert.Contains("may have started anyway", (await Assert.ThrowsAsync<BuildsException>(() => client.StartAsync(Api, release, "main", new Dictionary<string, string>(), Token))).Message);
         gh.Answers["actions/workflows/1/dispatches"] = (204, "");
         Assert.Null(await client.StartAsync(Api, release, "main", new Dictionary<string, string>(), Token));
         gh.Answers["actions/workflows/1/dispatches"] = (422, "{\"message\":\"Unexpected inputs provided: [\\\"x\\\"]\"}");
@@ -135,6 +138,10 @@ public sealed class WorkflowsClientTests
     [Fact]
     public void A_file_that_is_nested_too_deeply_is_not_read() =>
         Assert.Null(WorkflowFile.ManualInputs("on: workflow_dispatch\nx: " + new string('[', 50_000) + new string(']', 50_000)));
+
+    [Fact]
+    public void Aliases_that_multiply_do_not_take_forever() =>
+        Assert.Null(WorkflowFile.ManualInputs("on: workflow_dispatch\na0: &a0 [x]\n" + string.Concat(Enumerable.Range(1, 60).Select(level => $"a{level}: &a{level} [*a{level - 1}, *a{level - 1}]\n")) + "? *a60\n: x\n"));
 
     [Theory]
     [InlineData(WorkflowInputType.Boolean, "yes", false)]

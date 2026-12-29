@@ -10,16 +10,15 @@ internal static class WorkflowStartPane
     {
         int contentWidth = Math.Max(0, width - (height >= 3 && width >= 3 ? 2 : 0));
         int available = Math.Max(1, height - (height >= 3 ? 2 : 1));
-        // Y starts what is shown, so there has to be room for the question and for what it is about.
-        view.Visible = view.Step != StartStep.Confirm || available >= 4;
-        List<PaneLine> lines = [Heading(view, contentWidth)];
         int room = Math.Max(0, available - 1);
+        // Comes first, because the question depends on what has been shown.
+        List<PaneLine> summary = view.Step == StartStep.Confirm ? Summary(view, room, contentWidth) : [];
+        List<PaneLine> lines = [Heading(view, contentWidth), .. summary];
         switch (view.Step)
         {
             case StartStep.Repository: List(lines, view, room, index => (view.Repositories[index].ToString(), "")); break;
             case StartStep.Workflow when view.Available is { } found: List(lines, view, room, index => (found.Workflows[index].Name, "  " + found.Workflows[index].File)); break;
             case StartStep.Form: Form(lines, view, room, contentWidth); break;
-            case StartStep.Confirm: Summary(lines, view, room, contentWidth); break;
         }
         return new PaneContent(view.Step == StartStep.Repository ? "Start a workflow" : $"Start a workflow in {view.Repository}", lines, height);
     }
@@ -27,7 +26,7 @@ internal static class WorkflowStartPane
     private static PaneLine Heading(WorkflowStartViewState view, int width)
     {
         if (view.Step == StartStep.Confirm && !view.Busy)
-            return PaneLine.Text(PaneContent.Shorten(view.Visible ? " Start this workflow?  [Y] Yes  [N/Esc] No" : " Not enough room to show what would start. Enlarge the terminal, or Esc.", width), Color.Yellow, true);
+            return PaneLine.Text(PaneContent.Shorten(view.Seen ? " Start this workflow?  [Y] Yes  [N/Esc] No" : " Start this workflow? First read it all with ↓  [N/Esc] No", width), Color.Yellow, true);
         if (view.Message is { } message) return PaneLine.Text(PaneContent.Shorten(" " + message, width), Color.Yellow);
         string text = view.Input is not null ? "Type the value  Enter done  Esc undo" : view.Step switch
         {
@@ -77,18 +76,39 @@ internal static class WorkflowStartPane
         }
     }
 
-    private static void Summary(List<PaneLine> lines, WorkflowStartViewState view, int room, int width)
+    /// <summary>What would start, in full: long values take several lines, and the whole can be scrolled.</summary>
+    private static List<PaneLine> Summary(WorkflowStartViewState view, int room, int width)
     {
-        List<(string Name, string Value)> rows = [("Repository", view.Repository!.ToString()), ("Workflow", $"{view.Workflow!.Name} ({view.Workflow.File})"), ("Branch", view.Branch),
+        List<(string Name, string Value)> items = [("Repository", view.Repository!.ToString()), ("Workflow", $"{view.Workflow!.Name} ({view.Workflow.File})"), ("Branch", view.Branch),
             .. view.Workflow.Inputs.Select(input => (input.Name, view.Value(input) is { Length: > 0 } value ? value : "(empty)"))];
-        int shown = rows.Count <= room ? rows.Count : Math.Max(0, room - 1);
-        int names = Math.Min(rows.Max(row => PaneContent.Cells(row.Name)), Math.Max(10, width / 3));
-        foreach ((string name, string value) in rows.Take(shown))
+        int names = Math.Min(items.Max(item => PaneContent.Cells(item.Name)), Math.Max(10, width / 3));
+        List<PaneLine> rows = [];
+        foreach ((string name, string value) in items)
         {
             string label = PaneContent.Shorten(name, names);
-            lines.Add(new(new Fragment($"  {label}{new string(' ', Math.Max(0, names - PaneContent.Cells(label)))}  ", Color.Grey), new Fragment(PaneContent.Shorten(value, Math.Max(0, width - names - 4)))));
+            foreach (string part in Wrap(PaneContent.Clean(value), Math.Max(2, width - names - 5)))
+            {
+                rows.Add(new(new Fragment($"  {label}{new string(' ', Math.Max(0, names - PaneContent.Cells(label)))}  ", Color.Grey), new Fragment(part)));
+                label = "";
+            }
         }
-        if (shown < rows.Count) lines.Add(PaneLine.Text($"  and {rows.Count - shown} more", Color.Yellow));
+        int top = view.ShowSummary(rows.Count, room);
+        return [.. rows.Skip(top).Take(room)];
+    }
+
+    private static IEnumerable<string> Wrap(string text, int width)
+    {
+        var line = new System.Text.StringBuilder();
+        int used = 0;
+        foreach (System.Text.Rune rune in text.EnumerateRunes())
+        {
+            string character = rune.ToString();
+            int cells = PaneContent.Cells(character);
+            if (used + cells > width) { yield return line.ToString(); line.Clear(); used = 0; }
+            line.Append(character);
+            used += cells;
+        }
+        yield return line.ToString();
     }
 
     private static string About(WorkflowInput input)
