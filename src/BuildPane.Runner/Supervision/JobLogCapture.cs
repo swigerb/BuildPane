@@ -24,6 +24,7 @@ internal sealed class JobLogCapture
     private Entry[] errorContext = [];
     // A job's masks must survive eviction from the shared redactor until its last late save.
     private readonly SecretRedactor masks = new(int.MaxValue);
+    private readonly PrivateKeyLines key = new();
     private int index;
     private static readonly Regex Escapes = new(@"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex TestResult = new(@"^\s*(?:\[\s*(?<status>PASS|FAIL|SKIP)(?:ED)?\s*\]\s*|(?<status>Passed|Failed|Skipped|PASS|FAIL|SKIP)\s+)(?<name>\S.*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -39,7 +40,7 @@ internal sealed class JobLogCapture
             string line = new(Escapes.Replace(raw, "").Where(c => !char.IsControl(c) || c == '\t').ToArray());
             if (line.Length == 0) continue;
             LogSeverity level = severity;
-            line = redactor.Redact(masks.Redact(line));
+            line = redactor.Redact(masks.Redact(key.Mask(line)));
             int id = index++;
             bool explicitError = line.Contains("##[error]", StringComparison.OrdinalIgnoreCase);
             if (explicitError) level = LogSeverity.Error;

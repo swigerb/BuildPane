@@ -110,7 +110,7 @@ BuildPane points out jobs that may need you, in the header, the runner lists, `b
 
 | Alert | When | Setting under `settings.alerts` |
 | --- | --- | --- |
-| Slow | A job runs longer than 2 times its usual duration | `slowMultiplier` |
+| Slow | A job runs longer than 2 times its usual duration, the average of its last 20 successful runs | `slowMultiplier` |
 | Possibly stuck | No new output arrived from a job and its processes used almost no CPU for 15 minutes | `stuckMinutes` |
 | Waiting | A job has been queued for 10 minutes although a listening runner here could take it | `waitingMinutes` |
 | No matching runner | A job has been queued for 10 minutes and no runner here has its labels | `waitingMinutes` |

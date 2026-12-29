@@ -181,21 +181,28 @@ public sealed class RunHistorySchemaTests : IDisposable
     public async Task Average_covers_only_completed_runs_of_the_same_job()
     {
         using var store = new SqliteRunHistoryStore(paths);
-        Assert.Null(await store.AverageDurationAsync("o/r", "ci", "build", cancel));
+        Assert.Null(await store.AverageDurationAsync("o/r", "ci", "build", "build", cancel));
         await store.SaveAsync(Job(JobResult.Canceled, 0, 1), cancel);
         await store.SaveAsync(Job(JobResult.Skipped, 0, 1), cancel);
         await store.SaveAsync(Job(JobResult.Abandoned, 0, 1), cancel);
         await store.SaveAsync(Job(JobResult.Succeeded) with { CompletedAt = null }, cancel);
-        Assert.Null(await store.AverageDurationAsync("o/r", "ci", "build", cancel));
+        Assert.Null(await store.AverageDurationAsync("o/r", "ci", "build", "build", cancel));
 
         await store.SaveAsync(Job(JobResult.Succeeded, 1, 60), cancel);
-        Assert.Equal(TimeSpan.FromSeconds(60), await store.AverageDurationAsync("o/r", "ci", "build", cancel));
-        await store.SaveAsync(Job(JobResult.Failed, 2, 30), cancel);
+        Assert.Equal(TimeSpan.FromSeconds(60), await store.AverageDurationAsync("o/r", "ci", "build", "build", cancel));
+        long? before = store.Changes;
+        await store.SaveAsync(Job(JobResult.Failed, 2, 1), cancel);
+        Assert.True(store.Changes > before);
         await store.SaveAsync(Job(JobResult.SucceededWithIssues, 3, 90) with { Repository = "O/R" }, cancel);
         await store.SaveAsync(Job(JobResult.Succeeded, 4, 900) with { JobKey = "deploy" }, cancel);
         await store.SaveAsync(Job(JobResult.Succeeded, 5, 900) with { Workflow = "nightly" }, cancel);
         await store.SaveAsync(Job(JobResult.Succeeded, 6, 900) with { Repository = "o/other" }, cancel);
-        Assert.Equal(TimeSpan.FromSeconds(60), await store.AverageDurationAsync("o/r", "ci", "build", cancel));
+        await store.SaveAsync(Job(JobResult.Succeeded, 7, 900) with { JobName = "build (slow)" }, cancel);
+        Assert.Equal(TimeSpan.FromSeconds(75), await store.AverageDurationAsync("o/r", "ci", "build", "build", cancel));
+        Assert.Equal(TimeSpan.FromSeconds(900), await store.AverageDurationAsync("o/r", "ci", "build", "build (slow)", cancel));
+
+        for (int run = 0; run < SqliteRunHistoryStore.ComparedRuns; run++) await store.SaveAsync(Job(JobResult.Succeeded, 10 + run, 200), cancel);
+        Assert.Equal(TimeSpan.FromSeconds(200), await store.AverageDurationAsync("o/r", "ci", "build", "build", cancel));
     }
 
     private static JobExecution Job(JobResult result, int minute = 0, int seconds = 60) => new()

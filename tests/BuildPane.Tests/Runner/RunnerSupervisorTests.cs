@@ -1515,7 +1515,7 @@ public sealed class RunnerSupervisorTests
         }
         public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => inner.QueryAsync(query, cancellationToken);
         public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => inner.SummarizeAsync(query, cancellationToken);
-        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => inner.AverageDurationAsync(repository, workflow, jobKey, cancellationToken);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, string jobName, CancellationToken cancellationToken = default) => inner.AverageDurationAsync(repository, workflow, jobKey, jobName, cancellationToken);
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => inner.PruneAsync(olderThan, cancellationToken);
     }
 

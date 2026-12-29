@@ -6,6 +6,12 @@ namespace BuildPane.Core.Abstractions;
 public interface IRunHistoryStore
 {
     /// <summary>
+    /// Rises whenever this instance has changed the history, so that totals are only read again when they can differ.
+    /// Only the supervising process writes history. Null when the store doesn't keep count.
+    /// </summary>
+    long? Changes => null;
+
+    /// <summary>
     /// Inserts or replaces by <see cref="JobExecution.Id"/>. Free text must already be redacted.
     /// A null <see cref="JobExecution.RunUrl"/>, <see cref="JobExecution.FailingStep"/> or
     /// <see cref="JobExecution.LogExcerpt"/>, or a job without steps, keeps the stored value, because a job is saved again when its metadata arrives.
@@ -20,10 +26,10 @@ public interface IRunHistoryStore
     Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Mean duration of the completed runs of one job, or null without any. Only runs that passed or failed count,
-    /// because the others say nothing about how long the job takes.
+    /// Mean duration of the latest successful runs of one job, or null without any. Failed runs often end early, so they
+    /// say little about how long the job takes. Matrix jobs share a key but not a name, and can take very different times.
     /// </summary>
-    Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default);
+    Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, string jobName, CancellationToken cancellationToken = default);
 
     /// <summary>Deletes runs that started before <paramref name="olderThan"/> and returns how many.</summary>
     Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default);

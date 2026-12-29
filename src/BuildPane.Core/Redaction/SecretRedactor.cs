@@ -14,6 +14,23 @@ public sealed class SecretRedactor : ISecretRedactor
         + @"(?<bearer>\bBearer[ \t]+)[A-Za-z0-9._~+/-]+=*|"
         + @"(?:gh[pousr]_[A-Za-z0-9._-]{12,}|github_pat_[A-Za-z0-9_]{12,}\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Multiline);
+    // Formats that are recognized without a name in front. The case matters: it keeps ordinary words out.
+    private const string KeyLine = @"(?:\s|\\[rn])";
+    private static readonly Regex Formats = new(
+        @"(?<keep>\bsig=)[A-Za-z0-9%+/=_-]{20,}|"
+        + @"(?<keep>\bhooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]{20,}|"
+        + @"\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b"
+        + @"|npm_[A-Za-z0-9]{36}\b"
+        + @"|oy2[a-z0-9]{43}\b"
+        + @"|xox[a-z]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}"
+        + @"|sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj|svcacct|admin|or-v1)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{48,}"
+        + @"|AIza[A-Za-z0-9_-]{35}|ya29\.[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}"
+        + @"|[rs]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{24,}"
+        + @"|glpat-[A-Za-z0-9_.-]{20,}|pypi-[A-Za-z0-9_-]{50,}|hf_[A-Za-z0-9]{34}\b"
+        + @"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)|"
+        + "-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----" + KeyLine + @"*(?:[A-Z][A-Za-z-]+: [^\r\n\\]*" + KeyLine + "+)*"
+        + "(?:" + KeyLine + "*[A-Za-z0-9+/=]{16,})*(?:" + KeyLine + "*[A-Za-z0-9+/=]*" + KeyLine + "*-----END [A-Z ]{0,20}PRIVATE KEY-----)?",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.ExplicitCapture);
     private static readonly Regex Mask = new(@"::add-mask::[ \t]*([^\r\n]*)", RegexOptions.CultureInvariant);
     private static readonly Regex CommaAssignment = new(@",[A-Za-z0-9_.-]+[ \t]*[:=]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private readonly object gate = new();
@@ -53,6 +70,7 @@ public sealed class SecretRedactor : ISecretRedactor
         }
         foreach (string secret in known)
             text = text.Replace(secret, "***", StringComparison.Ordinal);
+        text = Formats.Replace(text, match => match.Groups["keep"].Value + "***");
         var result = new System.Text.StringBuilder(text.Length);
         int position = 0;
         for (var match = Patterns.Match(text); match.Success; match = Patterns.Match(text, position))
