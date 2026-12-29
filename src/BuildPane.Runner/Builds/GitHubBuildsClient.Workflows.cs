@@ -44,7 +44,7 @@ public sealed partial class GitHubBuildsClient
         Answer answer;
         try { answer = await SendAsync(repository, FormattableString.Invariant($"actions/workflows/{workflow.Id}/dispatches"), ["-X", "POST", "--input", "-"], cancellationToken, input: body.ToJsonString()); }
         catch (BuildsException error) when (error.Error.Kind == BuildsErrorKind.Unreachable)
-        { throw new BuildsException(error.Error with { Message = error.Message + " The workflow may have started anyway; look at the list of builds before you try again." }) { Status = error.Status }; }
+        { throw new BuildsException(error.Error with { Message = "The workflow may have started anyway. Look at the list of builds before you try again. " + error.Message }) { Status = error.Status }; }
         if (answer.Body.Length == 0) return null;
         try
         {

@@ -280,6 +280,11 @@ public sealed class HotkeyController(IKeyReader keys)
         WorkflowStartViewState start = view.Builds.Start;
         if (view.HelpOpen && key.Key == ConsoleKey.Escape) { view.ToggleHelp(); return true; }
         if (view.HelpOpen) return !LeavesPane(key);
+        if (start.Discarding)
+        {
+            if (key.Key is ConsoleKey.Enter or ConsoleKey.Escape) start.Escape();
+            return true;
+        }
         if (start.Input is not null)
         {
             // Letters are text here, not keys of the dashboard.

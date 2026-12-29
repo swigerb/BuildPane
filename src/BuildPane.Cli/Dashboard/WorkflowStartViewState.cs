@@ -53,6 +53,15 @@ public sealed class WorkflowStartViewState
     private int summaryRows;
     private int summaryRoom;
 
+    /// <summary>Whether the terminal is too low for even one line of the summary.</summary>
+    public bool NoRoom => Step == StartStep.Confirm && summaryRoom == 0;
+
+    /// <summary>
+    /// The input that was being typed is gone. The rest of the text is ignored until Enter or Esc, because its letters
+    /// would work as keys of the dashboard.
+    /// </summary>
+    public bool Discarding { get; private set; }
+
     /// <summary>Called for each frame with the size of the summary and the rows that it has. Returns the first row to draw.</summary>
     public int ShowSummary(int rows, int room)
     {
@@ -103,6 +112,7 @@ public sealed class WorkflowStartViewState
     public void Close()
     {
         Step = StartStep.Closed;
+        Discarding = false;
         ticket++;
         requests.Clear();
         values.Clear();
@@ -117,6 +127,7 @@ public sealed class WorkflowStartViewState
     /// <summary>Goes back one step.</summary>
     public void Escape()
     {
+        if (Discarding) { Discarding = false; Message = null; return; }
         if (Input is not null) { Input = null; return; }
         // What was sent cannot be taken back, but its result is still told.
         if (Step == StartStep.Confirm && Busy) return;
@@ -143,7 +154,8 @@ public sealed class WorkflowStartViewState
 
     public void Move(int delta)
     {
-        if (Step == StartStep.Confirm) { Top = Math.Clamp(Top + Math.Clamp(delta, -Math.Max(1, summaryRoom), Math.Max(1, summaryRoom)), 0, Math.Max(0, summaryRows - summaryRoom)); return; }
+        // Not past what has been shown, or keys that come faster than the frames would skip lines.
+        if (Step == StartStep.Confirm) { Top = Math.Clamp(Top + Math.Clamp(delta, -Math.Max(1, summaryRoom), Math.Max(1, summaryRoom)), 0, Math.Max(0, Math.Min(seen, summaryRows - summaryRoom))); return; }
         if (Input is not null || Rows == 0) return;
         bool branch = Step == StartStep.Form && Selected == 0;
         Selected = Math.Clamp(Selected + delta, 0, Rows - 1);
@@ -241,7 +253,8 @@ public sealed class WorkflowStartViewState
             if (Input is not null && edited is not null && (place < 0 || Choices(workflow.Inputs[place]).Count > 0))
             {
                 Input = null;
-                Message = $"{request.Branch} has " + (place < 0 ? $"no input '{edited}'." : $"fixed values for '{edited}'.");
+                Discarding = true;
+                Message = $"{request.Branch} has " + (place < 0 ? $"no input '{edited}'." : $"fixed values for '{edited}'.") + "  Enter go on";
             }
         }
         else Message = error ?? $"This workflow can't be started on {request.Branch}: the branch is missing, or has no manual trigger for it.";

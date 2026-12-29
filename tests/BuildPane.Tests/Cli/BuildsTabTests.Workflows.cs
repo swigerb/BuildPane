@@ -139,6 +139,21 @@ public sealed partial class BuildsTabTests
     }
 
     [Fact]
+    public void Log_that_is_gone_still_tells_about_the_browser()
+    {
+        var log = new JobLogViewState();
+        log.Open(new JobExecution { Id = Guid.NewGuid(), RunnerId = "one", JobName = "test", StartedAt = Now });
+        log.Say("Opened in the browser.");
+        Assert.Equal("Reading the log...", log.Message);
+        log = new();
+        JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = "one", StartedAt = Now, JobName = "test" };
+        log.Open(job);
+        log.Set(job.Id, null, "The log has expired.");
+        log.Say("Opened in the browser.");
+        Assert.Equal("Opened in the browser.", log.Message);
+    }
+
+    [Fact]
     public void A_long_summary_has_to_be_read_to_the_end()
     {
         DashboardViewState view = View();
@@ -154,11 +169,13 @@ public sealed partial class BuildsTabTests
         Assert.Contains("First read it all", all);
         Press(view, 'y');
         Assert.Empty(start.TakeRequests());
-        // Several keys before the next frame skip lines, which then don't count as read.
-        for (int page = 0; page < 9; page++) Press(view, ConsoleKey.PageDown);
-        Assert.Contains("First read it all", Frame(view, 80, 24));
-        for (int page = 0; page < 40; page++) Press(view, ConsoleKey.UpArrow);
-        for (int line = 0; line < 40 && !start.Seen; line++) { all += Frame(view, 80, 24); Press(view, ConsoleKey.DownArrow); }
+        // Several keys arrive between two frames while one is held, and may not skip lines.
+        for (int frame = 0; frame < 9 && !start.Seen; frame++)
+        {
+            for (int page = 0; page < 9; page++) Press(view, ConsoleKey.PageDown);
+            all += Frame(view, 80, 24);
+        }
+        Assert.Contains("[Y] Yes", all);
         all += Frame(view, 80, 24);
         for (int number = 1; number <= 25; number++) if (number != 20) Assert.Contains($"value{number}", all);
         Assert.Contains("END", all);
@@ -180,7 +197,16 @@ public sealed partial class BuildsTabTests
             WorkflowInput other = new("other", WorkflowInputType.Text);
             Assert.True(start.Accept(Assert.Single(start.TakeRequests()), null, Release with { Inputs = gone ? [other] : [other, Release.Inputs[0]] }, null));
             Assert.Equal(!gone, start.Input is not null);
-            if (gone) Assert.Contains("no input 'version'", Frame(view, 100, 30));
+            if (gone)
+            {
+                Assert.Contains("no input 'version'", Frame(view, 100, 30));
+                // The rest of the text is no command.
+                Press(view, 'h');
+                Assert.Equal(DashboardTab.Builds, view.Tab);
+                Press(view, ConsoleKey.Enter);
+                Assert.False(start.Discarding);
+                Assert.Equal(StartStep.Form, start.Step);
+            }
             else
             {
                 Press(view, 'b');

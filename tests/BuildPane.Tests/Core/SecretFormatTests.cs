@@ -181,16 +181,21 @@ public sealed class SecretFormatTests
     [InlineData("authorization: token: \\u0022a\\u0022 ")]
     public void Long_lines_take_linear_time(string part)
     {
-        string text = string.Concat(Enumerable.Repeat(part, 1_000_000 / part.Length));
-        // The best of three, because a busy build machine can stand still for seconds.
-        TimeSpan best = TimeSpan.MaxValue;
-        for (int attempt = 0; attempt < 3 && best >= TimeSpan.FromSeconds(10); attempt++)
+        // Compared with a shorter line, because a busy build machine can be 30 times slower than another.
+        const int Times = 8;
+        string line = string.Concat(Enumerable.Repeat(part, 125_000 / part.Length)), longer = string.Concat(Enumerable.Repeat(line, Times));
+        Time(line);
+        double ratio = double.MaxValue;
+        // Quadratic time would be 64 times as long.
+        for (int attempt = 0; attempt < 5 && ratio >= Times * 4; attempt++) ratio = Math.Min(ratio, Time(longer) / Math.Max(1, Time(line)));
+        Assert.InRange(ratio, 0, Times * 4);
+
+        static double Time(string text)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             new SecretRedactor().Redact(text);
-            if (watch.Elapsed < best) best = watch.Elapsed;
+            return watch.Elapsed.TotalMilliseconds;
         }
-        Assert.InRange(best, TimeSpan.Zero, TimeSpan.FromSeconds(10));
     }
 
     [Fact]

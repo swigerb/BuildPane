@@ -26,7 +26,7 @@ internal static class WorkflowStartPane
     private static PaneLine Heading(WorkflowStartViewState view, int width)
     {
         if (view.Step == StartStep.Confirm && !view.Busy)
-            return PaneLine.Text(PaneContent.Shorten(view.Seen ? " Start this workflow?  [Y] Yes  [N/Esc] No" : " Start this workflow? First read it all with ↓  [N/Esc] No", width), Color.Yellow, true);
+            return PaneLine.Text(PaneContent.Shorten(view.Seen ? " Start this workflow?  [Y] Yes  [N/Esc] No" : view.NoRoom ? " Not enough room to show what would start. Enlarge the terminal, or Esc." : " Start this workflow? First read it all with ↓  [N/Esc] No", width), Color.Yellow, true);
         if (view.Message is { } message) return PaneLine.Text(PaneContent.Shorten(" " + message, width), Color.Yellow);
         string text = view.Input is not null ? "Type the value  Enter done  Esc undo" : view.Step switch
         {

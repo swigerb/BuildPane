@@ -143,6 +143,19 @@ public sealed class WorkflowsClientTests
     public void Aliases_that_multiply_do_not_take_forever() =>
         Assert.Null(WorkflowFile.ManualInputs("on: workflow_dispatch\na0: &a0 [x]\n" + string.Concat(Enumerable.Range(1, 60).Select(level => $"a{level}: &a{level} [*a{level - 1}, *a{level - 1}]\n")) + "? *a60\n: x\n"));
 
+    [Fact]
+    public async Task Workflows_after_the_first_page_are_found()
+    {
+        gh.Answers["actions/workflows?per_page=100&page=1"] = (200, JsonSerializer.Serialize(new { workflows = Enumerable.Range(100, 100).Select(id => new { id, name = "Old", path = $".github/workflows/old{id}.yml", state = "disabled_manually" }) }));
+        gh.Answers["actions/workflows?per_page=100&page=2"] = gh.Answers["actions/workflows?"];
+        gh.Answers.Remove("actions/workflows?");
+        Assert.Equal("Release", Assert.Single((await client.GetStartableAsync(Api, Token)).Workflows).Name);
+    }
+
+    [Fact]
+    public void Environments_have_no_case() =>
+        Assert.Null(new WorkflowInput("x", WorkflowInputType.Environment) { Options = ["Production"] }.Check("production"));
+
     [Theory]
     [InlineData(WorkflowInputType.Boolean, "yes", false)]
     [InlineData(WorkflowInputType.Boolean, "false", true)]
