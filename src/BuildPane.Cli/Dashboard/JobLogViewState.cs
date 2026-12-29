@@ -3,11 +3,17 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Cli.Dashboard;
 
-/// <summary>The full log of one finished job, shown instead of its details on the History tab.</summary>
+/// <summary>The full log of one finished job, shown instead of its details on the History and Builds tabs.</summary>
 public sealed class JobLogViewState
 {
     /// <summary>Null when the view is closed.</summary>
-    public JobExecution? Job { get; private set; }
+    public string? Title { get; private set; }
+
+    /// <summary>Where the browser shows it; null for a job of this computer.</summary>
+    public (long RunId, string Url)? Page { get; private set; }
+
+    private object? id;
+    private bool failed;
 
     /// <summary>Null while it is read, and when there is none.</summary>
     public IReadOnlyList<JobLogLine>? Lines { get; private set; }
@@ -27,28 +33,40 @@ public sealed class JobLogViewState
     /// <summary>How many lines fit, as of the last frame.</summary>
     public int Rows { get; set; } = 1;
 
-    public void Open(JobExecution job)
+    public void Open(JobExecution job) => Open(job.Id, job.JobName, job.Result == JobResult.Failed, null);
+    public void Open(WorkflowJob job) => Open(job.Id, job.Name, job.State == BuildState.Failed, (job.RunId, job.Url));
+
+    private void Open(object id, string title, bool failed, (long, string)? page)
     {
         Close();
-        Job = job;
-        Message = "Reading the log...";
+        (this.id, Title, this.failed, Page) = (id, title, failed, page);
+        Message = page is null ? "Reading the log..." : "Getting the log from GitHub...";
     }
 
     public void Close()
     {
-        Job = null;
+        Title = null;
+        id = null;
+        Page = null;
         Lines = null;
         Message = Search = Input = null;
         Found = null;
         Top = Column = 0;
     }
 
-    public void Set(Guid job, IReadOnlyList<JobLogLine>? lines, string? message)
+    /// <param name="job">The ID of the job that was opened.</param>
+    public void Set(object job, IReadOnlyList<JobLogLine>? lines, string? message)
     {
         // The answer can arrive after the view was closed or opened for another job.
-        if (Job?.Id != job) return;
+        if (!Equals(id, job)) return;
         Lines = lines;
         Message = message;
+        // What failed is what the log of a failed job is opened for.
+        if (failed && lines?.Any(line => line.IsError) == true)
+        {
+            FindError(1);
+            Message = "The first error. E goes to the next one, Home to the start.";
+        }
     }
 
     public void Move(int delta) => Top = (int)Math.Clamp((long)Top + delta, 0, Math.Max(0, (Lines?.Count ?? 0) - Rows));
@@ -79,21 +97,32 @@ public sealed class JobLogViewState
     /// <summary>Goes to the next (1) or previous (-1) line with the text, and on from the other end.</summary>
     public void Find(int direction)
     {
-        if (Search is null || Lines is not { Count: > 0 } lines) return;
+        if (Search is not { } text) return;
+        Find(direction, line => line.Matches(text), text, $"No line contains '{text}'.");
+    }
+
+    /// <summary>Goes to the next (1) or previous (-1) error.</summary>
+    public void FindError(int direction) => Find(direction, line => line.IsError, "##[error]", "The log has no errors.");
+
+    public void Say(string message) { if (Lines is not null) Message = message; }
+
+    private void Find(int direction, Func<JobLogLine, bool> matches, string text, string none)
+    {
+        if (Lines is not { Count: > 0 } lines) return;
         int start = Found ?? Math.Min(Top, lines.Count - 1) - direction;
         for (int step = 1; step <= lines.Count; step++)
         {
             int index = (int)((((long)start + (long)direction * step) % lines.Count + lines.Count) % lines.Count);
-            if (!lines[index].Matches(Search)) continue;
+            if (!matches(lines[index])) continue;
             Message = Found is not null && (direction > 0 ? index <= Found : index >= Found) ? (direction > 0 ? "Continued at the top." : "Continued at the end.") : null;
             Found = index;
             if (index < Top || index >= Top + Rows) { Top = 0; Move(index - Rows / 2); }
             // Show the text itself when it is far to the right.
-            int position = lines[index].Text.IndexOf(Search, StringComparison.OrdinalIgnoreCase);
-            Column = position + Search.Length > 60 ? Math.Max(0, position - 20) : 0;
+            int position = lines[index].Text.IndexOf(text, StringComparison.OrdinalIgnoreCase);
+            Column = position + text.Length > 60 ? Math.Max(0, position - 20) : 0;
             return;
         }
         Found = null;
-        Message = $"No line contains '{Search}'.";
+        Message = none;
     }
 }

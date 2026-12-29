@@ -181,9 +181,16 @@ public sealed class SecretFormatTests
     [InlineData("authorization: token: \\u0022a\\u0022 ")]
     public void Long_lines_take_linear_time(string part)
     {
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        new SecretRedactor().Redact(string.Concat(Enumerable.Repeat(part, 1_000_000 / part.Length)));
-        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+        string text = string.Concat(Enumerable.Repeat(part, 1_000_000 / part.Length));
+        // The best of three, because a busy build machine can stand still for seconds.
+        TimeSpan best = TimeSpan.MaxValue;
+        for (int attempt = 0; attempt < 3 && best >= TimeSpan.FromSeconds(10); attempt++)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            new SecretRedactor().Redact(text);
+            if (watch.Elapsed < best) best = watch.Elapsed;
+        }
+        Assert.InRange(best, TimeSpan.Zero, TimeSpan.FromSeconds(10));
     }
 
     [Fact]

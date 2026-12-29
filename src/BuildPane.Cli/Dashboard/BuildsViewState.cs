@@ -29,6 +29,9 @@ public sealed class BuildsViewState
     /// <summary>Holds the run itself, so that the answer applies to the run in the question whatever happens to the list.</summary>
     public (BuildAction Action, WorkflowRun Run)? Confirming { get; private set; }
 
+    /// <summary>The log of a job of the opened run.</summary>
+    public JobLogViewState Log { get; } = new();
+
     /// <summary>False when the terminal has no row for the builds. A question nobody can read must not be answered.</summary>
     public bool Visible { get; set; } = true;
     public string? Message => Volatile.Read(ref message) is { } shown && SelectedRun?.Id == shown.RunId ? shown.Text : null;
@@ -94,7 +97,11 @@ public sealed class BuildsViewState
     }
 
     public void ClearConfirmation() => Confirming = null;
-    public void SetMessage(long runId, string message) => Volatile.Write(ref this.message, new(runId, message));
+    public void SetMessage(long runId, string message)
+    {
+        Volatile.Write(ref this.message, new(runId, message));
+        if (Log.Page?.RunId == runId) Log.Say(message);
+    }
 
     /// <returns>False when there was nothing to go back from.</returns>
     public bool Escape()

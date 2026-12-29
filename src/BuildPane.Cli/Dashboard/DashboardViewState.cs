@@ -22,6 +22,9 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public bool HistoryOpen => Tab == DashboardTab.History;
     /// <summary>Covers the details of the selected run.</summary>
     public JobLogViewState JobLog { get; } = new();
+
+    /// <summary>The full log that takes the place of the tab, if one is open there.</summary>
+    public JobLogViewState? ShownLog => (HistoryOpen ? JobLog : Tab == DashboardTab.Builds && Processes.Target is null ? Builds.Log : null) is { Title: not null } log ? log : null;
     public int HistoryIndex { get; private set; }
     public Guid? HistorySelection { get; private set; }
     public JobExecution? HistoryDetail { get; private set; }

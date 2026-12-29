@@ -40,6 +40,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         var logTasks = new List<Task>();
         Task<((string, Guid) Target, DashboardCommandResult Result)?>? processTask = null;
         var buildTasks = new List<Task>();
+        CancellationTokenSource? buildLog = null;
         Task monitor = builds is null ? Task.CompletedTask : Task.Run(() => builds.Monitor.RunAsync(linked.Token), CancellationToken.None);
         Task others = machines?.Monitor is { } following ? Task.Run(() => following.RunAsync(linked.Token), CancellationToken.None) : Task.CompletedTask;
         bool quitSent = false;
@@ -142,6 +143,13 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                         view.Builds.SetMessage(run.Id, action == BuildAction.CancelRun ? "Requesting cancellation..." : "Requesting rerun of failed jobs...");
                         buildTasks.Add(ActAsync(run, action, linked.Token));
                     }
+                    // Leaving a log ends its download.
+                    if (buildLog is not null && (view.Builds.Log.Title is null || hotkeys.BuildLogRequests.Count > 0)) { await buildLog.CancelAsync(); buildLog.Dispose(); buildLog = null; }
+                    if (hotkeys.BuildLogRequests is [.., { } wanted])
+                    {
+                        buildLog = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+                        buildTasks.Add(LoadBuildLogAsync(wanted, buildLog.Token));
+                    }
                     hotkeys.ResetBuildRequests();
                     foreach (string name in hotkeys.MachineRetries) machines?.Monitor?.Retry(name);
                     hotkeys.ResetMachineRetries();
@@ -230,6 +238,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         finally
         {
             await linked.CancelAsync();
+            buildLog?.Dispose();
             try { await monitor; }
             catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
             catch (Exception) when (monitor.IsFaulted) { }
@@ -264,6 +273,17 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 view.JobLog.Set(job.Id, lines, lines is null ? "No full log was kept for this job." : lines.Count == 0 ? "The log is empty." : null);
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { view.JobLog.Set(job.Id, null, "Could not read the log: " + exception.Message); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        async Task LoadBuildLogAsync(WorkflowJob job, CancellationToken token)
+        {
+            try
+            {
+                IReadOnlyList<JobLogLine>? lines = await Task.Run(() => builds!.Client.GetJobLogAsync(job.Repository, job.Id, token), token);
+                view.Builds.Log.Set(job.Id, lines, lines is null ? "GitHub has no log for this job, or not anymore." : lines.Count == 0 ? "The log is empty." : null);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { view.Builds.Log.Set(job.Id, null, "Could not get the log: " + exception.Message); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         }
 

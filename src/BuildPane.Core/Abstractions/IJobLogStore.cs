@@ -29,6 +29,9 @@ public sealed record JobLogLine(int Number, DateTimeOffset? Time, string Text)
 {
     public bool Matches(string text) => Text.Contains(text, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>GitHub's runner puts this in front of what made a step fail.</summary>
+    public bool IsError => Text.Contains("##[error]", StringComparison.OrdinalIgnoreCase);
+
     internal const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss.fff'Z'";
 
     internal static JobLogLine Parse(int number, string line)

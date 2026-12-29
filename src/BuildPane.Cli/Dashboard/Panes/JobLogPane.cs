@@ -16,7 +16,7 @@ internal static class JobLogPane
         view.Move(0);
         if (view.Lines is { } log)
             for (int index = view.Top; index < Math.Min(log.Count, view.Top + view.Rows); index++) lines.Add(Row(log[index], index == view.Found, view));
-        return new PaneContent($"Log of {view.Job?.JobName}", lines, height);
+        return new PaneContent($"Log of {view.Title}", lines, height);
     }
 
     private static PaneLine Heading(JobLogViewState view, int width)
@@ -24,7 +24,7 @@ internal static class JobLogPane
         if (view.Input is { } input) return PaneLine.Text(PaneContent.Shorten($" Search: {input}_", width), Color.Yellow, true);
         string position = view.Lines is { Count: > 0 } log
             ? string.Create(CultureInfo.InvariantCulture, $"{view.Top + 1}-{Math.Min(log.Count, view.Top + view.Rows)}/{log.Count} ") : "";
-        string text = view.Message ?? (view.Search is null ? "/ search  ↑/↓ PgUp/PgDn Home/End  ←/→  Esc back" : $"'{view.Search}': n next  N previous  Esc clear");
+        string text = view.Message ?? (view.Search is null ? "/ search  E next error  ↑/↓ PgUp/PgDn Home/End  ←/→  Esc back" : $"'{view.Search}': n next  N previous  Esc clear");
         return new(new Fragment(PaneContent.Shorten(" " + text, Math.Max(0, width - position.Length - 1)), view.Message is null ? Color.Grey : Color.Yellow), new Fragment(position, Color.Grey, Right: true));
     }
 
@@ -34,7 +34,7 @@ internal static class JobLogPane
         int start = Math.Min(view.Column, text.Length);
         if (start > 0 && start < text.Length && char.IsLowSurrogate(text[start])) start++;
         Color color = line.Time is null ? Color.Yellow
-            : text.Contains("##[error]", StringComparison.OrdinalIgnoreCase) ? Color.Red
+            : line.IsError ? Color.Red
             : text.Contains("##[warning]", StringComparison.OrdinalIgnoreCase) ? Color.Yellow
             : view.Search is { } search && line.Matches(search) ? Color.Cyan1 : Color.White;
         return new(new Fragment(found ? ">" : " ", Color.Cyan1, true),

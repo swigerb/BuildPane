@@ -16,6 +16,9 @@ internal static class BuildsPane
     /// <summary>Alerts about jobs that no runner has yet belong to this tab.</summary>
     internal static bool IsQueued(JobAlert alert) => alert.Kind is JobAlertKind.Waiting or JobAlertKind.NoMatchingRunner;
 
+    /// <summary>GitHub has the log of a job once it has finished.</summary>
+    internal static bool HasLog(WorkflowJob job) => job.State is not (BuildState.Queued or BuildState.Waiting or BuildState.Running);
+
     /// <summary>One line for an error, with the time GitHub can be asked again.</summary>
     internal static string Describe(BuildsError error) =>
         error.RetryAt is { } retry ? $"{error.Message} Next try at {retry.ToLocalTime():HH:mm}." : error.Message;
@@ -97,7 +100,7 @@ internal static class BuildsPane
         {
             while (lines.Count < available - 1) lines.Add(PaneLine.Text(""));
             string position = jobs.Count > rows ? $"{start + 1}-{end} of {jobs.Count} " : "";
-            string enter = selected is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } ? "Enter live output" : "Enter log in browser";
+            string enter = selected is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } ? "Enter live output" : selected is not null && HasLog(selected) ? "Enter log" : "Enter log in browser";
             lines.Add(new(new Fragment($" {enter}  Esc back  [O] browser  [X] rerun  [C] cancel", Color.Grey), new Fragment(position, Color.Grey, Right: true)));
         }
         return new PaneContent(Title(view, "Build", height, width), lines, height);

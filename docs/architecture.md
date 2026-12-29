@@ -406,7 +406,7 @@ The Builds tab shows what GitHub reports, not what BuildPane supervises. `Builds
 | Rate limit | Unchanged answers use ETags and are free. Polling uses at most about a quarter of the hourly limit, so it slows down with many repositories, and pauses until the reset when a tenth is left. A pause that GitHub asks for is respected |
 | Failures | Shown per cause. Known runs stay visible, except for a repository the account can no longer read |
 
-A job counts as local when its runner name matches a configured runner that serves the repository, including one that was disabled or removed while the dashboard is open. GitHub offers no live output for other jobs, so their logs open in the browser. Addresses are built from the validated repository and numeric IDs, never taken from an answer. `buildpane builds` prints the same list; it exits with 1 when any repository could not be read, and prints the reasons to standard error.
+A job counts as local when its runner name matches a configured runner that serves the repository, including one that was disabled or removed while the dashboard is open. GitHub offers no live output for other jobs, so those open in the browser while they run. The log of a finished job comes from GitHub through `gh`, for local jobs too, with the same view, cleaning and masking as a full log of this computer; it is kept in memory only while it is shown, and leaving the view ends the download. Addresses are built from the validated repository and numeric IDs, never taken from an answer. `buildpane builds` prints the same list; it exits with 1 when any repository could not be read, and prints the reasons to standard error.
 
 ### Job alerts
 

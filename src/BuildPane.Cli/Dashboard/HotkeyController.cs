@@ -1,3 +1,4 @@
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Cli.Machines;
 using BuildPane.Core.Models;
 
@@ -17,6 +18,9 @@ public sealed class HotkeyController(IKeyReader keys)
     public IReadOnlyList<string> MachineRetries => machineRetries;
     /// <summary>Jobs whose full log was asked for.</summary>
     public IReadOnlyList<JobExecution> LogRequests => logRequests;
+    /// <summary>Jobs on GitHub whose log was asked for.</summary>
+    public IReadOnlyList<WorkflowJob> BuildLogRequests => buildLogRequests;
+    private readonly List<WorkflowJob> buildLogRequests = [];
     private readonly List<JobExecution> logRequests = [];
     private readonly List<string> machineRetries = [];
     private readonly List<(WorkflowRun, BuildAction)> buildRequests = [];
@@ -26,14 +30,14 @@ public sealed class HotkeyController(IKeyReader keys)
     /// <summary>Whether the last <see cref="Poll"/> read a key, which can change what is shown.</summary>
     public bool KeysRead { get; private set; }
     public void ResetQuit() { QuitRequested = false; }
-    public void ResetBuildRequests() { buildRequests.Clear(); browserRequests.Clear(); }
+    public void ResetBuildRequests() { buildRequests.Clear(); browserRequests.Clear(); buildLogRequests.Clear(); }
     public void ResetMachineRetries() => machineRetries.Clear();
     public void ResetHistoryRequests() { historyRequests.Clear(); rerunRequests.Clear(); logRequests.Clear(); }
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot local, DashboardViewState view)
     {
         DashboardSnapshot snapshot = view.Visible(local);
-        if (view.HistoryOpen && view.JobLog.Job is not null && HandleJobLog(key, view)) return null;
+        if (view.ShownLog is { } log && HandleJobLog(key, log, view)) return null;
         // An answer that arrives just after the job ended must not act as an ordinary key.
         if (view.SyncCancel(snapshot) && (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) is 'Y' or 'N')) return null;
         if (view.CancelRequest is { } request)
@@ -230,9 +234,8 @@ public sealed class HotkeyController(IKeyReader keys)
         }
     }
 
-    private static bool HandleJobLog(ConsoleKeyInfo key, DashboardViewState view)
+    private bool HandleJobLog(ConsoleKeyInfo key, JobLogViewState log, DashboardViewState view)
     {
-        JobLogViewState log = view.JobLog;
         if (view.HelpOpen && key.Key == ConsoleKey.Escape) { view.ToggleHelp(); return true; }
         // Help covers the log, so only the keys that lead elsewhere work.
         if (view.HelpOpen) return !LeavesLog(key);
@@ -262,7 +265,10 @@ public sealed class HotkeyController(IKeyReader keys)
             case '/': log.StartInput(); return true;
             case 'n': log.Find(1); return true;
             case 'N': log.Find(-1); return true;
+            case 'e': log.FindError(1); return true;
+            case 'E': log.FindError(-1); return true;
             case 'l' or 'L': log.Close(); return true;
+            case 'o' or 'O': if (log.Page is { } page) browserRequests.Add(page); return true;
         }
         // The rest acts on runners or on the live output, which are not shown.
         return !LeavesLog(key);
@@ -339,7 +345,14 @@ public sealed class HotkeyController(IKeyReader keys)
             case ConsoleKey.PageDown: builds.Move(8); return true;
             case ConsoleKey.Enter:
                 if (builds.Opened is null) builds.Open();
-                else if (builds.SelectedJob is { } job && !(job is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } && view.ShowRunner(snapshot, job.RunnerId!)))
+                else if (builds.SelectedJob is not { } job) return true;
+                else if (BuildsPane.HasLog(job))
+                {
+                    builds.Log.Open(job);
+                    buildLogRequests.Add(job);
+                }
+                // Only the browser shows the output of a job that runs elsewhere.
+                else if (!(job is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } && view.ShowRunner(snapshot, job.RunnerId!)))
                     browserRequests.Add((job.RunId, job.Url));
                 return true;
         }

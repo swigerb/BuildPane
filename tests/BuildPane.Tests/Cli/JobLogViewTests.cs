@@ -10,7 +10,7 @@ public sealed class JobLogViewTests
     private static readonly DateTimeOffset Now = new(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
     private readonly DashboardViewState view = new();
     private readonly HotkeyController keys = new(new NoKeys());
-    private readonly JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = "pc", JobName = "build", StartedAt = Now, CompletedAt = Now.AddMinutes(3), Result = JobResult.Failed, RunId = 7 };
+    private readonly JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = "pc", JobName = "build", StartedAt = Now, CompletedAt = Now.AddMinutes(3), Result = JobResult.Succeeded, RunId = 7 };
     private readonly DashboardSnapshot snapshot;
 
     public JobLogViewTests()
@@ -95,10 +95,10 @@ public sealed class JobLogViewTests
         Type("/x");
         Press(ConsoleKey.Escape);
         Press(ConsoleKey.Escape);
-        Assert.NotNull(view.JobLog.Job);
+        Assert.NotNull(view.JobLog.Title);
         Assert.Null(view.JobLog.Search);
         Press(ConsoleKey.Escape);
-        Assert.Null(view.JobLog.Job);
+        Assert.Null(view.JobLog.Title);
     }
 
     [Fact]
@@ -120,6 +120,26 @@ public sealed class JobLogViewTests
         Assert.Null(view.JobLog.Lines);
         Type("q");
         Assert.True(keys.QuitRequested);
+    }
+
+    [Fact]
+    public void Errors_are_found_and_the_log_of_a_failed_job_opens_at_the_first()
+    {
+        Open(500);
+        Type("e");
+        Assert.Equal(39, view.JobLog.Found);
+        Type("eeE");
+        Assert.Equal(79, view.JobLog.Found);
+        view.JobLog.Open(job with { Result = JobResult.Failed });
+        view.JobLog.Set(job.Id, [.. Enumerable.Range(1, 500).Select(number => new JobLogLine(number, Now, number == 300 ? "##[error]Process completed with exit code 1." : "x"))], null);
+        string frame = Frame();
+        Assert.Contains("exit code 1", frame);
+        Assert.Contains("The first error.", frame);
+        Press(ConsoleKey.Home);
+        Assert.Contains("1-", Frame());
+        view.JobLog.Set(job.Id, [new(1, Now, "fine")], null);
+        Type("e");
+        Assert.Contains("no errors", Frame());
     }
 
     [Fact]

@@ -139,6 +139,9 @@ public sealed record BuildsError(BuildsErrorKind Kind, string Message, GitHubRep
 public sealed class BuildsException(BuildsError error) : BuildPaneException(error.Message)
 {
     public BuildsError Error { get; } = error;
+
+    /// <summary>The HTTP status, or null without an answer from GitHub.</summary>
+    public int? Status { get; init; }
 }
 
 /// <summary>Requests left for this account on one host until <paramref name="ResetsAt"/>.</summary>
