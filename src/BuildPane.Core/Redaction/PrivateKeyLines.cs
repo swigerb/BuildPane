@@ -44,9 +44,10 @@ public sealed class PrivateKeyLines
         afterFullLine = masked != line;
         if (afterFullLine) { other = 0; return masked; }
         string text = line.Trim(Around);
-        if (text.EndsWith("\\n", StringComparison.Ordinal)) text = text[..^2];
+        foreach (string escape in new[] { "\\n", "\\r" })
+            if (text.EndsWith(escape, StringComparison.Ordinal)) text = text[..^2];
         // Line numbers, times and names of containers stand in front.
-        text = text[(text.LastIndexOfAny([' ', '\t', '|']) + 1)..].Trim(Around);
+        text = text[(text.LastIndexOfAny([' ', '\t', '|', ':']) + 1)..].Trim(Around);
         if (text.Length > 0 && (line.AsSpan().Trim().Length == text.Length || last || text.EndsWith('=') || text.StartsWith('=')) && text.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '/' or '='))
         {
             other = 0;

@@ -89,6 +89,8 @@ public sealed class SecretFormatTests
     [InlineData("     12\t{0}")]
     [InlineData("# {0}")]
     [InlineData("\"{0}\\n\" +")]
+    [InlineData("\"{0}\\r\\n\" +")]
+    [InlineData("12:{0}")]
     [InlineData("2026-12-29T10:00:00.0000000Z {0}")]
     public void Masks_the_lines_of_a_private_key_whatever_stands_around_them(string pattern)
     {
@@ -113,6 +115,18 @@ public sealed class SecretFormatTests
         string body = string.Join(line, Enumerable.Repeat(Letters[..30] + escaped + Letters[..30], 4));
         foreach (string end in new[] { line + "-----END PRIVATE KEY-----", "" })
             Assert.Equal("{\"pem\":\"***\"}", new SecretRedactor().Redact("{\"pem\":\"-----BEGIN PRIVATE KEY-----" + line + body + end + "\"}"));
+    }
+
+    [Theory]
+    [InlineData(@"{\u0022url\u0022:\u0022https://x.blob/a?sv=1\u0026sig=SECRET\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"{\u0022Authorization\u0022:\u0022Bearer SECRET\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"{\u0022api_key\u0022:\u0022SECRET with space SECRET\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"send \u0022Bearer SECRET\u0022, \u0022next\u0022:1")]
+    public void Masks_secrets_in_json_with_escaped_quotes(string pattern)
+    {
+        string text = new SecretRedactor().Redact(pattern.Replace("SECRET", Letters[..24], StringComparison.Ordinal));
+        Assert.DoesNotContain(Letters[..24], text, StringComparison.Ordinal);
+        Assert.Contains(@"\u0022next\u0022:1", text, StringComparison.Ordinal);
     }
 
     [Fact]

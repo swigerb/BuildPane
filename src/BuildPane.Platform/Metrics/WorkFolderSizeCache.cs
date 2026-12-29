@@ -70,13 +70,15 @@ internal sealed class WorkFolderSizeCache : IDisposable
         if (entry.Measured is not { } measured) return true;
         TimeSpan age = time.GetElapsedTime(measured);
         if (age < interval) return false;
-        // Cleaning removes checkouts, which shows in the folder itself, or in the checkout if a file in it could not be removed.
+        // Cleaning removes checkouts, which shows in the folder itself, or up to two levels below (repo/repo) if a file in it could not be removed.
         return entry.Changed || age >= IdleInterval || working.Contains(path) || entry.Written != Written(path);
     }
 
+    private static readonly EnumerationOptions TwoLevels = new() { RecurseSubdirectories = true, MaxRecursionDepth = 1, AttributesToSkip = FileAttributes.ReparsePoint };
+
     private static DateTime? Written(string path)
     {
-        try { return new DirectoryInfo(path).EnumerateDirectories().Select(directory => directory.LastWriteTimeUtc).Append(Directory.GetLastWriteTimeUtc(path)).Max(); }
+        try { return new DirectoryInfo(path).EnumerateDirectories("*", TwoLevels).Select(directory => directory.LastWriteTimeUtc).Append(Directory.GetLastWriteTimeUtc(path)).Max(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
     }
 

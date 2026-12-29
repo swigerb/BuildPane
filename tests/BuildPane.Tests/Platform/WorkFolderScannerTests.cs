@@ -124,6 +124,7 @@ public sealed class WorkFolderScannerTests
     {
         string root = Path.Combine(Path.GetTempPath(), "bp-work-" + Guid.NewGuid().ToString("N"));
         string checkout = Directory.CreateDirectory(Path.Combine(root, "checkout")).FullName;
+        string inner = Directory.CreateDirectory(Path.Combine(checkout, "checkout")).FullName;
         try
         {
             string file = Path.Combine(checkout, "a");
@@ -135,6 +136,16 @@ public sealed class WorkFolderScannerTests
 
             await File.WriteAllBytesAsync(file, new byte[20], TestContext.Current.CancellationToken);
             cache.SetActive([]);
+            time.Advance(TimeSpan.FromSeconds(30));
+            await WaitFor(() => cache.Get([root]) == 20);
+
+            // A cleaning that a locked file stopped leaves the checkout folder.
+            await File.WriteAllBytesAsync(Path.Combine(inner, "b"), new byte[1], TestContext.Current.CancellationToken);
+            Directory.SetLastWriteTimeUtc(inner, DateTime.UtcNow.AddSeconds(5));
+            time.Advance(TimeSpan.FromSeconds(30));
+            await WaitFor(() => cache.Get([root]) == 21);
+            File.Delete(Path.Combine(inner, "b"));
+            Directory.SetLastWriteTimeUtc(inner, DateTime.UtcNow.AddSeconds(10));
             time.Advance(TimeSpan.FromSeconds(30));
             await WaitFor(() => cache.Get([root]) == 20);
 

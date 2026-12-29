@@ -6,13 +6,16 @@ namespace BuildPane.Core.Redaction;
 
 public sealed class SecretRedactor : ISecretRedactor
 {
-    private const string QuotedOrBare = """(?:\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]+)""";
+    // JSON can hold a quote as \u0022, which leaves no word boundary in front of what follows.
+    private const string Start = @"(?:\\u[0-9A-Fa-f]{4}|\b)";
+    private const string Quote = """(?:\\?["']|\\+u002[27])?""";
+    private const string QuotedOrBare = """(?:\\+u0022(?:[^\\\r\n]|\\+(?:[^u\\\r\n]|u(?:[^0\r\n]|0[^0\r\n]|00[^2\r\n]|002[^2\r\n])))*(?:\\+u0022|\r?$|\z)|\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]+)""";
     private static readonly Regex Patterns = new(
         @"(?<url>\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s?#]+@|"
-        + @"(?<authorization>\bauthorization(?:\\?[""'])?[ \t]*[:=][ \t]*)(?:(?<scheme>Bearer|Basic|token|Digest|Negotiate|OAuth)[ \t]+)?(?<credential>" + QuotedOrBare + @")|"
-        + @"(?<key>\b[A-Za-z0-9_]*(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[A-Za-z0-9_]*(?:\\?[""'])?[ \t]*[:=][ \t]*)(?<value>" + QuotedOrBare + @")|"
+        + @"(?<authorization>" + Start + "authorization" + Quote + @"[ \t]*[:=][ \t]*)(?:(?<scheme>Bearer|Basic|token|Digest|Negotiate|OAuth)[ \t]+)?(?<credential>" + QuotedOrBare + @")|"
+        + @"(?<key>\b[A-Za-z0-9_]*(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[A-Za-z0-9_]*" + Quote + @"[ \t]*[:=][ \t]*)(?<value>" + QuotedOrBare + @")|"
         + @"(?<option>--(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[ \t]+)(?<optionValue>" + QuotedOrBare + @")|"
-        + @"(?<bearer>\bBearer[ \t]+)[A-Za-z0-9._~+/-]+=*|"
+        + @"(?<bearer>" + Start + @"Bearer[ \t]+)[A-Za-z0-9._~+/-]+=*|"
         + @"(?:gh[pousr]_[A-Za-z0-9._-]{12,}|github_pat_[A-Za-z0-9_]{12,}\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Multiline);
     // Formats that are recognized without a name in front. The case matters: it keeps ordinary words out.
@@ -21,7 +24,7 @@ public sealed class SecretRedactor : ISecretRedactor
     private const string Escaped = @"\\+u00(?:2[BbFf]|3[Dd])|\\+/";
     private const string EndOfKey = @"-----END [A-Z ]{0,20}PRIVATE KEY(?: BLOCK)?-----";
     private static readonly Regex Formats = new(
-        @"(?<keep>\bsig=)(?:[A-Za-z0-9%+/=_-]|" + Escaped + "){20,}|"
+        @"(?<keep>" + Start + @"sig=)(?:[A-Za-z0-9%+/=_-]|" + Escaped + "){20,}|"
         + @"(?<keep>\bhooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]{20,}|"
         + @"(?<keep>\\[nrt]|\\u[0-9A-Fa-f]{4}|\b)(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b"
         + @"|npm_[A-Za-z0-9]{36}\b"
