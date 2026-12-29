@@ -31,6 +31,9 @@ public static class DashboardView
             : remaining >= 4 ? 3 : 0;
         if (view.HelpOpen && remaining >= 9) logHeight = Math.Clamp(remaining - HelpPane.FullHeight, 3, logHeight);
         else if ((view.Tab is DashboardTab.Runners or DashboardTab.Builds or DashboardTab.Machines || view.Processes.Target is not null) && remaining >= 9) logHeight = Math.Min(logHeight, Math.Max(3, remaining / 3));
+        // The log of a finished job takes the place of the live output as well.
+        bool jobLog = view.HistoryOpen && view.JobLog.Job is not null && !view.HelpOpen;
+        if (jobLog) logHeight = 0;
         int mainHeight = remaining - logHeight;
         view.Builds.Visible = mainHeight > 0;
         view.Processes.Visible = mainHeight >= 2 && !view.HelpOpen && view.Processes.Target is not null;
@@ -43,6 +46,10 @@ public static class DashboardView
             if (view.HelpOpen)
             {
                 main.Update(HelpPane.Render(mainHeight));
+            }
+            else if (jobLog)
+            {
+                main.Update(JobLogPane.Render(view.JobLog, mainHeight, width));
             }
             else if (view.HistoryOpen)
             {

@@ -28,13 +28,13 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
     private Task? watcher;
     private bool stopped;
     private int disposed;
-    private static readonly TimeSpan PowerInterval = TimeSpan.FromSeconds(10);
     private BuildPaneSettings settings = new();
     private RunnerHold? hold;
     private PowerState? powerState;
     private long? powerRead;
     private long zoneRead;
 
+    internal TimeSpan PowerInterval { get; init; } = TimeSpan.FromSeconds(10);
     public RunnerHold? Hold => Volatile.Read(ref hold);
 
     public IReadOnlyList<RunnerState> States { get { lock (gate) return members.Select(member => member.Supervisor.State).ToArray(); } }

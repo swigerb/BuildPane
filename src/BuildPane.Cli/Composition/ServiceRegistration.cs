@@ -43,6 +43,7 @@ public static class ServiceRegistration
             // One long build must not push out what BuildPane has to say.
             jobLogPath: Path.Combine(sp.GetRequiredService<IAppPaths>().LogsDirectory, "jobs.log")));
         services.AddSingleton<IRunHistoryStore, SqliteRunHistoryStore>();
+        services.AddSingleton<IJobLogStore>(sp => new JobLogStore(sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IConfigStore>(), sp.GetRequiredService<ILogHub>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IMinutesEstimator>(_ => new MinutesEstimator());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<HttpClient>(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
@@ -82,7 +83,7 @@ public static class ServiceRegistration
         services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
             sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>(), sp.GetRequiredService<IKeepAwake>(), sp.GetRequiredService<AutoCleanup>()));
+            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>(), sp.GetRequiredService<IKeepAwake>(), sp.GetRequiredService<AutoCleanup>(), sp.GetRequiredService<IJobLogStore>()));
         services.AddSingleton<IDesktopNotifications>(sp => new DesktopNotifications(sp.GetRequiredService<IProcessRunner>()));
         services.AddSingleton<IKeepAwake, KeepAwake>();
         services.AddSingleton<IPowerReader, PowerReader>();

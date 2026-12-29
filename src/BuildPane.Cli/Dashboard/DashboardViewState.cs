@@ -20,6 +20,8 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public bool Paused { get; private set; }
     public bool WarningsOnly { get; private set; }
     public bool HistoryOpen => Tab == DashboardTab.History;
+    /// <summary>Covers the details of the selected run.</summary>
+    public JobLogViewState JobLog { get; } = new();
     public int HistoryIndex { get; private set; }
     public Guid? HistorySelection { get; private set; }
     public JobExecution? HistoryDetail { get; private set; }
@@ -286,6 +288,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
 
     private void ClearHistory()
     {
+        JobLog.Close();
         HistorySelection = null;
         HistoryDetail = null;
         HistoryLoading = false;

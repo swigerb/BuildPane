@@ -570,6 +570,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
 
     private async Task ObserveDiagnosticsAsync(JobExecution job, JobLogCapture jobCapture, CancellationToken token)
     {
+        IJobLogWriter? file = null;
+        bool opened = false;
         try
         {
             await foreach (RunnerSignal signal in services.Tailer.TailAsync(profile.InstallDirectory, job.StartedAt, token))
@@ -577,7 +579,11 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 if (signal is StepOutputSignal output)
                 {
                     services.Log.Publish(profile.Id, LogSource.Step, output.Severity, output.Text, output.Timestamp);
-                    lock (gate) jobCapture.Add(output.Text, output.Severity, services.Redactor);
+                    IReadOnlyList<string> lines;
+                    lock (gate) lines = jobCapture.Add(output.Text, output.Severity, services.Redactor);
+                    if (!opened && services.JobLogs is not null) file = await services.JobLogs.CreateAsync(job, CancellationToken.None);
+                    opened = true;
+                    foreach (string line in lines) file?.Write(output.Timestamp ?? services.Time.GetUtcNow(), line);
                 }
                 lock (gate)
                 {
@@ -612,6 +618,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { file?.Dispose(); }
     }
 
     private void QueueLateSave(JobExecution job, JobLogCapture jobCapture)

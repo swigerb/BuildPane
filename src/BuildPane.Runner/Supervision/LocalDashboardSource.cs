@@ -19,6 +19,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly RunnerSupportReader? support;
     private readonly IKeepAwake? keepAwake;
     private readonly AutoCleanup? cleanup;
+    private readonly IJobLogStore? jobLogs;
     private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DashboardSnapshot current;
     private Task? loop;
@@ -40,23 +41,23 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly Dictionary<Guid, (string Repository, string Workflow, string Key, string Name, TimeSpan? Average)> jobAverages = [];
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null)
-        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup) { }
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null, IJobLogStore? jobLogs = null)
+        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup, jobLogs) { }
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup)
-        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup) { }
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup, IJobLogStore? jobLogs)
+        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup, jobLogs) { }
 
     public static LocalDashboardSource FromConfigStore(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null)
-        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup);
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null, IJobLogStore? jobLogs = null)
+        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup, jobLogs);
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig? config, IConfigStore? configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup)
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup, IJobLogStore? jobLogs)
     {
         this.fleet = fleet; this.metrics = metrics; this.history = history; this.log = log;
         this.config = config; this.configStore = configStore; this.time = time;
-        this.jobProcesses = jobProcesses; this.support = support; this.keepAwake = keepAwake; this.cleanup = cleanup;
+        this.jobProcesses = jobProcesses; this.support = support; this.keepAwake = keepAwake; this.cleanup = cleanup; this.jobLogs = jobLogs;
         watch = processes is null ? null : new(processes);
         if (downloader is not null && paths is not null) releaseCache = new(downloader, paths, time);
         current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
@@ -229,11 +230,13 @@ public sealed class LocalDashboardSource : IDashboardSource
         {
             while (true)
             {
-                if (config.Settings.HistoryRetentionDays > 0 && time.GetUtcNow() >= nextPrune)
+                if (time.GetUtcNow() >= nextPrune)
                 {
                     nextPrune = time.GetUtcNow() + PruneInterval;
-                    try { await history.PruneAsync(time.GetUtcNow().AddDays(-config.Settings.HistoryRetentionDays), token); BackgroundRecovered("prune"); }
+                    try { if (config.Settings.HistoryRetentionDays > 0) await history.PruneAsync(time.GetUtcNow().AddDays(-config.Settings.HistoryRetentionDays), token); BackgroundRecovered("prune"); }
                     catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("prune", "History pruning unavailable", e); }
+                    try { if (jobLogs is not null) await jobLogs.PruneAsync(token); BackgroundRecovered("logs"); }
+                    catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("logs", "Old job logs could not be removed", e); }
                 }
                 if (configStore is not null)
                 {
