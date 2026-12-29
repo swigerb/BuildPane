@@ -413,6 +413,45 @@ public sealed class RunnerSupervisorTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(6)]
+    public async Task Exit_codes_that_ask_for_a_restart_wait_before_it(int code)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var processes = new Processes(new Child(code, ["Listening for Jobs"]), new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(new AppPaths(root)) with { Processes = processes });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.BackingOff);
+            Assert.Equal(1, processes.Count);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task A_job_ended_by_a_forced_stop_counts_as_canceled()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var processes = new Processes(new Child(0, ["Listening for Jobs", "Running job: build"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(new AppPaths(root)) with { Processes = processes });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            Assert.Equal(JobResult.Canceled, supervisor.State.LastJob?.Result);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     [Fact]
     public async Task Pause_during_registration_finishes_it_without_launching_and_resume_starts()
     {

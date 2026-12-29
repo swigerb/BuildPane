@@ -3,7 +3,10 @@ namespace BuildPane.Platform.Metrics;
 internal sealed class WorkFolderSizeCache : IDisposable
 {
     private readonly TimeProvider time;
+    // A scan reads every folder, which is noticeable on a laptop. Between jobs, little changes.
+    internal static readonly TimeSpan IdleInterval = TimeSpan.FromMinutes(30);
     private readonly TimeSpan interval;
+    private IReadOnlyCollection<string> working = [];
     private readonly CancellationTokenSource cancellation = new();
     private readonly object gate = new();
     private readonly Dictionary<string, Entry> entries = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -16,6 +19,19 @@ internal sealed class WorkFolderSizeCache : IDisposable
     {
         this.time = time;
         this.interval = interval ?? TimeSpan.FromSeconds(30);
+    }
+
+    internal void SetActive(IReadOnlyList<string> paths)
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        HashSet<string> next = new(paths.Select(Path.GetFullPath), comparer);
+        lock (gate)
+        {
+            // The job may have left files behind, or removed some, since the last scan.
+            foreach (string ended in working)
+                if (!next.Contains(ended) && entries.TryGetValue(ended, out Entry? entry)) entry.Changed = true;
+            working = next;
+        }
     }
 
     internal long? Get(IReadOnlyList<string> requested)
@@ -34,7 +50,7 @@ internal sealed class WorkFolderSizeCache : IDisposable
             foreach (string name in names)
             {
                 if (!entries.TryGetValue(name, out Entry? entry)) entries.Add(name, entry = new());
-                if ((entry.Measured is null || time.GetElapsedTime(entry.Measured.Value) >= interval) &&
+                if (Due(name, entry) &&
                     (active is null || !comparer.Equals(active, name)) && queued.Add(name)) queue.Enqueue(name);
             }
             if (running is null && queue.Count > 0) running = Task.Run(MeasureAsync, cancellation.Token);
@@ -49,6 +65,21 @@ internal sealed class WorkFolderSizeCache : IDisposable
         }
     }
 
+    private bool Due(string path, Entry entry)
+    {
+        if (entry.Measured is not { } measured) return true;
+        TimeSpan age = time.GetElapsedTime(measured);
+        if (age < interval) return false;
+        // Cleaning removes whole checkouts, which shows in the folder itself.
+        return entry.Changed || age >= IdleInterval || working.Contains(path) || entry.Written != Written(path);
+    }
+
+    private static DateTime? Written(string path)
+    {
+        try { return Directory.GetLastWriteTimeUtc(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
+    }
+
     private async Task MeasureAsync()
     {
         while (true)
@@ -60,6 +91,8 @@ internal sealed class WorkFolderSizeCache : IDisposable
                 path = queue.Dequeue();
                 queued.Remove(path);
                 active = path;
+                entries[path].Changed = false;
+                entries[path].Written = Written(path);
             }
             try
             {
@@ -85,5 +118,7 @@ internal sealed class WorkFolderSizeCache : IDisposable
     {
         internal long? Size { get; set; }
         internal long? Measured { get; set; }
+        internal DateTime? Written { get; set; }
+        internal bool Changed { get; set; }
     }
 }

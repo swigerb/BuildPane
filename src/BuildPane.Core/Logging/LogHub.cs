@@ -7,7 +7,7 @@ using BuildPane.Core.Redaction;
 
 namespace BuildPane.Core.Logging;
 
-public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capacity = 2000, string? logPath = null, long maxLogBytes = 1024 * 1024) : ILogHub
+public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capacity = 2000, string? logPath = null, string? jobLogPath = null, long maxLogBytes = 1024 * 1024) : ILogHub
 {
     private readonly object gate = new();
     private readonly Queue<LogEntry> history = new();
@@ -38,7 +38,7 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
                 while (history.Count > capacity) history.Dequeue();
                 foreach (Channel<LogEntry> subscriber in subscribers)
                     subscriber.Writer.TryWrite(entry);
-                if (logPath is not null) Write(entry);
+                if ((source == LogSource.Step ? jobLogPath ?? logPath : logPath) is { } path) Write(entry, path);
             }
         }
     }
@@ -77,9 +77,8 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
         }
     }
 
-    private void Write(LogEntry entry)
+    private void Write(LogEntry entry, string logPath)
     {
-        if (logPath is null) return;
         try
         {
             string parent = Path.GetDirectoryName(logPath)!;

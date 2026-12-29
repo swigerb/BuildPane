@@ -14,6 +14,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private IDisposable? lease;
     private IManagedProcess? process;
     private bool stopping;
+    // Stopping without waiting for the job, which then ends as canceled, whatever the listener still says about it.
+    private bool jobStopped;
     private bool paused = profile.Paused;
     private bool registering;
     private bool lockHeld;
@@ -77,6 +79,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             }
             catch (BuildPaneException error) { Set(RunnerStatus.Faulted, services.Redactor.Redact(error.Message)); return Task.CompletedTask; }
             stopping = false;
+            jobStopped = false;
             restart = false;
             lockHeld = false;
             jobFinished = false;
@@ -110,6 +113,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
             stopping = true;
             restart = false;
             if (state.Status is RunnerStatus.Stopped or RunnerStatus.Paused && (loop is null || loop.IsCompleted)) return;
+            jobStopped |= mode == StopMode.CancelJobs && state.CurrentJob is { CompletedAt: null };
             if (state.CurrentJob is not null && state.CurrentJob.CompletedAt is null && mode == StopMode.Drain) { Set(cancelingJob is null ? RunnerStatus.Draining : RunnerStatus.Stopping); }
             else if (state.Status == RunnerStatus.Draining && mode == StopMode.CancelJobs) { Set(RunnerStatus.Stopping); Interrupt(); }
             else if (process is not null) { Set(RunnerStatus.Stopping); Interrupt(); }
@@ -295,7 +299,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 bool canceled;
                 lock (gate)
                 {
-                    if (state.CurrentJob is { CompletedAt: null } open) Complete(open, cancelingJob is not null && workerResult is not (JobResult.Succeeded or JobResult.SucceededWithIssues) ? JobResult.Canceled : workerResult ?? JobResult.Unknown, services.Time.GetUtcNow());
+                    if (state.CurrentJob is { CompletedAt: null } open) Complete(open, (cancelingJob is not null || jobStopped && workerResult is null) && workerResult is not (JobResult.Succeeded or JobResult.SucceededWithIssues) ? JobResult.Canceled : workerResult ?? JobResult.Unknown, services.Time.GetUtcNow());
                     canceled = cancelingJob is not null;
                     cancelingJob = null;
                     // Keeps a pause or resume from canceling the loop while the registration is being removed.
@@ -317,14 +321,14 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
                 if (code is 3 or 4) { Set(RunnerStatus.Updating); await UpdateAsync(cancellationToken); continue; }
                 if (code == 1 && state.Status == RunnerStatus.NeedsRegistration) { Set(RunnerStatus.NeedsRegistration); break; }
                 if (code is 1 or 5 or 7) { Set(RunnerStatus.Faulted, code == 7 ? "Runner version is too old; run buildpane runner update." : $"Runner exited with code {code}."); break; }
-                if ((code == 0 && !profile.Ephemeral) || code is 2 || code > 7 || code < 0)
+                if ((code == 0 && !profile.Ephemeral) || code is 2 or 6 || code > 7 || code < 0)
                 {
                     if (services.Time.GetUtcNow() - start >= TimeSpan.FromMinutes(5)) failures = 0;
                     int exponent = Math.Min(failures++, 8);
                     double delay = Math.Min(300, Math.Pow(2, exponent));
                     if (failures > 1) delay = Math.Min(300, delay + delay * (Random.Shared.NextDouble() * 0.2 - 0.1));
                     DateTimeOffset retry = services.Time.GetUtcNow().AddSeconds(delay);
-                    Set(RunnerStatus.BackingOff, "Runner exited; retrying.", retry);
+                    Set(RunnerStatus.BackingOff, code == 6 ? "Runner configuration changed; restarting." : "Runner exited; retrying.", retry);
                     await Task.Delay(TimeSpan.FromSeconds(delay), services.Time, cancellationToken);
                 }
                 else if (code == 0) { Set(RunnerStatus.Stopped); break; }

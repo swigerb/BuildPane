@@ -65,7 +65,7 @@ The dashboard depends only on `IDashboardSource`: an immutable `DashboardSnapsho
   downloads/           verified runner archives
   events/<runner-id>/  hook events waiting to be read
   state/               locks, saved hook settings, listener process ids
-  logs/                daemon log (redacted)
+  logs/                daemon.log: BuildPane and the listeners; jobs.log: job output (redacted, 1 MB and one older file each)
 <runners>/<runner-id>/ one complete runner installation
 <hooks>/<runner-id>/   generated hook scripts
 ```
@@ -114,6 +114,7 @@ BuildPane starts `bin/Runner.Listener run` directly, not `run.cmd` or `run.sh`. 
 | 2 | Retryable | `BackingOff` |
 | 3, 4 | Self-update | `Updating`: wait up to 30 s for `update.finished`, delete it, start again |
 | 5 | Another session uses this registration | `Faulted` |
+| 6 | The runner's configuration was refreshed. The listener normally handles this itself | `BackingOff`, which starts again after a second |
 | 7 | Version too old | `Faulted`, suggesting `buildpane runner update` |
 | other | Crash | `BackingOff` |
 
@@ -268,7 +269,7 @@ The runner reads `ACTIONS_RUNNER_HOOK_JOB_STARTED` and `ACTIONS_RUNNER_HOOK_JOB_
 
 A daemon-supervised runner can be cleaned once it is fully paused and its runner lock is free. Run `buildpane runner pause <runner>` first and wait until the runner is paused; draining, busy and idle supervised runners are skipped. A paused runner whose lock is held (for example, by an update or removal) is also skipped. Local `watch` and other supervised runners are skipped; stop BuildPane supervision with `buildpane stop` and retry. External runner listeners or workers cause their runner to be skipped; stop those runners before cleaning. Activity is checked again before deletion, but an external runner started in the small window after that check cannot be prevented. Resume is accepted during cleanup, but the listener waits until cleanup finishes. A checkout containing both `config.sh` and `run.sh` is treated as a runner installation and preserved with exit code `1`. Unsafe paths, access errors and locked files are reported without blocking cleanup of other entries. Exit code `1` means a cleanup or access failure; skipped busy, missing or newer entries alone return `0`. `--json` still emits a result for partial failures. `status` and `doctor` report total `_work` size, including the tool cache; `status --json` calls it `workBytes`, and an unmeasured size is shown as unavailable.
 
-`doctor` allows up to 15 seconds for its own low-priority work-folder scan and distinguishes a timeout from missing or unreadable folders. `status` uses a 250 ms fallback when the daemon has no complete cached measurement, so it does not wait for the scan. Checking for queued jobs can take longer; see [Job alerts](#job-alerts).
+`doctor` allows up to 15 seconds for its own low-priority work-folder scan and distinguishes a timeout from missing or unreadable folders. The daemon measures a work folder again every 30 seconds while a job runs in it, once after the job, and otherwise every 30 minutes or when an entry directly in it was added or removed. `status` uses a 250 ms fallback when the daemon has no complete cached measurement, so it does not wait for the scan. Checking for queued jobs can take longer; see [Job alerts](#job-alerts).
 
 ## Daemon protocol
 
@@ -429,7 +430,7 @@ Notifications are opt-in: `notifications.onFailure`, `onComplete` and `onAlert` 
 
 The daemon puts the settings it acts on in `DashboardSnapshot.DesktopNotifications`, and attached dashboards leave those jobs to it. While it cannot send, because there is no desktop session, Windows notifications are turned off or a notification failed, that value is empty, so dashboards take over. A notification that failed is named in `UndeliveredNotices`, and a dashboard that had left it to the daemon shows it then. A dashboard from before this feature doesn't know the value and also notifies. It logs the reason once and tries again every five minutes. Alerts about queued jobs come only from a dashboard, because the daemon has no GitHub access for them. When the daemon stops, it still reports the jobs that ended with it.
 
-Titles and details are cleaned, redacted and shortened. They reach the system as arguments or environment variables, never as part of a script. On Windows, toasts need an application ID, so the first one registers `Swigerb.BuildPane` under `HKCU\Software\Classes\AppUserModelId`. Terminal notifications are never emitted in plain text, JSON or redirected output.
+Titles and details are cleaned, redacted and shortened. They reach the system as arguments or environment variables, never as part of a script. On Windows, toasts need an application ID, so the first one registers `BuildPane` under `HKCU\Software\Classes\AppUserModelId`. The ID is the plain name, because Windows can show it as the sender in place of the display name. Terminal notifications are never emitted in plain text, JSON or redirected output.
 
 ## Distribution
 

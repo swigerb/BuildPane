@@ -245,6 +245,7 @@ public sealed class LocalDashboardSource : IDashboardSource
                 RunHistorySummary totals = Current.Totals;
                 try
                 {
+                    metrics.SetActive([.. config.Runners.Where(runner => fleet.States.Any(state => state.RunnerId == runner.Id && state.CurrentJob is not null)).Select(runner => Path.Combine(runner.InstallDirectory, runner.WorkDirectory))]);
                     host = await metrics.SampleAsync(config.Runners.Select(runner => Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray(), config.Settings.LowDiskThresholdGigabytes * 1024L * 1024L * 1024L, token);
                     BackgroundRecovered("metrics");
                 }

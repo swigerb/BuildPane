@@ -18,8 +18,11 @@ public sealed class DesktopNotifications : IDesktopNotifications
         try {
             $ErrorActionPreference = 'Stop'
             $ProgressPreference = 'SilentlyContinue'
-            $id = 'Swigerb.BuildPane'
+            # Some versions of Windows show the id itself instead of the display name.
+            $id = 'BuildPane'
             $key = 'HKCU:\Software\Classes\AppUserModelId\' + $id
+            # From before version 0.3.
+            Remove-Item -LiteralPath 'HKCU:\Software\Classes\AppUserModelId\Swigerb.BuildPane' -Recurse -Force -ErrorAction SilentlyContinue
             if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
             New-ItemProperty -LiteralPath $key -Name DisplayName -Value BuildPane -Force | Out-Null
             $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]

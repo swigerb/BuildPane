@@ -1337,6 +1337,37 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public async Task Dashboard_without_changes_is_drawn_once_a_second_and_at_once_after_a_key()
+    {
+        var source = new FakeSource(DashboardMode.Attached);
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys();
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
+        async Task<bool> DrawnAsync(int ticks)
+        {
+            int before = console.Output.Length;
+            for (int tick = 0; tick < ticks; tick++)
+            {
+                time.Advance(TimeSpan.FromMilliseconds(200));
+                await Task.Delay(30, TestContext.Current.CancellationToken);
+            }
+            return console.Output.Length > before;
+        }
+        await DrawnAsync(5);
+        await DrawnAsync(5);
+        Assert.True(await DrawnAsync(5));
+        Assert.False(await DrawnAsync(4));
+        keys.Add('?');
+        Assert.True(await DrawnAsync(1));
+        Assert.False(await DrawnAsync(4));
+        Assert.True(await DrawnAsync(1));
+        keys.Add('q');
+        await DrawnAsync(1);
+        Assert.Null(await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Quiet_open_log_stream_does_not_prevent_plain_completion()
     {
         var source = new FakeSource(DashboardMode.Local);
