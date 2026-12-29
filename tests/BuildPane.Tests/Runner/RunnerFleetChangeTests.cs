@@ -646,7 +646,7 @@ public sealed class RunnerFleetChangeTests
             Config = new(Paths);
             Locks = new(Paths, Path.Combine(root, "locks"));
             SupervisorServices services = RunnerSupervisorTests.Services(Paths) with { Processes = Listeners, Lock = Locks, Log = Log, GitHub = new RunnerManagerTests.GitHub() };
-            Fleet = new(Config, registrar is null ? services : services with { Registrar = registrar }, power: power);
+            Fleet = new(Config, registrar is null ? services : services with { Registrar = registrar }, power: power) { PowerInterval = TimeSpan.Zero };
         }
 
         internal static async Task<Home> StartAsync(params string[] ids)

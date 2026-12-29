@@ -77,8 +77,10 @@ public sealed class JobLogStore(IAppPaths paths, IConfigStore config, ILogHub lo
                 // Someone can have it open, or have deleted it. It is looked at again the next time.
                 try
                 {
+                    // Windows lists an open file with an old size.
+                    file.Refresh();
                     left -= file.Length;
-                    if (open.TryGetValue(file.FullName, out Writer? writer) && !writer.CloseIfIdle(time.GetUtcNow() - Idle)) continue;
+                    if (open.TryGetValue(file.FullName, out Writer? writer) && !writer.CloseIfIdle(Now - Idle)) continue;
                     if (left < 0 || started < oldest) file.Delete();
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
@@ -90,7 +92,7 @@ public sealed class JobLogStore(IAppPaths paths, IConfigStore config, ILogHub lo
     {
         if (failed) return;
         failed = true;
-        log.Publish(null, LogSource.BuildPane, LogSeverity.Warning, "The full log of a job could not be kept: " + error.Message);
+        log.Publish(null, LogSource.BuildPane, LogSeverity.Warning, "Full job logs could not be written or cleaned up: " + error.Message);
     }
 
     private sealed class Writer(JobLogStore store, string path, long limit) : IJobLogWriter

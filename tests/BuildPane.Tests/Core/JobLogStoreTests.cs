@@ -161,6 +161,6 @@ public sealed class JobLogStoreTests : IDisposable
         stop.CancelAfter(TimeSpan.FromMilliseconds(300));
         try { await foreach (LogEntry entry in log.SubscribeAsync(stop.Token)) entries.Add(entry); }
         catch (OperationCanceledException) { }
-        Assert.Contains("could not be kept", Assert.Single(entries).Text, StringComparison.Ordinal);
+        Assert.Contains("could not be written", Assert.Single(entries).Text, StringComparison.Ordinal);
     }
 }
