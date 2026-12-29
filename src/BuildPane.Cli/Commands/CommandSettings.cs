@@ -252,6 +252,14 @@ public sealed class LogsSettings : OutputSettings
     [CommandOption("--last-failed")]
     [Description("Show the latest failed job.")]
     public bool LastFailed { get; init; }
+
+    [CommandOption("--full")]
+    [Description("Show the whole log instead of the end of a failure.")]
+    public bool Full { get; init; }
+
+    [CommandOption("--search <TEXT>")]
+    [Description("Show the lines of the whole log that contain this text, in any case.")]
+    public string? Search { get; init; }
 }
 
 public sealed class RerunSettings : OutputSettings

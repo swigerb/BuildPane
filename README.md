@@ -71,7 +71,7 @@ Next to the overview above and [History](#history-and-stats), the dashboard has 
 | `buildpane clean` | Reclaim stale runner work folders and diagnostic logs | Yes |
 | `buildpane builds` | List recent GitHub Actions runs on any runner; `--active` shows only unfinished ones, `--repository` another repository | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
-| `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts focused on the failure; a run ID shows all matching jobs | Yes |
+| `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts focused on the failure; a run ID shows all matching jobs. `--full` prints the [whole log](#full-job-logs), `--search <text>` the lines that contain a text | Yes |
 | `buildpane rerun <run-id>` | Rerun failed jobs through `gh` | Yes |
 | `buildpane mcp` | Serve AI assistants through the Model Context Protocol; see [AI assistants](#ai-assistants) | No |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
@@ -153,13 +153,23 @@ BuildPane can run the [cleanup](#dashboard-keys) by itself when a disk fills up.
 
 When less than 20 GB is free, runners on that disk are cleaned one after another, with the same checks as `buildpane clean`, until about 10% more than the limit is free. Checkouts that were used within `olderThanDays` stay. An idle runner takes no jobs for that moment, and a runner with a job is left alone. The log lists what was removed, and the dashboard and `buildpane status` show how much was freed. If space is still low afterwards, BuildPane tries again after an hour.
 
+### Full job logs
+
+BuildPane keeps the whole output of the jobs that ran on this computer, so you can read it after GitHub has deleted it, or without a connection. On the History tab, open a run and press `L`. `/` searches, `n` and `N` go to the next and previous match, and `←`/`→` show the rest of long lines. `buildpane logs <run-id> --full` prints it, and `--search <text>` finds lines in it.
+
+```json
+{ "settings": { "jobLogs": { "megabytes": 500, "days": 30 } } }
+```
+
+These are the defaults. When all logs together need more than `megabytes`, the oldest go first; `0` keeps none. `days` never outlasts the history of the job, and `0` keeps logs as long as the history. A log of more than 32 MB loses its middle. Secrets that BuildPane knows are masked before the log is written, and the files in `logs/jobs` are readable only by you. As on GitHub, a value that a workflow masks later stays readable in the lines before that.
+
 ### Paused runners that become too old
 
 GitHub gives jobs to a runner version only until 63 days after a newer version came out. A runner that listens updates itself, but a paused or stopped one doesn't. From a week before that date, the dashboard, `buildpane status` and `buildpane doctor` name the runner, the date and the command to run: `buildpane runner update <runner>`. BuildPane asks GitHub for the date once a day with `gh`, and shows nothing when GitHub gives none.
 
 ### Dashboard keys
 
-In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `Esc` to return, and `X` to confirm rerunning failed jobs.
+In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `L` for the full log, `Esc` to return, and `X` to confirm rerunning failed jobs.
 
 Canceling one job stops it the way a runner shutdown does, because GitHub can only cancel whole runs. GitHub may show the job as failed, and its `if: always()` steps may not run. To cancel a whole run cleanly, use `C` on the Builds tab or cancel it on GitHub.
 

@@ -527,6 +527,9 @@ public sealed class RunnerSupervisorTests
             var redactor = new SecretRedactor(2);
             var services = Services(paths) with { Processes = new Processes(child), HookEvents = hooks, Tailer = tail,
                 Redactor = redactor, Log = new LogHub(redactor, TimeProvider.System) };
+            var logs = new JobLogStore(paths, new BuildPane.Core.Configuration.JsonConfigStore(paths), services.Log, TimeProvider.System);
+            paths.EnsureCreated();
+            services = services with { JobLogs = logs };
             await using var supervisor = new RunnerSupervisor(profile, new(), services);
             await supervisor.StartAsync(TestContext.Current.CancellationToken);
             await UntilAsync(() => supervisor.State.CurrentJob is not null);
@@ -555,6 +558,9 @@ public sealed class RunnerSupervisorTests
             Assert.Contains("visible ***", saved.LogExcerpt);
             Assert.Contains("##[error] failure", saved.LogExcerpt);
             Assert.DoesNotContain("secret-value", saved.LogExcerpt);
+            // The full log has everything, also what came after the result, while its job is still the last one.
+            string[] full = [.. (await logs.ReadAsync(saved, TestContext.Current.CancellationToken))!.Select(line => line.Text)];
+            Assert.Equal(["visible secret-value", "##[error] failure", "::add-mask::***", "late warning"], full);
             Assert.InRange(saved.LogExcerpt!.Split('\n').Length, 1, JobExecution.MaxExcerptLines);
             Assert.True(System.Text.Encoding.UTF8.GetByteCount(saved.LogExcerpt) <= JobExecution.MaxExcerptBytes);
             await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);

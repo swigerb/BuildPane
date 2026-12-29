@@ -19,7 +19,7 @@ public sealed record MachinesAccess(MachinesMonitor? Monitor = null, string? Pro
 
 public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000,
     MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null, IRunHistoryStore? history = null, RerunService? rerun = null,
-    BuildsAccess? builds = null, Palette? palette = null, MachinesAccess? machines = null)
+    BuildsAccess? builds = null, Palette? palette = null, MachinesAccess? machines = null, IJobLogStore? jobLogs = null)
 {
     /// <summary>Elapsed times and other clocks count in seconds.</summary>
     internal static readonly TimeSpan RedrawInterval = TimeSpan.FromSeconds(1);
@@ -37,6 +37,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         var commands = new List<(DashboardCommand Request, Task<DashboardCommandResult> Task)>();
         Task? historyTask = null;
         Task? rerunTask = null;
+        var logTasks = new List<Task>();
         Task<((string, Guid) Target, DashboardCommandResult Result)?>? processTask = null;
         var buildTasks = new List<Task>();
         Task monitor = builds is null ? Task.CompletedTask : Task.Run(() => builds.Monitor.RunAsync(linked.Token), CancellationToken.None);
@@ -85,7 +86,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     view.StampNotice(time.GetUtcNow());
                     view.ExpireNotice(time.GetUtcNow());
                     // Before any work that starts below can end, so the frame after its end is drawn as well.
-                    bool changed = commands.Any(command => command.Task.IsCompleted) || processTask is { IsCompleted: true } || historyTask is { IsCompleted: true } ||
+                    bool changed = commands.Any(command => command.Task.IsCompleted) || processTask is { IsCompleted: true } || historyTask is { IsCompleted: true } || logTasks.Any(task => task.IsCompleted) ||
                         rerunTask is { IsCompleted: true } || buildTasks.Any(task => task.IsCompleted) || monitor.IsFaulted || !reportedLogs && reader.IsCompleted;
                     (object, object?, int, int, int) shown = Shown();
                     view.SyncHistory(source.Current);
@@ -131,6 +132,8 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                         }
                         else view.SetHistoryAction(id, "Another rerun is already in progress; wait for it to finish.");
                     }
+                    foreach (JobExecution job in hotkeys.LogRequests) logTasks.Add(LoadLogAsync(job, linked.Token));
+                    foreach (Task done in logTasks.Where(task => task.IsCompleted).ToArray()) { logTasks.Remove(done); await done; }
                     hotkeys.ResetHistoryRequests();
                     builds?.Monitor.Open(view.Builds.Opened);
                     foreach ((long run, string url) in hotkeys.BrowserRequests) OpenBrowser(run, url);
@@ -249,6 +252,18 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             {
                 view.SetHistoryDetail(selected.Id, null, "Could not load run history: " + exception.Message);
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        async Task LoadLogAsync(JobExecution job, CancellationToken token)
+        {
+            try
+            {
+                if (jobLogs is null) { view.JobLog.Set(job.Id, null, machines?.Name is { } name ? $"The log is on {name}. Run 'buildpane logs' there." : "Logs are unavailable."); return; }
+                IReadOnlyList<JobLogLine>? lines = await Task.Run(() => jobLogs.ReadAsync(job, token), token);
+                view.JobLog.Set(job.Id, lines, lines is null ? "No full log was kept for this job." : lines.Count == 0 ? "The log is empty." : null);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { view.JobLog.Set(job.Id, null, "Could not read the log: " + exception.Message); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         }
 

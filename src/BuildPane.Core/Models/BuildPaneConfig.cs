@@ -55,6 +55,16 @@ public sealed record CleanupSettings
     public int OlderThanDays { get; init; } = 1;
 }
 
+/// <summary>The full logs of finished jobs on this computer.</summary>
+public sealed record JobLogSettings
+{
+    /// <summary>All logs together. The oldest ones are removed first. 0 keeps none.</summary>
+    public int Megabytes { get; init; } = 500;
+
+    /// <summary>Never longer than the history of the job. 0 keeps them as long as the history.</summary>
+    public int Days { get; init; } = 30;
+}
+
 public sealed record BuildPaneSettings
 {
     /// <summary>Overrides where new runners are installed. Must not contain whitespace.</summary>
@@ -68,6 +78,7 @@ public sealed record BuildPaneSettings
     public IReadOnlyList<QuietHours> QuietHours { get; init; } = [];
     public BatterySettings Battery { get; init; } = new();
     public CleanupSettings Cleanup { get; init; } = new();
+    public JobLogSettings JobLogs { get; init; } = new();
     public int LogBufferLines { get; init; } = 2000;
 
     /// <summary>0 keeps history forever.</summary>

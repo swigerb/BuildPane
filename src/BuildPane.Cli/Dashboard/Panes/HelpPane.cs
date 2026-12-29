@@ -18,7 +18,7 @@ internal static class HelpPane
         PaneLine.Text(" End  Live tail; [PAUSED X/Y] = X back / Y matching"),
         PaneLine.Text(" F  Cycle All / Errors & Warnings"),
         PaneLine.Text(" H  History & Stats; N  Cycle all / focused runner"),
-        PaneLine.Text(" History: ↑/↓ select, Enter details, Esc back, X rerun"),
+        PaneLine.Text(" History: ↑/↓ select, Enter details, L full log (/ search), X rerun"),
         PaneLine.Text(" Runners: ↑/↓ PgUp/PgDn select, Enter show on Overview, Esc back"),
         PaneLine.Text(" Builds: ↑/↓ select, Enter open, O browser, X rerun, C cancel, Esc back"),
         PaneLine.Text(" Machines: ↑/↓ select, Enter its runners or try again, Esc back"),

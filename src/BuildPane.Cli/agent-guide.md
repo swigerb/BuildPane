@@ -25,6 +25,7 @@ buildpane builds --active --json     # unfinished runs on GitHub, on any runner
 buildpane history --limit 20 --json  # finished jobs
 buildpane history <run-id> --json    # one run with its steps and their usual time
 buildpane logs --last-failed --json  # failing step and log excerpt
+buildpane logs <run-id> --search error --json  # matching lines of the full logs; --full for everything
 buildpane stats --json
 buildpane doctor --json              # what is wrong with the setup
 buildpane runner discover --json     # repositories that want a self-hosted runner

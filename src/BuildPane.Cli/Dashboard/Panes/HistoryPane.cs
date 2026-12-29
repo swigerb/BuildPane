@@ -84,7 +84,7 @@ internal static class HistoryPane
             if (slower.Length > 0) lines.Add(PaneLine.Text(" Slower than usual: " + string.Join(", ", slower.OrderByDescending(step => Took(step) - step.Average).Take(3).Select(step => step.Name)) + (slower.Length > 3 ? $" +{slower.Length - 3} more" : ""), Color.Yellow));
             lines.AddRange(Body(detail).Skip(view.HistoryOffset).Take(Math.Max(0, height - 3 - lines.Count)));
         }
-        if (height >= 7) lines.Add(PaneLine.Text(" Esc back  ↑/↓ scroll  [X] rerun failed jobs", Color.Grey));
+        if (height >= 7) lines.Add(PaneLine.Text(" Esc back  ↑/↓ scroll  [L] full log  [X] rerun failed jobs", Color.Grey));
         return new PaneContent("Run details [H] close", lines, height);
     }
 }

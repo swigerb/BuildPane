@@ -33,14 +33,17 @@ internal sealed class JobLogCapture
     internal JobExecution? Job { get; set; }
     internal Task? PendingSave { get; set; }
 
-    internal void Add(string text, LogSeverity severity, ISecretRedactor redactor)
+    /// <returns>The masked lines.</returns>
+    internal IReadOnlyList<string> Add(string text, LogSeverity severity, ISecretRedactor redactor)
     {
+        List<string> lines = [];
         foreach (string raw in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
             string line = new(Escapes.Replace(raw, "").Where(c => !char.IsControl(c) || c == '\t').ToArray());
             if (line.Length == 0) continue;
             LogSeverity level = severity;
             line = redactor.Redact(masks.Redact(key.Mask(line)));
+            lines.Add(line);
             int id = index++;
             bool explicitError = line.Contains("##[error]", StringComparison.OrdinalIgnoreCase);
             if (explicitError) level = LogSeverity.Error;
@@ -60,6 +63,7 @@ internal sealed class JobLogCapture
             recent.Add(entry);
             if (recent.Count > 20) recent.RemoveAt(0);
         }
+        return lines;
     }
 
     private void TrackFailure(Entry entry)

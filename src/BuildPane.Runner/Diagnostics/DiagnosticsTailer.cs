@@ -52,7 +52,9 @@ public sealed class DiagnosticsTailer(IDiagnosticsParser parser, TimeProvider ti
                 }
                 string pageDirectory = Path.Combine(diag, "pages");
                 if (jobId is not null && Directory.Exists(pageDirectory))
-                    foreach (string page in Directory.EnumerateFiles(pageDirectory, $"*_{jobId:N}_*.log").Concat(Directory.EnumerateFiles(pageDirectory, $"*_{jobId:D}_*.log")).Distinct(StringComparer.Ordinal))
+                    foreach (string page in Directory.EnumerateFiles(pageDirectory, $"*_{jobId:N}_*.log").Concat(Directory.EnumerateFiles(pageDirectory, $"*_{jobId:D}_*.log")).Distinct(StringComparer.Ordinal)
+                        // Short steps can all be new at once.
+                        .OrderBy(File.GetCreationTimeUtc).ThenBy(path => path, StringComparer.Ordinal))
                     {
                         (string[] lines, long end) = Read(page, pages.GetValueOrDefault(page));
                         pages[page] = end;

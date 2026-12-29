@@ -104,6 +104,39 @@ public sealed partial class CommandTests
     }
 
     [Fact]
+    public async Task Logs_prints_and_searches_the_full_log()
+    {
+        using var setup = new Setup();
+        JobExecution job = new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "one", StartedAt = DateTimeOffset.UtcNow, RunId = 42, Result = JobResult.Succeeded };
+        setup.History.Jobs = [job, job with { Id = Guid.NewGuid(), JobName = "two" }];
+        var store = new BuildPane.Core.History.JobLogStore(setup.Paths, setup.Config, new BuildPane.Core.Logging.LogHub(new BuildPane.Core.Redaction.SecretRedactor(), TimeProvider.System), TimeProvider.System);
+        setup.Paths.EnsureCreated();
+        using (IJobLogWriter? writer = await store.CreateAsync(job, TestContext.Current.CancellationToken))
+        {
+            writer!.Write(job.StartedAt, "restore " + new string('x', 200));
+            writer.Write(job.StartedAt, "Build FAILED");
+        }
+        async Task<string> RunAsync(int exit, params string[] arguments)
+        {
+            int offset = setup.Console.Output.Length;
+            Assert.Equal(exit, (await setup.Tester.RunAsync(["logs", .. arguments], TestContext.Current.CancellationToken)).ExitCode);
+            return setup.Console.Output[offset..];
+        }
+        string full = await RunAsync(0, "42", "--full");
+        Assert.Contains(new string('x', 200), full);
+        Assert.Contains("No full log was kept", full);
+        string found = await RunAsync(0, "42", "--search", "failed");
+        Assert.Matches(@"(?m)^2: \d\d:\d\d:\d\d Build FAILED", found);
+        Assert.DoesNotContain("restore", found);
+        Assert.Contains("No line contains this text.", await RunAsync(0, "42", "--search", "missing"));
+        using var json = JsonDocument.Parse(await RunAsync(0, "42", "--search", "failed", "--json"));
+        JsonElement line = Assert.Single(json.RootElement[0].GetProperty("log").EnumerateArray());
+        Assert.Equal((2, "Build FAILED"), (line.GetProperty("number").GetInt32(), line.GetProperty("text").GetString()));
+        Assert.Equal(JsonValueKind.Null, json.RootElement[1].GetProperty("log").ValueKind);
+        await RunAsync(1, "42", "--search", "");
+    }
+
+    [Fact]
     public async Task Logs_prints_excerpt_lines_separately_and_removes_controls()
     {
         using var setup = new Setup();
