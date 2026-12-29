@@ -7,15 +7,15 @@ namespace BuildPane.Core.Redaction;
 public sealed class SecretRedactor : ISecretRedactor
 {
     // JSON can hold a quote as \u0022, which leaves no word boundary in front of what follows.
-    private const string Start = @"(?:\\u[0-9A-Fa-f]{4}|\b)";
+    private const string Start = @"(?:\\u[0-9A-Fa-f]{4}|\\[nrt]|\b)";
     private const string Quote = """(?:\\?["']|\\+u002[27])?""";
-    private const string QuotedOrBare = """(?:\\+u0022(?:[^\\\r\n]|\\+(?:[^u\\\r\n]|u(?:[^0\r\n]|0[^0\r\n]|00[^2\r\n]|002[^2\r\n])))*(?:\\+u0022|\r?$|\z)|\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]+)""";
+    private const string QuotedOrBare = """(?:\\+u0022[^\r\n]*|\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]+)""";
     private static readonly Regex Patterns = new(
         @"(?<url>\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s?#]+@|"
         + @"(?<authorization>" + Start + "authorization" + Quote + @"[ \t]*[:=][ \t]*)(?:(?<scheme>Bearer|Basic|token|Digest|Negotiate|OAuth)[ \t]+)?(?<credential>" + QuotedOrBare + @")|"
         + @"(?<key>\b[A-Za-z0-9_]*(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[A-Za-z0-9_]*" + Quote + @"[ \t]*[:=][ \t]*)(?<value>" + QuotedOrBare + @")|"
         + @"(?<option>--(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[ \t]+)(?<optionValue>" + QuotedOrBare + @")|"
-        + @"(?<bearer>" + Start + @"Bearer[ \t]+)[A-Za-z0-9._~+/-]+=*|"
+        + @"(?<bearer>" + Start + @"Bearer[ \t]+)(?:[A-Za-z0-9._~+/-]|" + Escaped + ")+=*|"
         + @"(?:gh[pousr]_[A-Za-z0-9._-]{12,}|github_pat_[A-Za-z0-9_]{12,}\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Multiline);
     // Formats that are recognized without a name in front. The case matters: it keeps ordinary words out.
@@ -87,12 +87,46 @@ public sealed class SecretRedactor : ISecretRedactor
         int position = 0;
         for (var match = Patterns.Match(text); match.Success; match = Patterns.Match(text, position))
         {
-            result.Append(text, position, match.Index - position).Append(Replacement(match));
+            Group? value = Value(match);
+            int length = value is null ? 0 : EscapedQuoteLength(value.ValueSpan);
+            result.Append(text, position, match.Index - position);
+            if (length > 0)
+            {
+                result.Append(text, match.Index, value!.Index - match.Index).Append(@"\u0022***\u0022");
+                position = value.Index + length;
+                continue;
+            }
+            result.Append(Replacement(match));
             position = match.Index + match.Length;
             if (match.Groups["key"].Success || match.Groups["option"].Success || match.Groups["authorization"].Success)
                 position = SkipCommaContinuations(text, position);
         }
         return result.Append(text, position, text.Length - position).ToString();
+    }
+
+    private static readonly string[] ValueGroups = ["value", "optionValue", "credential"];
+
+    private static Group? Value(Match match) =>
+        ValueGroups.Select(name => match.Groups[name]).FirstOrDefault(group => group.Success);
+
+    /// <summary>
+    /// The length of a value between quotes that are written as \u0022, or up to the end of the line without a second one. 0 for other values.
+    /// </summary>
+    private static int EscapedQuoteLength(ReadOnlySpan<char> value)
+    {
+        const string Quote = "u0022";
+        int opening = value.IndexOfAnyExcept('\\');
+        if (opening < 1 || !value[opening..].StartsWith(Quote, StringComparison.Ordinal)) return 0;
+        int position = opening + Quote.Length;
+        while (value[position..].IndexOf(Quote, StringComparison.Ordinal) is var next and >= 0)
+        {
+            int slashes = 0;
+            while (slashes < next && value[position + next - 1 - slashes] == '\\') slashes++;
+            position += next + Quote.Length;
+            // More of them in front stand for a quote in the value, or for backslashes at its end, which come in fours.
+            if (slashes >= opening && (slashes - opening) % (4 * opening) == 0) return position;
+        }
+        return value.Length;
     }
 
     private static int SkipCommaContinuations(string text, int position)

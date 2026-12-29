@@ -121,6 +121,14 @@ public sealed class SecretFormatTests
     [InlineData(@"{\u0022url\u0022:\u0022https://x.blob/a?sv=1\u0026sig=SECRET\u0022, \u0022next\u0022:1}")]
     [InlineData(@"{\u0022Authorization\u0022:\u0022Bearer SECRET\u0022, \u0022next\u0022:1}")]
     [InlineData(@"{\u0022api_key\u0022:\u0022SECRET with space SECRET\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"{\u0022redis_secret\u0022:\u0022host:6380,password=SECRET,ssl=True\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"{\u0022password\u0022:\u0022ab\\\u0022SECRET\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"{\u0022password\u0022:\u0022ab\\u0022SECRET\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"{\u0022password\u0022:\u0022SECRET\\\\\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"{\\u0022password\\u0022:\\u0022SECRET\\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"{\u0022Authorization\u0022:\u0022Digest username=x,response=SECRET\u0022, \u0022next\u0022:1}")]
+    [InlineData(@"\u0022Bearer ab\u002BSECRET\u0022, \u0022next\u0022:1")]
+    [InlineData(@"one\nBearer SECRET\u0022, \u0022next\u0022:1")]
     [InlineData(@"send \u0022Bearer SECRET\u0022, \u0022next\u0022:1")]
     public void Masks_secrets_in_json_with_escaped_quotes(string pattern)
     {
