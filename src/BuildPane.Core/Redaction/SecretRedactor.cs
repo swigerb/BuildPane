@@ -9,12 +9,17 @@ public sealed class SecretRedactor : ISecretRedactor
     // JSON can hold a quote as \u0022, which leaves no word boundary in front of what follows.
     private const string Start = @"(?:\\u[0-9A-Fa-f]{4}|\\[nrt]|\b)";
     private const string Quote = """(?:\\?["']|\\+u002[27])?""";
-    private const string QuotedOrBare = """(?:\\+u0022|\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]+)""";
-    private static readonly Regex Patterns = new(
+    private const string QuotedOrBare = """(?:\\+u0022|\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]""";
+    private static readonly Regex Patterns = Build("+)");
+
+    /// <summary>The same with only the first character of a value without quotes, for looking inside of one.</summary>
+    private static readonly Regex Names = Build(")");
+
+    private static Regex Build(string bareLength) => new(
         @"(?<url>\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s?#]+@|"
-        + @"(?<authorization>" + Start + "authorization" + Quote + @"[ \t]*[:=][ \t]*)(?:(?<scheme>Bearer|Basic|token|Digest|Negotiate|OAuth)[ \t]+)?(?<credential>" + QuotedOrBare + @")|"
-        + @"(?<key>\b[A-Za-z0-9_]*(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[A-Za-z0-9_]*" + Quote + @"[ \t]*[:=][ \t]*)(?<value>" + QuotedOrBare + @")|"
-        + @"(?<option>--(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[ \t]+)(?<optionValue>" + QuotedOrBare + @")|"
+        + @"(?<authorization>" + Start + "authorization" + Quote + @"[ \t]*[:=][ \t]*)(?:(?<scheme>Bearer|Basic|token|Digest|Negotiate|OAuth)[ \t]+)?(?<credential>" + QuotedOrBare + bareLength + @")|"
+        + @"(?<key>\b[A-Za-z0-9_]*(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[A-Za-z0-9_]*" + Quote + @"[ \t]*[:=][ \t]*)(?<value>" + QuotedOrBare + bareLength + @")|"
+        + @"(?<option>--(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[ \t]+)(?<optionValue>" + QuotedOrBare + bareLength + @")|"
         + @"(?<bearer>" + Start + @"Bearer[ \t]+)(?:[A-Za-z0-9._~+/-]|" + Escaped + ")+=*|"
         + @"(?:gh[pousr]_[A-Za-z0-9._-]{12,}|github_pat_[A-Za-z0-9_]{12,}\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Multiline);
@@ -89,30 +94,37 @@ public sealed class SecretRedactor : ISecretRedactor
         while (match.Success)
         {
             result.Append(text, position, match.Index - position).Append(Replacement(match));
-            (int start, int end) = Span(text, match);
+            (int start, int end) = Span(text, match, 0);
             // A value without quotes can hold the name of the next secret, as in "Bearer token: x", so that one goes as well.
-            // Every search result is used, so a long line is read once.
-            match = Patterns.Match(text, start);
+            match = Names.Match(text, start);
             while (match.Success && match.Index < end)
             {
-                (start, int next) = Span(text, match);
-                end = Math.Max(end, next);
-                match = Patterns.Match(text, start);
+                (start, end) = Span(text, match, end);
+                match = Names.Match(text, start);
             }
+            if (match.Success) match = Patterns.Match(text, match.Index);
             position = end;
         }
         return result.Append(text, position, text.Length - position).ToString();
     }
 
-    /// <summary>Where the match and everything that belongs to it ends, and where to look for the next one.</summary>
-    private static (int Start, int End) Span(string text, Match match)
+    /// <summary>Where to look for the next match, and where what is masked so far ends, which is not before <paramref name="end"/>.</summary>
+    private static (int Start, int End) Span(string text, Match match, int end)
     {
-        if (match.Groups["bearer"] is { Success: true } bearer) return (bearer.Index + bearer.Length, match.Index + match.Length);
-        int end = match.Index + match.Length;
-        if (Value(match) is not { } value) return (end, end);
+        int matched = match.Index + match.Length;
+        if (match.Groups["bearer"] is { Success: true } bearer) return (bearer.Index + bearer.Length, Math.Max(end, matched));
+        if (Value(match) is not { } value) return (matched, Math.Max(end, matched));
         int escaped = EscapedQuoteLength(text.AsSpan(value.Index));
-        end = SkipCommaContinuations(text, escaped > 0 ? value.Index + escaped : end);
-        return (escaped > 0 || value.ValueSpan[0] is '"' or '\'' || value.ValueSpan.StartsWith("\\\"", StringComparison.Ordinal) ? end : match.Groups["scheme"] is { Success: true } scheme ? scheme.Index : value.Index, end);
+        bool quoted = escaped > 0 || value.ValueSpan[0] is '"' or '\'' || value.ValueSpan.StartsWith("\\\"", StringComparison.Ordinal);
+        int start = escaped > 0 ? value.Index + escaped : quoted ? matched : match.Groups["scheme"] is { Success: true } scheme ? scheme.Index : value.Index;
+        if (!quoted)
+        {
+            // Not reading what is masked already again keeps long lines fast.
+            matched = Math.Max(value.Index, end);
+            while (matched < text.Length && text[matched] is not (',' or ';') && !char.IsWhiteSpace(text[matched])) matched++;
+        }
+        else matched = start;
+        return (start, matched <= end ? end : SkipCommaContinuations(text, matched));
     }
 
     private static readonly string[] ValueGroups = ["value", "optionValue", "credential"];
