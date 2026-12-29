@@ -147,7 +147,8 @@ public sealed class RunnerFleetChangeTests
         {
             string folder = Directory.CreateDirectory(Path.Combine(home.Profile(id).InstallDirectory, "_work", name)).FullName;
             File.WriteAllText(Path.Combine(folder, "file"), "12345");
-            foreach (string path in new[] { Path.Combine(folder, "file"), folder }) File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-3));
+            File.SetLastWriteTimeUtc(Path.Combine(folder, "file"), DateTime.UtcNow.AddDays(-3));
+            Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-3));
             return folder;
         }
         string[] a = [Checkout("a", "one"), Checkout("a", "two")];
@@ -209,6 +210,41 @@ public sealed class RunnerFleetChangeTests
         await CheckAsync(30);
         Assert.Equal(1, results[3].Removed);
         Assert.False(Directory.Exists(b));
+    }
+
+    [Fact]
+    public async Task Automatic_cleanup_does_not_hide_an_earlier_result_and_says_why_a_folder_was_refused()
+    {
+        await using var home = await Home.StartAsync("a", "b", "c");
+        string Work(string id) => Directory.CreateDirectory(Path.Combine(home.Profile(id).InstallDirectory, "_work")).FullName;
+        Directory.CreateDirectory(Path.Combine(Work("a"), "old"));
+        Directory.SetLastWriteTimeUtc(Path.Combine(Work("a"), "old"), DateTime.UtcNow.AddDays(-3));
+        for (int index = 0; index < 8; index++) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(Work("c"), "copy" + index)).FullName, "config.sh"), "");
+        foreach (string folder in Directory.GetDirectories(Work("c"))) File.WriteAllText(Path.Combine(folder, "run.sh"), "");
+        Child busy = home.Listeners.Only("b");
+        busy.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Busy);
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        var cleanup = new AutoCleanup(home.Fleet, home.Config, home.Locks, home.Log, time, _ => 1, _ => false);
+        List<CleanupResult> results = [];
+        async Task CheckAsync()
+        {
+            BuildPaneConfig config = await home.Config.LoadAsync(Token);
+            cleanup.Check(new() { SampledAt = time.GetUtcNow(), Disks = [.. config.Runners.Select(runner => new DiskMetrics(Path.Combine(runner.InstallDirectory, runner.WorkDirectory), 1, 100, true))] },
+                config with { Settings = new() { Cleanup = new() { BelowGigabytes = 1 } } }, results.Add, Token);
+            await cleanup.Completion;
+        }
+        await CheckAsync();
+        Assert.Equal(1, Assert.Single(results).Removed);
+        Assert.Equal(5, home.Log.Texts.Count(text => text.Contains("Contains runner files", StringComparison.Ordinal)));
+        Assert.Contains(home.Log.Texts, text => text.Contains("3 more were not cleaned", StringComparison.Ordinal));
+        Assert.Single(home.Listeners.Of("c"));
+        busy.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening);
+        time.Advance(TimeSpan.FromMinutes(5));
+        await CheckAsync();
+        Assert.Single(results);
+        Assert.DoesNotContain(home.Log.Texts, text => text.Contains("found nothing to remove", StringComparison.Ordinal));
     }
 
     [Theory]

@@ -57,7 +57,7 @@ public sealed record DashboardSnapshot
     public IReadOnlyList<string> UndeliveredNotices { get; init; } = [];
 }
 
-/// <param name="Removed">How many checkouts and old logs were removed.</param>
+/// <param name="Removed">How many checkouts, old logs, and parts of checkouts that could not be removed whole.</param>
 public sealed record CleanupResult(DateTimeOffset CompletedAt, int Removed, long Bytes);
 
 public enum StopMode

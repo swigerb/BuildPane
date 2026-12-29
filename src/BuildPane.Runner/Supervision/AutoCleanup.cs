@@ -17,6 +17,12 @@ public sealed class AutoCleanup(IRunnerFleet fleet, IConfigStore config, ISuperv
     /// <summary>How long a runner is left alone after it got a job, or did not stop, just before the cleaning.</summary>
     internal static readonly TimeSpan Retry = TimeSpan.FromMinutes(1);
 
+    /// <summary>How long a runner is left alone after nothing that looked removable could be removed.</summary>
+    internal static readonly TimeSpan Useless = TimeSpan.FromDays(1);
+
+    // A checkout can have thousands of files that belong to someone else.
+    private const int MaxLines = 5;
+
     // Removing a little more keeps space that hovers around the limit from starting this all the time.
     private const double Extra = 1.1;
     private static readonly RunnerHold Hold = new("Cleaning its work folder, because disk space is low.");
@@ -24,6 +30,8 @@ public sealed class AutoCleanup(IRunnerFleet fleet, IConfigStore config, ISuperv
     private readonly Func<string, long?> freeBytes = freeBytes ?? Free;
     private readonly Dictionary<string, DateTimeOffset> next = new(StringComparer.Ordinal);
     private readonly HashSet<string> waiting = new(StringComparer.Ordinal);
+    private DateTimeOffset? cleaned;
+    private DateTimeOffset? warned;
     private Task work = Task.CompletedTask;
 
     /// <summary>Starts a cleaning if one is due. Never waits for it.</summary>
@@ -62,7 +70,12 @@ public sealed class AutoCleanup(IRunnerFleet fleet, IConfigStore config, ISuperv
                 waiting.Remove(runner.Id);
                 // Stopping a runner can lose a job that GitHub is just handing out, so only stop it when that gains something.
                 CleanResult preview = await cleaner.CleanAsync(new(runner.Id, settings.OlderThanDays, DryRun: true) { WhileSupervised = true }, token);
-                if (preview.Removed.Count == 0) { looked = true; continue; }
+                if (preview.Removed.Count == 0)
+                {
+                    looked = true;
+                    Report(runner, preview);
+                    continue;
+                }
                 CleanResult? result = null;
                 if (!await fleet.RunWhileIdleAsync(runner.Id, Hold, async () =>
                     result = await cleaner.CleanAsync(new(runner.Id, settings.OlderThanDays) { Enough = Enough }, token), token))
@@ -71,8 +84,8 @@ public sealed class AutoCleanup(IRunnerFleet fleet, IConfigStore config, ISuperv
                     continue;
                 }
                 looked = true;
-                foreach (CleanItem item in result!.Removed) log.Publish(runner.Id, LogSource.BuildPane, LogSeverity.Info, $"Disk space is low: removed {item.Path} ({Size(item.Bytes ?? 0)}).");
-                foreach (CleanItem item in result.Skipped.Where(item => item.Failed == true)) log.Publish(runner.Id, LogSource.BuildPane, LogSeverity.Warning, $"Not cleaned: {item.Path}: {item.Reason}");
+                Report(runner, result!);
+                if (result!.Removed.Count == 0 && result.HasFailures) next[runner.Id] = time.GetUtcNow() + Useless;
                 bytes += result.ReclaimedBytes;
                 count += result.Removed.Count;
             }
@@ -80,8 +93,28 @@ public sealed class AutoCleanup(IRunnerFleet fleet, IConfigStore config, ISuperv
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception error) when (error is not OutOfMemoryException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "Automatic cleanup failed: " + error.Message); }
         if (!looked) return;
-        if (count == 0) log.Publish(null, LogSource.BuildPane, LogSeverity.Warning, "Disk space is low, and automatic cleanup found nothing to remove.");
-        completed(new(time.GetUtcNow(), count, bytes));
+        DateTimeOffset now = time.GetUtcNow();
+        if (count > 0) cleaned = now;
+        else
+        {
+            // Another runner's cleaning says more, and once is enough for all of them.
+            if (now - cleaned < Interval || now - warned < Interval) return;
+            warned = now;
+            log.Publish(null, LogSource.BuildPane, LogSeverity.Warning, "Disk space is low, and automatic cleanup found nothing to remove.");
+        }
+        completed(new(now, count, bytes));
+    }
+
+    private void Report(RunnerProfile runner, CleanResult result)
+    {
+        Lines(result.Removed, LogSeverity.Info, item => $"Disk space is low: removed {item.Path} ({Size(item.Bytes ?? 0)}).", "removed");
+        Lines([.. result.Skipped.Where(item => item.Failed == true)], LogSeverity.Warning, item => $"Not cleaned: {item.Path}: {item.Reason}", "not cleaned");
+
+        void Lines(IReadOnlyList<CleanItem> items, LogSeverity severity, Func<CleanItem, string> text, string what)
+        {
+            foreach (CleanItem item in items.Take(MaxLines)) log.Publish(runner.Id, LogSource.BuildPane, severity, text(item));
+            if (items.Count > MaxLines) log.Publish(runner.Id, LogSource.BuildPane, severity, FormattableString.Invariant($"{items.Count - MaxLines} more were {what}."));
+        }
     }
 
     private static string Work(RunnerProfile runner) => Path.Combine(runner.InstallDirectory, runner.WorkDirectory);

@@ -39,6 +39,14 @@ public sealed class KeepAwakeTests
         Assert.True(processes.Started[0].Disposed);
         await awake.SetAsync(true);
         Assert.Equal(2, processes.Started.Count);
+        // It can also be a refusal that takes a while. That is said once, and not tried all the time.
+        processes.Started[1].End("Access denied");
+        Assert.Equal("Access denied", await awake.SetAsync(true));
+        Assert.Null(await awake.SetAsync(true));
+        Assert.Equal(2, processes.Started.Count);
+        await awake.SetAsync(false);
+        Assert.Null(await awake.SetAsync(true));
+        Assert.Equal(3, processes.Started.Count);
         await awake.SetAsync(false);
     }
 
@@ -120,7 +128,7 @@ public sealed class KeepAwakeTests
         public Stream Input => Stream.Null;
         public Stream Output => Stream.Null;
         private readonly TaskCompletionSource<(int, string)> completion = new();
-        internal void End() => completion.SetResult((130, ""));
+        internal void End(string message = "") => completion.SetResult((130, message));
         public Task<(int ExitCode, string Error)> Completion => error is null ? completion.Task : Task.FromResult((1, error));
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     }

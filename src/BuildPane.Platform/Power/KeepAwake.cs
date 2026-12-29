@@ -13,6 +13,7 @@ public sealed class KeepAwake(IProcessRunner processes) : IKeepAwake, IDisposabl
     private const string Reason = "A GitHub Actions job is running";
     private readonly SemaphoreSlim gate = new(1, 1);
     private bool current;
+    private bool restarted;
     private IProcessPipe? helper;
     private IntPtr request;
 
@@ -21,8 +22,20 @@ public sealed class KeepAwake(IProcessRunner processes) : IKeepAwake, IDisposabl
         await gate.WaitAsync();
         try
         {
-            // A helper that worked and then ended, for example because someone killed it, is started again.
-            if (current == awake && !(awake && helper is { Completion.IsCompleted: true })) return null;
+            if (current == awake)
+            {
+                if (!awake || helper is not { Completion.IsCompleted: true }) return null;
+                // Someone can have ended it, so it is started again, but only once for a job: it can also be a slow refusal.
+                if (restarted)
+                {
+                    string ended = Message((await helper.Completion).Error);
+                    await helper.DisposeAsync();
+                    helper = null;
+                    return ended;
+                }
+                restarted = true;
+            }
+            else restarted = false;
             current = awake;
             if (OperatingSystem.IsWindows()) return awake ? Request() : Release();
             if (helper is not null) { await helper.DisposeAsync(); helper = null; }
@@ -34,13 +47,15 @@ public sealed class KeepAwake(IProcessRunner processes) : IKeepAwake, IDisposabl
             catch (Exception error) when (error is Win32Exception or NotSupportedException or IOException) { return null; }
             // A helper that was refused ends at once.
             string message;
-            try { message = (await started.Completion.WaitAsync(TimeSpan.FromMilliseconds(500))).Error.Trim(); }
+            try { message = Message((await started.Completion.WaitAsync(TimeSpan.FromMilliseconds(500))).Error); }
             catch (TimeoutException) { helper = started; return null; }
             await started.DisposeAsync();
-            return message.Length == 0 ? $"{spec.FileName} ended." : message;
+            return message;
         }
         finally { gate.Release(); }
     }
+
+    private static string Message(string error) => error.Trim() is { Length: > 0 } message ? message : "The helper that keeps it awake ended.";
 
     public void Dispose()
     {
