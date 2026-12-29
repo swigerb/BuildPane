@@ -26,6 +26,7 @@ buildpane history --limit 20 --json  # finished jobs
 buildpane history <run-id> --json    # one run with its steps and their usual time
 buildpane logs --last-failed --json  # failing step and log excerpt
 buildpane logs <run-id> --search error --json  # matching lines of the full logs; --full for everything
+buildpane workflow list --repository <owner/repo> --json  # workflows that can be started by hand, with their inputs
 buildpane stats --json
 buildpane doctor --json              # what is wrong with the setup
 buildpane runner discover --json     # repositories that want a self-hosted runner
@@ -42,9 +43,10 @@ buildpane rerun <run-id> --json               # failed jobs only
 buildpane clean --dry-run --json              # then again without --dry-run
 ```
 
-These interrupt work or cannot be undone, so ask first:
+These start or interrupt work, or cannot be undone, so ask first:
 
 ```sh
+buildpane workflow run <file> --repository <owner/repo> --branch <branch> --input <name>=<value> --yes --json
 buildpane runner cancel <runner> --yes --json
 buildpane runner remove <runner> --json
 buildpane stop

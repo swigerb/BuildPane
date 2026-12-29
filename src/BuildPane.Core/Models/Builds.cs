@@ -151,6 +151,7 @@ public sealed record GitHubRateLimit(int Limit, int Remaining, DateTimeOffset Re
 public sealed record BuildsSnapshot
 {
     public static BuildsSnapshot Empty { get; } = new();
+    public IReadOnlyList<GitHubRepository> Repositories { get; init; } = [];
 
     /// <summary>False until the first round of requests has finished.</summary>
     public bool Loaded { get; init; }

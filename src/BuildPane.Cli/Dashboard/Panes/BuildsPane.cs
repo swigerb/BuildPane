@@ -10,6 +10,7 @@ internal static class BuildsPane
     {
         int available = Math.Max(1, height - (height >= 3 ? 2 : 1));
         int contentWidth = Math.Max(0, width - (height >= 3 && width >= 3 ? 2 : 0));
+        if (view.Start.IsOpen) return WorkflowStartPane.Render(view.Start, height, width);
         return view.Opened is { } run ? Run(view, run, height, available, contentWidth, now) : List(view, height, available, contentWidth, now, alerts);
     }
 
@@ -55,7 +56,7 @@ internal static class BuildsPane
             while (lines.Count < available - 1) lines.Add(PaneLine.Text(""));
             string position = count > rows ? $"{start + 1}-{end} of {count} " : "";
             string updated = snapshot is { UpdatedAt: { } at, Errors.Count: > 0 } ? $"  Updated {Display.Relative(at, now)}" : "";
-            lines.Add(new(new Fragment(" Enter jobs  [O] browser  [X] rerun  [C] cancel" + updated, Color.Grey), new Fragment(position, Color.Grey, Right: true)));
+            lines.Add(new(new Fragment(" Enter jobs  [O] browser  [X] rerun  [C] cancel  [W] start" + updated, Color.Grey), new Fragment(position, Color.Grey, Right: true)));
         }
         return new PaneContent(Title(view, "Builds on GitHub", height, width), lines, height);
     }

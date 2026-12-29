@@ -128,6 +128,8 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         if (tab == Tab) return;
         HistoryConfirm = false;
         Builds.ClearConfirmation();
+        // A question must not wait on a tab that is not shown.
+        if (Builds.Start.Step == StartStep.Confirm) Builds.Start.Escape();
         Processes.Close();
         logOffsets[Tab] = Logs.Offset;
         Tab = tab;

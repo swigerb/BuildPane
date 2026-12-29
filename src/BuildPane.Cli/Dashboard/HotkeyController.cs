@@ -38,6 +38,7 @@ public sealed class HotkeyController(IKeyReader keys)
     {
         DashboardSnapshot snapshot = view.Visible(local);
         if (view.ShownLog is { } log && HandleJobLog(key, log, view)) return null;
+        if (view.Tab == DashboardTab.Builds && view.Builds.Start.IsOpen && HandleStart(key, view)) return null;
         // An answer that arrives just after the job ended must not act as an ordinary key.
         if (view.SyncCancel(snapshot) && (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) is 'Y' or 'N')) return null;
         if (view.CancelRequest is { } request)
@@ -238,7 +239,7 @@ public sealed class HotkeyController(IKeyReader keys)
     {
         if (view.HelpOpen && key.Key == ConsoleKey.Escape) { view.ToggleHelp(); return true; }
         // Help covers the log, so only the keys that lead elsewhere work.
-        if (view.HelpOpen) return !LeavesLog(key);
+        if (view.HelpOpen) return !LeavesPane(key);
         if (log.Input is not null)
         {
             // Letters are text here, not keys of the dashboard.
@@ -271,10 +272,48 @@ public sealed class HotkeyController(IKeyReader keys)
             case 'o' or 'O': if (log.Page is { } page) browserRequests.Add(page); return true;
         }
         // The rest acts on runners or on the live output, which are not shown.
-        return !LeavesLog(key);
+        return !LeavesPane(key);
     }
 
-    private static bool LeavesLog(ConsoleKeyInfo key)
+    private static bool HandleStart(ConsoleKeyInfo key, DashboardViewState view)
+    {
+        WorkflowStartViewState start = view.Builds.Start;
+        if (view.HelpOpen && key.Key == ConsoleKey.Escape) { view.ToggleHelp(); return true; }
+        if (view.HelpOpen) return !LeavesPane(key);
+        if (start.Input is not null)
+        {
+            // Letters are text here, not keys of the dashboard.
+            if (key.Key == ConsoleKey.Escape) start.Escape();
+            else if (key.Key == ConsoleKey.Enter) start.Enter();
+            else if (key.Key == ConsoleKey.Backspace) start.Erase();
+            else if (!char.IsControl(key.KeyChar)) start.Type(key.KeyChar);
+            return true;
+        }
+        if (start.Step == StartStep.Confirm)
+        {
+            // Only Y starts it, so a stray Enter does nothing.
+            if (char.ToUpperInvariant(key.KeyChar) == 'Y') start.Confirm();
+            else if (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) == 'N') start.Escape();
+            else return !LeavesPane(key);
+            return true;
+        }
+        switch (key.Key)
+        {
+            case ConsoleKey.Escape: start.Escape(); return true;
+            case ConsoleKey.UpArrow: start.Move(-1); return true;
+            case ConsoleKey.DownArrow: start.Move(1); return true;
+            case ConsoleKey.PageUp: start.Move(-8); return true;
+            case ConsoleKey.PageDown: start.Move(8); return true;
+            case ConsoleKey.LeftArrow: start.Change(-1); return true;
+            case ConsoleKey.RightArrow or ConsoleKey.Spacebar: start.Change(1); return true;
+            case ConsoleKey.Enter: start.Enter(); return true;
+        }
+        if (key.KeyChar == ' ') { start.Change(1); return true; }
+        return !LeavesPane(key);
+    }
+
+    /// <summary>Keys that show something else, and so still work over a log or a form.</summary>
+    private static bool LeavesPane(ConsoleKeyInfo key)
     {
         return key.Key == ConsoleKey.Tab || key.KeyChar is '\t' or '?' || char.ToUpperInvariant(key.KeyChar) is 'Q' or 'H' || DashboardTabs.ForKey(key.KeyChar) is not null;
     }
@@ -361,6 +400,10 @@ public sealed class HotkeyController(IKeyReader keys)
             case 'O': if (builds.SelectedRun is { } run) browserRequests.Add((run.Id, run.Url)); return true;
             case 'X': if (builds.Visible) builds.Ask(BuildAction.RerunFailedJobs); return true;
             case 'C': if (builds.Visible) builds.Ask(BuildAction.CancelRun); return true;
+            case 'W':
+                if (builds.Snapshot is not { Repositories.Count: > 0 } known) view.SetNotice("No repositories to start a workflow in.");
+                else builds.Start.Open(known.Repositories, builds.SelectedRun?.Repository);
+                return true;
             // These act on a runner, and this tab shows none.
             case 'R' or 'D' or 'N': return true;
             default: return false;

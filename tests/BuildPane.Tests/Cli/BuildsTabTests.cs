@@ -17,7 +17,7 @@ using Spectre.Console.Testing;
 
 namespace BuildPane.Tests.Cli;
 
-public sealed class BuildsTabTests
+public sealed partial class BuildsTabTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 27, 20, 0, 0, TimeSpan.Zero);
     private static readonly GitHubRepository Api = GitHubRepository.TryParse("octo/api", out var api) ? api : throw new InvalidOperationException();

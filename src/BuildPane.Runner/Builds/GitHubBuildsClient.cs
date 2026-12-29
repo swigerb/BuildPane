@@ -14,7 +14,7 @@ namespace BuildPane.Runner.Builds;
 /// Uses <c>gh api --include</c>, because the headers carry the rate limit and the ETag. An unchanged answer (304) does
 /// not count against the rate limit.
 /// </summary>
-public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor redactor, TimeProvider time) : IBuildsClient
+public sealed partial class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor redactor, TimeProvider time) : IBuildsClient, IWorkflowsClient
 {
     private const int JobsPerPage = 100;
     private const int MaxJobPages = 3;
@@ -94,11 +94,11 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
     public Task CancelRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) =>
         SendAsync(repository, FormattableString.Invariant($"actions/runs/{runId}/cancel"), ["-X", "POST"], cancellationToken);
 
-    private async Task<string> GetAsync(GitHubRepository repository, string path, CancellationToken cancellationToken)
+    private async Task<string> GetAsync(GitHubRepository repository, string path, CancellationToken cancellationToken, params string[] options)
     {
         string key = $"{repository.Host}/{repository.Name.ToLowerInvariant()}/{path}";
         bool cached = cache.TryGetValue(key, out (string ETag, string Body) known);
-        Answer answer = await SendAsync(repository, path, cached ? ["-H", "If-None-Match: " + known.ETag] : [], cancellationToken);
+        Answer answer = await SendAsync(repository, path, cached ? [.. options, "-H", "If-None-Match: " + known.ETag] : options, cancellationToken);
         if (answer.Status == 304 && cached) return known.Body;
         if (answer.Headers.TryGetValue("etag", out string? etag))
         {
@@ -108,13 +108,13 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
         return answer.Body;
     }
 
-    private async Task<Answer> SendAsync(GitHubRepository repository, string path, string[] options, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    private async Task<Answer> SendAsync(GitHubRepository repository, string path, string[] options, CancellationToken cancellationToken, TimeSpan? timeout = null, string? input = null)
     {
         ProcessResult result;
         Answer? answer = null;
         try
         {
-            result = await processes.RunAsync(new("gh", ["api", "--include", "--hostname", repository.Host, .. options, $"repos/{repository.Name}/{path}"]), timeout ?? Timeout, cancellationToken);
+            result = await processes.RunAsync(new("gh", ["api", "--include", "--hostname", repository.Host, .. options, $"repos/{repository.Name}{(path.Length == 0 ? "" : "/")}{path}"]) { StandardInput = input }, timeout ?? Timeout, cancellationToken);
         }
         catch (Win32Exception) { throw Error(BuildsErrorKind.NotInstalled, "GitHub CLI (gh) is not installed; get it from https://cli.github.com."); }
         catch (TimeoutException) { throw Error(BuildsErrorKind.Unreachable, "GitHub did not answer in time."); }

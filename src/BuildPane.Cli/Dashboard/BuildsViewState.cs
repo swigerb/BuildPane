@@ -29,6 +29,8 @@ public sealed class BuildsViewState
     /// <summary>Holds the run itself, so that the answer applies to the run in the question whatever happens to the list.</summary>
     public (BuildAction Action, WorkflowRun Run)? Confirming { get; private set; }
 
+    public WorkflowStartViewState Start { get; } = new();
+
     /// <summary>The log of a job of the opened run.</summary>
     public JobLogViewState Log { get; } = new();
 

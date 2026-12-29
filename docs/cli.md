@@ -63,6 +63,8 @@ Messages are for people and can change. Codes keep their meaning:
 | `runner cancel` | Yes | Cancels the runner's job |
 | `clean` | Yes | Deletes old work folders and logs; `--dry-run` only lists them |
 | `builds` | Yes | Nothing |
+| `workflow list` | Yes | Nothing |
+| `workflow run` | Yes | Starts a workflow on GitHub |
 | `history` | Yes | Nothing |
 | `logs` | Yes | Nothing |
 | `stats` | Yes | Nothing |

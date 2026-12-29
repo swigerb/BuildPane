@@ -194,7 +194,7 @@ public sealed class BuildsMonitor(IBuildsClient client, Func<CancellationToken, 
         WorkflowRun[] ordered = known.Values.SelectMany(runs => runs).OrderByDescending(run => run.IsActive).ThenByDescending(run => run.CreatedAt).ThenByDescending(run => run.Id).ToArray();
         Update(snapshot => snapshot with
         {
-            Loaded = true, RepositoryCount = repositories.Count, Runs = ordered, Errors = found,
+            Loaded = true, RepositoryCount = repositories.Count, Repositories = repositories, Runs = ordered, Errors = found,
             UpdatedAt = answered ? time.GetUtcNow() : snapshot.UpdatedAt,
         });
     }
