@@ -18,6 +18,10 @@ public sealed class SecretRedactor : ISecretRedactor
         + @"(?<bearer>" + Start + @"Bearer[ \t]+)(?:[A-Za-z0-9._~+/-]|" + Escaped + ")+=*|"
         + @"(?:gh[pousr]_[A-Za-z0-9._-]{12,}|github_pat_[A-Za-z0-9_]{12,}\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Multiline);
+    // "Bearer token: x" hides the name as if it were the secret, so what follows the name has to go as well.
+    private static readonly Regex Named = new(
+        @"\A(?:--(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[ \t]+|[A-Za-z0-9_.~+/\\-]*(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[A-Za-z0-9_]*" + Quote + @"[ \t]*[:=][ \t]*)(?<value>" + QuotedOrBare + ")",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Multiline);
     // Formats that are recognized without a name in front. The case matters: it keeps ordinary words out.
     // JSON can hold a line end as \n, and a plus, slash or equals sign as \u002B and the like, also escaped twice.
     private const string Break = @"(?:\s|\\+[rn])";
@@ -98,10 +102,25 @@ public sealed class SecretRedactor : ISecretRedactor
             }
             result.Append(Replacement(match));
             position = match.Index + match.Length;
+            int word = match.Groups["bearer"] is { Success: true } bearer ? bearer.Index + bearer.Length : match.Groups["credential"] is { Success: true } credential ? credential.Index : -1;
+            if (word >= 0 && NamedLength(text.AsSpan(word)) is > 0 and var named) position = SkipCommaContinuations(text, Math.Max(position, word + named));
             if (match.Groups["key"].Success || match.Groups["option"].Success || match.Groups["authorization"].Success)
                 position = SkipCommaContinuations(text, position);
         }
         return result.Append(text, position, text.Length - position).ToString();
+    }
+
+    private static int NamedLength(ReadOnlySpan<char> text)
+    {
+        foreach (ValueMatch match in Named.EnumerateMatches(text))
+        {
+            // The value is an escaped quote if the match ends in one, and then goes on after it.
+            ReadOnlySpan<char> matched = text[..match.Length];
+            if (!matched.EndsWith("u0022", StringComparison.OrdinalIgnoreCase)) return match.Length;
+            int start = matched[..^5].LastIndexOfAnyExcept('\\') + 1;
+            return start + EscapedQuoteLength(text[start..]);
+        }
+        return 0;
     }
 
     private static readonly string[] ValueGroups = ["value", "optionValue", "credential"];
@@ -117,7 +136,7 @@ public sealed class SecretRedactor : ISecretRedactor
     {
         const string Quote = "u0022";
         int opening = text.IndexOfAnyExcept('\\');
-        if (opening < 1 || !text[opening..].StartsWith(Quote, StringComparison.Ordinal)) return 0;
+        if (opening < 1 || !text[opening..].StartsWith(Quote, StringComparison.OrdinalIgnoreCase)) return 0;
         bool unclear = false;
         int position = opening + Quote.Length;
         while (text[position..].IndexOfAny('\\', '\r', '\n') is var next and >= 0)
@@ -127,7 +146,7 @@ public sealed class SecretRedactor : ISecretRedactor
             int slashes = text[position..].IndexOfAnyExcept('\\');
             if (slashes < 0) break;
             position += slashes;
-            if (!text[position..].StartsWith(Quote, StringComparison.Ordinal)) continue;
+            if (!text[position..].StartsWith(Quote, StringComparison.OrdinalIgnoreCase)) continue;
             position += Quote.Length;
             // More of them in front stand for a quote in the value, or for backslashes at its end, which come in fours.
             if (slashes < opening || (slashes - opening) % (4 * opening) != 0) unclear = true;

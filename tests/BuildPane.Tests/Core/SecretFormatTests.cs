@@ -142,6 +142,13 @@ public sealed class SecretFormatTests
     [InlineData(@"{\\\u0022password\\\u0022:\\\u0022ab\\\\\\\\\\\u0022,\\\u0022token\\\u0022:\\\u0022SECRET\\\u0022}")]
     [InlineData(@"$passwords = \u0022a\u0022,\u0022SECRET\u0022 x")]
     [InlineData(@"token: \u0022a\u0022,SECRET")]
+    [InlineData(@"password=\U0022SECRET\U0022 x")]
+    [InlineData(@"{""log"":""failed\nBearer token: SECRET\n""}")]
+    [InlineData(@"x\nBearer password=SECRET")]
+    [InlineData(@"x\nBearer --token SECRET")]
+    [InlineData(@"x\nauthorization: token: SECRET")]
+    [InlineData(@"Bearer ab\/password=SECRET")]
+    [InlineData(@"Bearer token \u0022password\u0022: \u0022a SECRET\u0022")]
     public void Masks_the_rest_when_the_end_of_an_escaped_value_is_not_clear(string pattern) =>
         Assert.DoesNotContain(Letters[..24], new SecretRedactor().Redact(pattern.Replace("SECRET", Letters[..24], StringComparison.Ordinal)), StringComparison.Ordinal);
 
@@ -149,6 +156,8 @@ public sealed class SecretFormatTests
     [InlineData(@"\u0022password\u0022:\u0022x\u0022, ")]
     [InlineData(@"password=\u0022ab\\\u0022")]
     [InlineData(@"password=\u0022ab\u0022,")]
+    [InlineData("Bearer a ")]
+    [InlineData("authorization: token: \\u0022a\\u0022 ")]
     public void Long_lines_take_linear_time(string part)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
