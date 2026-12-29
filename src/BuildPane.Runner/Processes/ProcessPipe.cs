@@ -14,6 +14,7 @@ internal sealed class ProcessPipe : IProcessPipe
     {
         ProcessStartInfo info = ProcessRunner.Info(spec);
         info.RedirectStandardInput = info.RedirectStandardOutput = info.RedirectStandardError = true;
+        if (spec.OwnSession && !OperatingSystem.IsWindows()) info.StartDetached = true;
         process = new Process { StartInfo = info };
         try { process.Start(); }
         catch { process.Dispose(); throw; }

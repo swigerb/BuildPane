@@ -18,7 +18,7 @@ public sealed class DesktopNotifications : IDesktopNotifications
         try {
             $ErrorActionPreference = 'Stop'
             $ProgressPreference = 'SilentlyContinue'
-            # Some versions of Windows show the id itself instead of the display name.
+            # Windows keeps showing the bare id if it once saw a notification without its registration, so the id is the plain name.
             $id = 'BuildPane'
             $key = 'HKCU:\Software\Classes\AppUserModelId\' + $id
             # From before version 0.3.

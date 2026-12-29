@@ -7,6 +7,9 @@ public sealed record CleanOptions(string? RunnerId = null, int OlderThanDays = 7
 {
     /// <summary>Asked before each removal; nothing more is removed once it says true.</summary>
     public Func<bool>? Enough { get; init; }
+
+    /// <summary>With <see cref="DryRun"/>: look at a runner that is in service. The answer can be out of date right away.</summary>
+    public bool WhileSupervised { get; init; }
 }
 
 public sealed record CleanItem(string RunnerId, string Path, string? Reason = null, long? Bytes = null, bool? Failed = null);
@@ -22,6 +25,8 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
         var configuration = await config.LoadAsync(cancellationToken);
         var profiles = configuration.Runners.Where(profile => options.RunnerId is null || profile.Id == options.RunnerId).ToArray();
         if (options.RunnerId is not null && profiles.Length == 0) throw new BuildPaneException("Unknown runner.") { Code = ErrorCodes.NotFound };
+        bool look = options is { DryRun: true, WhileSupervised: true };
+        bool Active(RunnerProfile profile, List<CleanItem> skipped) => !look && IsActive(profile, skipped);
         DateTimeOffset now = time.GetUtcNow();
         DateTimeOffset cutoff = options.OlderThanDays >= (now - DateTimeOffset.MinValue).Days ? DateTimeOffset.MinValue : now.AddDays(-options.OlderThanDays);
         var removed = new List<CleanItem>();
@@ -33,10 +38,10 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
             cancellationToken.ThrowIfCancellationRequested();
             if (Active(profile, skipped)) continue;
             IDisposable? cleaning;
-            try { cleaning = locks.TryAcquireCleaning(profile); }
+            try { cleaning = look ? null : locks.TryAcquireCleaning(profile); }
             catch (BuildPaneException e) { skipped.Add(new(profile.Id, profile.InstallDirectory, e.Message, Failed: true)); failed = true; continue; }
             using IDisposable? cleaningLease = cleaning;
-            if (cleaning is null)
+            if (cleaning is null && !look)
             {
                 skipped.Add(new(profile.Id, profile.InstallDirectory, "Runner cleanup is already in progress; retry when it finishes."));
                 continue;
@@ -55,10 +60,10 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
                 continue;
             }
             IDisposable? lease;
-            try { lease = locks.TryAcquireRunner(profile); }
+            try { lease = look ? null : locks.TryAcquireRunner(profile); }
             catch (BuildPaneException e) { skipped.Add(new(profile.Id, profile.InstallDirectory, e.Message, Failed: true)); failed = true; continue; }
             using IDisposable? acquired = lease;
-            if (lease is null)
+            if (lease is null && !look)
             {
                 skipped.Add(new(profile.Id, profile.InstallDirectory, "Runner is supervised or busy. Stop BuildPane supervision (buildpane stop) and retry."));
                 continue;
@@ -151,7 +156,7 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
         return connection.Status == BridgeConnectStatus.Connected ? connection.Source : null;
     }
 
-    private bool Active(RunnerProfile profile, List<CleanItem> skipped)
+    private bool IsActive(RunnerProfile profile, List<CleanItem> skipped)
     {
         bool active;
         try { active = running?.Invoke(profile) == true || running is null && RunnerActivity.IsRunning(profile); }

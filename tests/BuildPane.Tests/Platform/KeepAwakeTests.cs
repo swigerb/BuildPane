@@ -27,6 +27,36 @@ public sealed class KeepAwakeTests
     }
 
     [Fact]
+    public async Task A_helper_that_ended_during_the_job_is_started_again()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows needs no helper.");
+        var processes = new Processes();
+        using var awake = new KeepAwake(processes);
+        await awake.SetAsync(true);
+        processes.Started[0].End();
+        Assert.Null(await awake.SetAsync(true));
+        Assert.Equal(2, processes.Started.Count);
+        Assert.True(processes.Started[0].Disposed);
+        await awake.SetAsync(true);
+        Assert.Equal(2, processes.Started.Count);
+        await awake.SetAsync(false);
+    }
+
+    [Fact]
+    public async Task The_helper_has_a_session_of_its_own_and_ends_with_its_input()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Reads /proc.");
+        Assert.All(new[] { KeepAwake.Helper(true, false), KeepAwake.Helper(false, true) }, spec => Assert.Equal("cat", spec!.Arguments[^1]));
+        await using IProcessPipe pipe = new ProcessRunner().StartPipe(new("sh", ["-c", "cut -d' ' -f6 /proc/$$/stat >&2; echo $$ >&2; exec cat"]) { OwnSession = true });
+        // What the system does when this process is killed.
+        pipe.Input.Close();
+        (int code, string text) = await pipe.Completion.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        string[] ids = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(0, code);
+        Assert.Equal(ids[1], ids[0]);
+    }
+
+    [Fact]
     public async Task A_refusal_is_reported_once_and_a_missing_helper_is_not_an_error()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows needs no helper.");
@@ -74,6 +104,7 @@ public sealed class KeepAwakeTests
         public IProcessPipe StartPipe(ProcessSpec spec)
         {
             if (Missing) throw new Win32Exception(2);
+            Assert.True(spec.OwnSession);
             var pipe = new Pipe(Error);
             Started.Add(pipe);
             return pipe;
@@ -88,7 +119,9 @@ public sealed class KeepAwakeTests
         internal bool Disposed { get; private set; }
         public Stream Input => Stream.Null;
         public Stream Output => Stream.Null;
-        public Task<(int ExitCode, string Error)> Completion { get; } = error is null ? new TaskCompletionSource<(int, string)>().Task : Task.FromResult((1, error));
+        private readonly TaskCompletionSource<(int, string)> completion = new();
+        internal void End() => completion.SetResult((130, ""));
+        public Task<(int ExitCode, string Error)> Completion => error is null ? completion.Task : Task.FromResult((1, error));
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     }
 }

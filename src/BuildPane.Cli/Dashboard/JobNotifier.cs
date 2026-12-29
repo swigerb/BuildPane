@@ -93,10 +93,10 @@ internal sealed class JobNotifier
         currentAlerts = present;
         DiskMetrics[] low = [.. Low(snapshot)];
         // Several runners usually share a disk, which gives one notice.
-        foreach (var disk in low.GroupBy(disk => (disk.TotalBytes, disk.FreeBytes)))
+        foreach (DiskMetrics[] disk in SameDisk(low))
         {
             if (!wanted.OnLowDisk || disk.Any(item => lowDisks.TryGetValue(item.Path, out DateTimeOffset last) && now - last < DiskQuiet)) continue;
-            Add(new($"disk/{disk.First().Path}/{now.UtcTicks / DiskQuiet.Ticks}", $"Only {Display.Capacity(disk.Key.FreeBytes)} of disk space left", Join(disk.First().Path, "'buildpane clean' frees space")), elsewhere is { OnLowDisk: true });
+            Add(new($"disk/{disk[0].Path}/{now.UtcTicks / DiskQuiet.Ticks}", $"Only {Display.Capacity(disk[0].FreeBytes)} of disk space left", Join(disk[0].Path, "'buildpane clean' frees space")), elsewhere is { OnLowDisk: true });
         }
         foreach (DiskMetrics disk in low) lowDisks[disk.Path] = now;
         foreach (string key in snapshot.UndeliveredNotices)
@@ -120,6 +120,19 @@ internal sealed class JobNotifier
     private static (JobAlertKind, string?, string, string?, DateTimeOffset) Occurrence(JobAlert alert) => (alert.Kind, alert.Repository, alert.Job, alert.RunnerId, alert.Since);
 
     private static IEnumerable<DiskMetrics> Low(DashboardSnapshot snapshot) => snapshot.Host?.Disks.Where(disk => disk.IsLow) ?? [];
+
+    /// <summary>Paths don't say which disk they are on. Space is read once for each path, so it differs a little while something writes.</summary>
+    private static IEnumerable<DiskMetrics[]> SameDisk(DiskMetrics[] disks)
+    {
+        const long Written = 256L * 1024 * 1024;
+        List<List<DiskMetrics>> groups = [];
+        foreach (DiskMetrics disk in disks)
+        {
+            if (groups.Find(group => group[0].TotalBytes == disk.TotalBytes && Math.Abs(group[0].FreeBytes - disk.FreeBytes) <= Written) is { } same) same.Add(disk);
+            else groups.Add([disk]);
+        }
+        return groups.Select(group => group.ToArray());
+    }
 
     private static string Name(string job) => PaneContent.Clean(job) is { Length: > 0 } name ? name : "Job";
 

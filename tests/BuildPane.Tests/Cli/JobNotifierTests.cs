@@ -47,6 +47,10 @@ public sealed class JobNotifierTests
         Assert.Empty(notifier.Poll(Disks(("a", 20, false), ("b", 20, false)), Now));
         JobNotice notice = Assert.Single(notifier.Poll(Disks(("a", 9, true), ("b", 9, true)), Now));
         Assert.Contains("of disk space left", notice.Title, StringComparison.Ordinal);
+        // Written to between the two reads.
+        DashboardSnapshot apart = Disks(("a", 9, true), ("b", 9, true));
+        apart = apart with { Host = apart.Host! with { Disks = [apart.Host!.Disks[0], apart.Host.Disks[1] with { FreeBytes = apart.Host.Disks[1].FreeBytes - 8192 }] } };
+        Assert.Single(new JobNotifier(Snapshot(null), Now, settings).Poll(apart, Now));
         // Moving around the limit, and a further runner on the same disk.
         Assert.Empty(notifier.Poll(Disks(("a", 11, false), ("b", 11, false)), Now.AddMinutes(1)));
         Assert.Empty(notifier.Poll(Disks(("a", 9, true), ("b", 9, true), ("c", 9, true)), Now.AddMinutes(20)));

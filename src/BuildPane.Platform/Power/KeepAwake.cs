@@ -21,19 +21,22 @@ public sealed class KeepAwake(IProcessRunner processes) : IKeepAwake, IDisposabl
         await gate.WaitAsync();
         try
         {
-            if (current == awake) return null;
+            // A helper that worked and then ended, for example because someone killed it, is started again.
+            if (current == awake && !(awake && helper is { Completion.IsCompleted: true })) return null;
             current = awake;
             if (OperatingSystem.IsWindows()) return awake ? Request() : Release();
             if (helper is not null) { await helper.DisposeAsync(); helper = null; }
+            // Ctrl+C in the terminal lets the job finish, so it must not end the helper.
             if (!awake || Helper(OperatingSystem.IsMacOS(), OperatingSystem.IsLinux()) is not { } spec) return null;
-            try { helper = processes.StartPipe(spec); }
+            IProcessPipe started;
+            try { started = processes.StartPipe(spec with { OwnSession = true }); }
             // Not every Linux has systemd.
             catch (Exception error) when (error is Win32Exception or NotSupportedException or IOException) { return null; }
             // A helper that was refused ends at once.
-            Task<(int ExitCode, string Error)> ended = helper.Completion;
             string message;
-            try { message = (await ended.WaitAsync(TimeSpan.FromMilliseconds(500))).Error.Trim(); }
-            catch (TimeoutException) { return null; }
+            try { message = (await started.Completion.WaitAsync(TimeSpan.FromMilliseconds(500))).Error.Trim(); }
+            catch (TimeoutException) { helper = started; return null; }
+            await started.DisposeAsync();
             return message.Length == 0 ? $"{spec.FileName} ended." : message;
         }
         finally { gate.Release(); }

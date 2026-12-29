@@ -198,10 +198,76 @@ public sealed class RunnerFleetChangeTests
         await CheckAsync(30);
         Assert.Equal(0, results[2].Removed);
         Assert.Contains(home.Log.Texts, text => text.Contains("found nothing to remove", StringComparison.Ordinal));
+
+        // Runners that have nothing to remove were never stopped for it.
+        Assert.Equal(2, home.Listeners.Of("a").Count);
+        // The busy one gets its turn as soon as its job has ended.
+        Assert.Single(home.Log.Texts, text => text.Contains("cleaned when the runner is idle", StringComparison.Ordinal));
+        busy.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening);
+        await CheckAsync(30);
+        Assert.Equal(1, results[3].Removed);
+        Assert.False(Directory.Exists(b));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_runner_returns_after_maintenance_as_the_user_and_the_rules_want(bool fails)
+    {
+        await using var home = await Home.StartAsync("a", "b");
+        async Task RunAsync(string id, Func<Task> during, bool userPaused = false)
+        {
+            Task<bool> work = home.Fleet.RunWhileIdleAsync(id, new("test"), async () =>
+            {
+                // The user's own pause is shown before any other reason.
+                Assert.Equal((RunnerStatus.Paused, userPaused ? null : "test"), (home.State(id)!.Status, home.State(id)!.Hold?.Text));
+                await during();
+                if (fails) throw new IOException("test");
+            }, Token);
+            if (fails) await Assert.ThrowsAsync<IOException>(() => work);
+            else Assert.True(await work);
+        }
+        await RunAsync("a", () => Task.CompletedTask);
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Listening, Hold: null });
+        await RunAsync("a", () => home.Fleet.SetPausedAsync("a", true, Token));
+        Assert.True(home.State("a") is { Status: RunnerStatus.Paused, Hold: null });
+        await RunAsync("a", () => home.Fleet.SetPausedAsync("a", false, Token), userPaused: true);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening);
+        await RunAsync("b", async () =>
+        {
+            await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { QuietHours = [new() { From = "00:00", To = "00:00" }] } }, Token);
+            await home.UntilAsync(() => home.Status("a") == RunnerStatus.Paused);
+        });
+        Assert.True(home.State("b") is { Status: RunnerStatus.Paused, Hold.Text: "Quiet hours all week." });
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { QuietHours = [] } }, Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening && home.Status("b") == RunnerStatus.Listening);
     }
 
     [Fact]
-    public async Task Nothing_runs_while_a_faulted_runner_or_an_unknown_one_is_asked_for()
+    public async Task Plugging_in_during_the_job_keeps_the_runner_in_service()
+    {
+        var power = new Power { State = new(false, 90) };
+        await using var home = new Home(power: power);
+        await home.SaveAsync(home.Profile("a"));
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { Battery = new() { Pause = true } } }, Token);
+        await home.RunAsync();
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening);
+        Child child = home.Listeners.Only("a");
+        child.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        power.State = new(true, 90);
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Draining, Hold: not null });
+        power.State = new(false, 90);
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Busy, Hold: null });
+        child.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening);
+        Assert.Equal(0, child.Interrupts);
+        Assert.Single(home.Listeners.Of("a"));
+    }
+
+    [Fact]
+    public async Task Nothing_runs_while_a_runner_is_busy_or_unknown()
     {
         await using var home = await Home.StartAsync("a");
         bool ran = false;
@@ -216,7 +282,8 @@ public sealed class RunnerFleetChangeTests
 
     private sealed class Power : IPowerReader
     {
-        public ValueTask<PowerState?> ReadAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult<PowerState?>(new(true, 40));
+        internal PowerState State { get; set; } = new(true, 40);
+        public ValueTask<PowerState?> ReadAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult<PowerState?>(State);
     }
 
     [Fact]
