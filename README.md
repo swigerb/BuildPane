@@ -256,9 +256,9 @@ claude mcp add --scope user buildpane -- buildpane mcp
 copilot mcp add buildpane -- buildpane mcp
 ```
 
-The assistant can then list runners and read their status, job alerts, current jobs with steps, recent output, run history, failure details and statistics. Current jobs and live output need the daemon, so run `buildpane start` first.
+The assistant can then list runners and read their status, job alerts, current jobs with steps, recent output, run history, failure details, the [full logs](#full-job-logs) of finished jobs, and statistics. It can also list the workflow runs of the Builds tab, through `gh`. Current jobs and live output need the daemon, so run `buildpane start` first.
 
-Tools that change something are off. To let the assistant pause, resume and restart runners, rerun failed jobs and cancel jobs, set `"mcp": { "allowActions": true }` in `config.json` and reconnect. They are marked as changing state, so that the assistant can ask you first. Results are redacted and limited in size, but they are sent to your assistant's provider, and job output is untrusted text that can try to mislead an assistant.
+Tools that change something are off. To let the assistant pause, resume and restart runners, rerun failed jobs, cancel jobs and cancel whole workflow runs, set `"mcp": { "allowActions": true }` in `config.json` and reconnect. They are marked as changing state, so that the assistant can ask you first, and reach only runs of the repositories that BuildPane shows. Results are redacted and limited in size, but they are sent to your assistant's provider, and job output is untrusted text that can try to mislead an assistant.
 
 ## Start with your operating system
 

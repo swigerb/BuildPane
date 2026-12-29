@@ -21,7 +21,8 @@ internal static class McpContent
     /// <param name="newestLast">Drop entries from the start of the list instead of the end.</param>
     /// <param name="keepEnd">Keep the end of long texts instead of the start.</param>
     /// <param name="minText">Shorten texts down to this length before dropping entries.</param>
-    internal static CallToolResult Create(ISecretRedactor redactor, JsonNode document, bool newestLast = false, bool keepEnd = false, int maxText = MaxText, int? minText = null)
+    /// <param name="dropFirst">Name of the nested lists to shorten before any other list.</param>
+    internal static CallToolResult Create(ISecretRedactor redactor, JsonNode document, bool newestLast = false, bool keepEnd = false, int maxText = MaxText, int? minText = null, string? dropFirst = null)
     {
         bool shortened = false;
         List<JsonList> lists = [];
@@ -36,7 +37,7 @@ internal static class McpContent
         FindLists(document, "");
         while (Size(document) > MaxBytes)
         {
-            JsonList? largest = lists.Where(list => list.Items.Count > 0).MaxBy(list => list.Items.Count);
+            JsonList? largest = lists.Where(list => list.Items.Count > 0).OrderByDescending(list => dropFirst is not null && list.Name == dropFirst).ThenByDescending(list => list.Items.Count).FirstOrDefault();
             if (largest is null) break;
             for (int count = Math.Max(1, largest.Items.Count / 16); count > 0; count--)
                 largest.Items.RemoveAt(newestLast ? 0 : largest.Items.Count - 1);
