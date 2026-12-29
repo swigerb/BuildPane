@@ -194,6 +194,7 @@ public sealed class RunnerFleetChangeTests
         time.Advance(AutoCleanup.Interval);
         await CheckAsync(30);
         Assert.Equal(1, results[1].Removed);
+        await home.UntilAsync(() => home.Status("d") == RunnerStatus.Listening);
         time.Advance(AutoCleanup.Interval);
         await CheckAsync(30);
         Assert.Equal(0, results[2].Removed);
