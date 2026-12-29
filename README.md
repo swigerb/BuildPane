@@ -123,6 +123,26 @@ While a job runs, BuildPane keeps the computer from going to sleep by itself. Th
 
 Windows ends such requests about 5 minutes after the sleep timeout on laptops with Modern Standby that run on battery. On Linux this needs systemd, and a desktop with its own sleep timer may not follow it.
 
+### Quiet hours and battery
+
+Runners can leave the computer alone at certain times, or while it runs on battery. Both are off until you set them under `settings` in `config.json`, and a change applies within a second:
+
+```json
+{
+  "settings": {
+    "quietHours": [
+      { "days": ["monday", "tuesday", "wednesday", "thursday", "friday"], "from": "09:00", "to": "17:00" },
+      { "from": "23:00", "to": "06:00" }
+    ],
+    "battery": { "pauseBelowPercent": 50 }
+  }
+}
+```
+
+Times are local. Without `days` they apply every day, and `days` are the days on which they begin, so Friday from 23:00 to 06:00 ends on Saturday. `"battery": { "pause": true }` takes no jobs on battery at all, and `pauseBelowPercent` only when less than that is left. A computer without a battery ignores both.
+
+A running job always finishes. After that the runner is `Paused`, and the dashboard, `buildpane status` and AI assistants say why and until when. It comes back by itself, unless you paused it. `buildpane runner resume` does not override a rule; change the setting instead.
+
 ### Paused runners that become too old
 
 GitHub gives jobs to a runner version only until 63 days after a newer version came out. A runner that listens updates itself, but a paused or stopped one doesn't. From a week before that date, the dashboard, `buildpane status` and `buildpane doctor` name the runner, the date and the command to run: `buildpane runner update <runner>`. BuildPane asks GitHub for the date once a day with `gh`, and shows nothing when GitHub gives none.

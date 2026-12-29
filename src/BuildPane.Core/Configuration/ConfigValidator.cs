@@ -29,6 +29,10 @@ public static class ConfigValidator
         else if (!(config.Settings.Alerts.SlowMultiplier is 0 or >= 1 and <= 1000) || config.Settings.Alerts.StuckMinutes is < 0 or > 10080 || config.Settings.Alerts.WaitingMinutes is < 0 or > 10080)
             errors.Add("Alerts need a slow multiplier of 0 or 1 to 1000, and 0 to 10080 minutes.");
         if (!Enum.IsDefined(config.Settings.Theme)) errors.Add("Theme must be auto, dark, light, high-contrast or colorblind.");
+        if (config.Settings.QuietHours is null) errors.Add("Quiet hours must be a list.");
+        else if (config.Settings.QuietHours.Any(quiet => quiet?.Days is null || quiet.Days.Any(day => !Enum.IsDefined(day)) || !QuietHours.TryTime(quiet.From, out _) || !QuietHours.TryTime(quiet.To, out _)))
+            errors.Add("Quiet hours need from and to as HH:mm, for example 09:00, and days such as monday.");
+        if (config.Settings.Battery is not { PauseBelowPercent: >= 0 and <= 100 }) errors.Add("Battery must be an object with a percentage of 0 to 100.");
         if (config.Settings.Repositories is null) errors.Add("Repositories must be a list.");
         else foreach (string repository in config.Settings.Repositories.Where(repository => !GitHubRepository.TryParse(repository, out _)))
             errors.Add($"Repository '{repository}' must be owner/repo or host/owner/repo.");

@@ -85,6 +85,7 @@ public static class ServiceRegistration
             sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>(), sp.GetRequiredService<IKeepAwake>()));
         services.AddSingleton<IDesktopNotifications>(sp => new DesktopNotifications(sp.GetRequiredService<IProcessRunner>()));
         services.AddSingleton<IKeepAwake, KeepAwake>();
+        services.AddSingleton<IPowerReader, PowerReader>();
         services.AddSingleton<DesktopNotifier>();
         services.AddSingleton<SupervisionHost>();
         services.AddSingleton<ShutdownSignals>();

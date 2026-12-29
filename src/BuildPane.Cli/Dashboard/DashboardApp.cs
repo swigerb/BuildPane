@@ -179,6 +179,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                             try
                             {
                                 DashboardCommandResult result = await command;
+                                if (result is { Accepted: true, Message: { } note }) view.SetNotice(note);
                                 if (!result.Accepted)
                                 {
                                     view.SetNotice(result.Message ?? "Command was not accepted.");

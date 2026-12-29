@@ -4,7 +4,7 @@ using BuildPane.Runner.Provisioning;
 
 namespace BuildPane.Runner.Supervision;
 
-public sealed class RunnerFleet(IConfigStore config, SupervisorServices services, IHookManager? hooks = null) : IRunnerFleet
+public sealed class RunnerFleet(IConfigStore config, SupervisorServices services, IHookManager? hooks = null, IPowerReader? power = null) : IRunnerFleet
 {
     private sealed class Member(RunnerSupervisor supervisor, RunnerProfile profile)
     {
@@ -28,6 +28,14 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
     private Task? watcher;
     private bool stopped;
     private int disposed;
+    private static readonly TimeSpan PowerInterval = TimeSpan.FromSeconds(10);
+    private BuildPaneSettings settings = new();
+    private RunnerHold? hold;
+    private PowerState? powerState;
+    private long? powerRead;
+    private long zoneRead;
+
+    public RunnerHold? Hold => Volatile.Read(ref hold);
 
     public IReadOnlyList<RunnerState> States { get { lock (gate) return members.Select(member => member.Supervisor.State).ToArray(); } }
 
@@ -39,6 +47,9 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
             BuildPaneConfig configuration = await config.LoadAsync(cancellationToken);
             foreach (RunnerProfile profile in configuration.Runners.Where(profile => profile.Removing is not null))
                 services.Log.Publish(profile.Id, LogSource.BuildPane, LogSeverity.Warning, $"Not started because its removal has not finished. Run 'buildpane runner remove {profile.Id}' to finish it.");
+            settings = configuration.Settings;
+            // Before anything starts, so that no runner takes a job for a moment.
+            await UpdateHoldAsync(cancellationToken);
             await ApplyAsync(configuration, cancellationToken);
             lock (gate)
             {
@@ -112,7 +123,9 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
                 await applyGate.WaitAsync(token);
                 try
                 {
-                    await ApplyAsync(await ReadChangesAsync(token), token);
+                    BuildPaneConfig changed = await ReadChangesAsync(token);
+                    settings = changed.Settings;
+                    await ApplyAsync(changed, token);
                     if (reported is not null) services.Log.Publish(null, LogSource.BuildPane, LogSeverity.Info, "The configuration can be read again.");
                     reported = null;
                 }
@@ -122,10 +135,40 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
                         services.Log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "Could not apply configuration changes; the current runners keep running: " + services.Redactor.Redact(error.Message));
                     reported = error.Message;
                 }
-                finally { applyGate.Release(); }
+                finally
+                {
+                    // Also with the last known settings while the file is unusable.
+                    try { await UpdateHoldAsync(token); }
+                    catch (Exception error) when (error is not OutOfMemoryException && !(error is OperationCanceledException && token.IsCancellationRequested))
+                    { services.Log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "Could not check quiet hours and power: " + services.Redactor.Redact(error.Message)); }
+                    finally { applyGate.Release(); }
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private async Task UpdateHoldAsync(CancellationToken token)
+    {
+        // A laptop can travel to another time zone.
+        if (settings.QuietHours.Count > 0 && services.Time.GetElapsedTime(zoneRead) >= TimeSpan.FromMinutes(1)) { TimeZoneInfo.ClearCachedData(); zoneRead = services.Time.GetTimestamp(); }
+        if (power is null || !settings.Battery.Pause && settings.Battery.PauseBelowPercent == 0) (powerState, powerRead) = (null, null);
+        else if (powerRead is not { } read || services.Time.GetElapsedTime(read) >= PowerInterval)
+        {
+            powerState = await power.ReadAsync(token);
+            powerRead = services.Time.GetTimestamp();
+        }
+        RunnerHold? next = RunnerRules.Hold(settings, services.Time.GetUtcNow(), services.Time.LocalTimeZone, powerState);
+        if (next == hold) return;
+        if (next is null || hold is null || next.Until != hold.Until) services.Log.Publish(null, LogSource.BuildPane, LogSeverity.Info, next is null ? "Runners take jobs again." : next.Text + " Runners finish their job and take no new ones.");
+        Task[] changes;
+        lock (gate)
+        {
+            Volatile.Write(ref hold, next);
+            // Coming back during a shutdown would start them again.
+            changes = stopped ? [] : [.. members.Where(member => member.Leaving is null).Select(member => member.Supervisor.SetHoldAsync(next, token))];
+        }
+        await Task.WhenAll(changes);
     }
 
     /// <summary>A missing file reads as an empty configuration, which must not stop every runner.</summary>
@@ -176,7 +219,7 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
             {
                 if (stopped) return;
                 bool used = usedRegistrations.RemoveAll(folder => RunnerPaths.Same(profile.InstallDirectory, folder)) > 0;
-                var added = new Member(new RunnerSupervisor(profile, current.Settings.MinuteMultipliers, services, current.Settings.MinutePrices) { UsedRegistration = used }, profile);
+                var added = new Member(new RunnerSupervisor(profile, current.Settings.MinuteMultipliers, services, current.Settings.MinutePrices) { UsedRegistration = used, Hold = hold }, profile);
                 members = [.. members.Append(added).OrderBy(member => Position(current, member.Profile.Id))];
                 // Starting does not wait, and a stop must not slip in between.
                 _ = added.Supervisor.StartAsync(CancellationToken.None);

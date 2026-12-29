@@ -20,7 +20,7 @@ public sealed class StatusCommand(CommandOutput outputService, StatusReader read
             else Output.Table(["Runner", "Target", "State", "Job"], runners.Select(runner =>
                 {
                     RunnerState? state = snapshot!.Runners.FirstOrDefault(value => value.RunnerId == runner.Id);
-                    return new string?[] { runner.Name, runner.Target, state?.Status.ToString() ?? (runner.Paused ? "Paused" : "Stopped"), state?.CurrentJob?.JobName };
+                    return new string?[] { runner.Name, runner.Target, state is { Hold: { } hold } ? $"{state.Status}: {hold.Text}" : state?.Status.ToString() ?? (runner.Paused ? "Paused" : "Stopped"), state?.CurrentJob?.JobName };
                 }));
             foreach (JobAlert alert in snapshot!.Alerts) Output.Line("! " + Display.Alert(alert));
             foreach ((_, string warning) in snapshot.SupportWarnings()) Output.Line($"! {warning}.");

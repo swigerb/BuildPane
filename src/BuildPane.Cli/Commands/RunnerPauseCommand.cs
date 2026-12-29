@@ -35,17 +35,19 @@ internal static class RunnerPauseControl
         BuildPaneConfig configuration = await config.LoadAsync(cancellationToken);
         if (!configuration.Runners.Any(runner => runner.Id == id)) throw new BuildPaneException("Unknown runner.") { Code = ErrorCodes.NotFound };
         await config.UpdateAsync(value => value with { Runners = value.Runners.Select(runner => runner.Id == id ? runner with { Paused = pause } : runner).ToArray() }, cancellationToken);
+        string? hold = null;
         var connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
         if (connection.Status == BridgeConnectStatus.Connected)
         {
             await using IDashboardSource source = connection.Source!;
             DashboardCommandResult result = await source.SendAsync(new(pause ? DashboardCommandKind.PauseRunner : DashboardCommandKind.ResumeRunner, id), cancellationToken);
             if (!result.Accepted) throw new BuildPaneException(result.Message ?? "The daemon did not accept the command.") { Code = ErrorCodes.Daemon };
+            hold = result.Message;
         }
         else if (connection.Status != BridgeConnectStatus.NotRunning) throw new BuildPaneException(connection.Message ?? "Could not connect to the daemon.") { Code = ErrorCodes.Daemon };
         // A local watch follows the file, a few seconds later.
         if (connection.Status != BridgeConnectStatus.Connected && supervisorLock.IsHeld())
             return pause ? new(id, "pause_saved", "Pause saved; local watch will apply it.") : new(id, "resume_saved", "Resume saved; local watch will apply it.");
-        return pause ? new(id, "paused", "Runner paused.") : new(id, "resumed", "Runner resumed.");
+        return pause ? new(id, "paused", "Runner paused.") : new(id, "resumed", hold is null ? "Runner resumed." : "Runner resumed. It takes no new jobs yet: " + hold);
     }
 }

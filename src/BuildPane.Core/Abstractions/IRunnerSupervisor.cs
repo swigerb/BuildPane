@@ -40,6 +40,9 @@ public interface IRunnerFleet : IAsyncDisposable
     /// <summary>In configuration order.</summary>
     IReadOnlyList<RunnerState> States { get; }
 
+    /// <summary>The rule that keeps all runners from taking new jobs now.</summary>
+    RunnerHold? Hold => null;
+
     /// <summary>One runner failing to start does not stop the others. The caller must hold the supervision lease.</summary>
     Task StartAsync(CancellationToken cancellationToken = default);
 

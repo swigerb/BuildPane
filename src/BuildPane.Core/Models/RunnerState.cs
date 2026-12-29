@@ -50,6 +50,9 @@ public sealed record RunnerState
     /// <summary>Redacted explanation of the status, for display.</summary>
     public string? Message { get; init; }
 
+    /// <summary>Set while a rule, and not the user, keeps this runner from taking new jobs. <see cref="Message"/> says so too.</summary>
+    public RunnerHold? Hold { get; init; }
+
     public string? RunnerVersion { get; init; }
     public int? ProcessId { get; init; }
     public DateTimeOffset? StartedAt { get; init; }

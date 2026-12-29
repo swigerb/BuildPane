@@ -90,6 +90,61 @@ public sealed class RunnerFleetChangeTests
     }
 
     [Fact]
+    public async Task Quiet_hours_let_the_job_finish_and_the_runner_comes_back_by_itself()
+    {
+        await using var home = await Home.StartAsync("a", "b");
+        await home.Fleet.SetPausedAsync("b", true, Token);
+        Child busy = home.Listeners.Only("a");
+        busy.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy && home.Status("b") == RunnerStatus.Paused);
+
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { QuietHours = [new() { From = "00:00", To = "00:00" }] } }, Token);
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Draining, Hold.Text: "Quiet hours all week.", Message: "Quiet hours all week." });
+        Assert.Equal(0, busy.Interrupts);
+        // The user's own pause is not the rule's.
+        Assert.Null(home.State("b")!.Hold);
+        busy.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Paused, Hold: not null });
+
+        // Resuming does not override the rule, and pausing during it stays afterwards.
+        await home.Fleet.SetPausedAsync("b", false, Token);
+        Assert.NotNull(home.State("b")!.Hold);
+        await home.Fleet.SetPausedAsync("a", true, Token);
+        Assert.True(home.State("a") is { Status: RunnerStatus.Paused, Hold: null, Message: null });
+        await home.Fleet.RestartAsync("b", Token);
+        await home.SaveAsync(home.Profile("a") with { Paused = true }, home.Profile("b"), home.Profile("c"));
+        await home.UntilAsync(() => home.State("c") is { Status: RunnerStatus.Paused, Hold: not null });
+        Assert.Empty(home.Listeners.Of("c"));
+
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { QuietHours = [] } }, Token);
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening && home.Status("c") == RunnerStatus.Listening);
+        Assert.Equal(RunnerStatus.Paused, home.Status("a"));
+        Assert.Single(home.Listeners.Of("a"));
+        Assert.DoesNotContain((await home.Config.LoadAsync(Token)).Runners, runner => runner.Id != "a" && runner.Paused);
+    }
+
+    [Fact]
+    public async Task On_battery_no_runner_starts_until_the_rule_is_gone()
+    {
+        await using var home = new Home(power: new Power());
+        await home.SaveAsync(home.Profile("a"));
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { Battery = new() { PauseBelowPercent = 50 } } }, Token);
+        await home.RunAsync();
+        Assert.True(home.State("a") is { Status: RunnerStatus.Paused, Hold: not null });
+        Assert.Contains("below 50%", home.State("a")!.Message, StringComparison.Ordinal);
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { Battery = new() { PauseBelowPercent = 40 } } }, Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening);
+        Assert.Null(home.State("a")!.Hold);
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { Battery = new() { Pause = true } } }, Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Paused);
+    }
+
+    private sealed class Power : IPowerReader
+    {
+        public ValueTask<PowerState?> ReadAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult<PowerState?>(new(true, 40));
+    }
+
+    [Fact]
     public async Task Paused_runners_can_be_added_and_removed()
     {
         await using var home = await Home.StartAsync("a");
@@ -406,13 +461,13 @@ public sealed class RunnerFleetChangeTests
         internal Listeners Listeners { get; } = new();
         internal CapturingLog Log { get; } = new();
 
-        internal Home(IRunnerRegistrar? registrar = null)
+        internal Home(IRunnerRegistrar? registrar = null, IPowerReader? power = null)
         {
             Paths = new(root);
             Config = new(Paths);
             Locks = new(Paths, Path.Combine(root, "locks"));
             SupervisorServices services = RunnerSupervisorTests.Services(Paths) with { Processes = Listeners, Lock = Locks, Log = Log, GitHub = new RunnerManagerTests.GitHub() };
-            Fleet = new(Config, registrar is null ? services : services with { Registrar = registrar });
+            Fleet = new(Config, registrar is null ? services : services with { Registrar = registrar }, power: power);
         }
 
         internal static async Task<Home> StartAsync(params string[] ids)
@@ -443,6 +498,7 @@ public sealed class RunnerFleetChangeTests
             new(Config, new RunnerManagerTests.Downloader(), registrar ?? new RunnerManagerTests.Registrar { FileRegistration = true }, github ?? new(), new RunnerManagerTests.Hooks(), Locks, Paths);
 
         internal Task<BuildPaneConfig> SaveAsync(params RunnerProfile[] profiles) => Config.UpdateAsync(value => value with { Runners = profiles }, Token);
+        internal RunnerState? State(string id) => Fleet.States.FirstOrDefault(state => state.RunnerId == id);
         internal RunnerStatus? Status(string id) => Fleet.States.FirstOrDefault(state => state.RunnerId == id)?.Status;
 
         internal async Task UntilAsync(Func<bool> condition)

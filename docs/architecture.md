@@ -157,7 +157,11 @@ These messages have no timestamp. They and `Runner connect error` go to stderr; 
 
 A connection problem during a job leaves the state at `Busy`. The dashboard summarizes `Listening` as listening, `Busy` and `Draining` as building, `Recycling` as recycling, and `Stopped`, `BackingOff`, `NeedsRegistration` and `Faulted` as offline. `Paused` is counted separately.
 
-A pause is stored as `paused` on the runner in `config.json`, so it survives restarts and can be changed while nothing is supervising. It differs from `enabled: false`, which removes the runner from supervision and from the dashboard. An active job drains before the runner pauses; `resume` can cancel a pending pause. A local supervisor observes saved changes; a daemon also applies commands sent by attached dashboards and the CLI. Repeating resume retries a start that failed but leaves a working runner alone.
+A pause is stored as `paused` on the runner in `config.json`, so it survives restarts and can be changed while nothing is supervising. It differs from `enabled: false`, which removes the runner from supervision and from the dashboard. An active job drains before the runner pauses; `resume` can cancel a pending pause.
+
+Quiet hours and battery rules use the same states without touching the file. The fleet works the rule out every second (`RunnerRules.Hold`), reads the battery every 10 seconds while a battery rule is set, and hands a `RunnerHold` to every supervisor. A runner is paused while the user or a rule wants it. `RunnerState.Hold` is only set when nobody but the rule does, and its text is the message of the state. Quiet hours compare instants, not clock times, so they cover both passes when clocks go back.
+
+A local supervisor observes saved changes; a daemon also applies commands sent by attached dashboards and the CLI. Repeating resume retries a start that failed but leaves a working runner alone.
 
 ### Stopping without killing a job
 
