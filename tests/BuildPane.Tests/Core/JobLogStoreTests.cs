@@ -111,6 +111,44 @@ public sealed class JobLogStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Open_logs_count_and_go_too_once_nothing_is_written_to_them()
+    {
+        JobLogStore store = Store();
+        JobExecution old = Job(Now.AddDays(-1)), latest = Job(Now);
+        await WriteAsync(store, old, 400_000);
+        using IJobLogWriter? open = await store.CreateAsync(latest, Token);
+        for (int line = 0; line < 80; line++) open!.Write(Now, new string('x', 10_000));
+        await SetAsync(new() { Megabytes = 1 });
+        await store.PruneAsync(Token);
+        Assert.Null(await store.ReadAsync(old, Token));
+        Assert.Equal(80, (await store.ReadAsync(latest, Token))!.Count);
+
+        time.Advance(TimeSpan.FromHours(2));
+        await store.PruneAsync(Token);
+        open!.Write(Now, "late");
+        Assert.Equal(81, (await store.ReadAsync(latest, Token))!.Count);
+        time.Advance(TimeSpan.FromHours(2));
+        await SetAsync(new() { Megabytes = 0 });
+        await store.PruneAsync(Token);
+        Assert.Null(await store.ReadAsync(latest, Token));
+    }
+
+    [Fact]
+    public async Task Jobs_that_start_together_all_get_a_log()
+    {
+        JobLogStore store = Store();
+        await SetAsync(new() { Days = 1 });
+        await WriteAsync(store, Job(Now));
+        for (int round = 0; round < 30; round++)
+        {
+            for (int index = 0; index < 20; index++) File.WriteAllText(store.PathOf(Job(Now.AddDays(-5))), "old");
+            IJobLogWriter?[] writers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => store.CreateAsync(Job(Now), Token), Token)));
+            Assert.All(writers, Assert.NotNull);
+            foreach (IJobLogWriter? writer in writers) writer!.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task A_log_that_cannot_be_written_is_reported_once_and_does_not_throw()
     {
         File.WriteAllText(Path.Combine(paths.LogsDirectory, "jobs"), "in the way");

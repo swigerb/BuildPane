@@ -83,6 +83,12 @@ public sealed class HotkeyController(IKeyReader keys)
         if (view.HistoryOpen)
         {
             view.SyncHistory(snapshot);
+            if (view.HelpOpen && (key.Key is ConsoleKey.Escape or ConsoleKey.Enter || char.ToUpperInvariant(key.KeyChar) is 'X' or 'Y' or 'N' or 'L'))
+            {
+                // Help covers the runs, so uncover them before a key acts on one.
+                view.ToggleHelp();
+                return null;
+            }
             switch (key.Key)
             {
                 case ConsoleKey.Escape: view.EscapeHistory(); return null;
@@ -227,12 +233,9 @@ public sealed class HotkeyController(IKeyReader keys)
     private static bool HandleJobLog(ConsoleKeyInfo key, DashboardViewState view)
     {
         JobLogViewState log = view.JobLog;
-        if (view.HelpOpen)
-        {
-            if (key.Key != ConsoleKey.Escape) return false;
-            view.ToggleHelp();
-            return true;
-        }
+        if (view.HelpOpen && key.Key == ConsoleKey.Escape) { view.ToggleHelp(); return true; }
+        // Help covers the log, so only the keys that lead elsewhere work.
+        if (view.HelpOpen) return !LeavesLog(key);
         if (log.Input is not null)
         {
             // Letters are text here, not keys of the dashboard.
@@ -262,7 +265,12 @@ public sealed class HotkeyController(IKeyReader keys)
             case 'l' or 'L': log.Close(); return true;
         }
         // The rest acts on runners or on the live output, which are not shown.
-        return !(key.Key == ConsoleKey.Tab || key.KeyChar is '\t' or '?' || char.ToUpperInvariant(key.KeyChar) is 'Q' or 'H' || DashboardTabs.ForKey(key.KeyChar) is not null);
+        return !LeavesLog(key);
+    }
+
+    private static bool LeavesLog(ConsoleKeyInfo key)
+    {
+        return key.Key == ConsoleKey.Tab || key.KeyChar is '\t' or '?' || char.ToUpperInvariant(key.KeyChar) is 'Q' or 'H' || DashboardTabs.ForKey(key.KeyChar) is not null;
     }
 
     private static bool HandleProcesses(ConsoleKeyInfo key, (string RunnerId, Guid JobId) target, DashboardViewState view, out DashboardCommand? command)

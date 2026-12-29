@@ -15,7 +15,7 @@ public sealed class JobLogViewTests
 
     public JobLogViewTests()
     {
-        snapshot = new() { CapturedAt = Now, StartedAt = Now, Version = "1", ProcessId = 1, RecentRuns = [job] };
+        snapshot = new() { Runners = [new() { RunnerId = "pc", Name = "pc", Target = "o/r", Status = RunnerStatus.Listening, ChangedAt = Now }], CapturedAt = Now, StartedAt = Now, Version = "1", ProcessId = 1, RecentRuns = [job] };
         view.SelectTab(DashboardTab.History);
         Press(ConsoleKey.Enter);
         view.SetHistoryDetail(job.Id, job);
@@ -110,6 +110,9 @@ public sealed class JobLogViewTests
         Assert.False(view.HistoryConfirm);
         Type("?");
         Assert.Contains("Keyboard shortcuts", Frame());
+        Type("rdcxyt");
+        Assert.Empty(keys.RerunRequests);
+        Assert.Contains("Keyboard shortcuts", Frame());
         Press(ConsoleKey.Escape);
         Assert.Contains("Log of build", Frame());
         Type("l");
@@ -117,6 +120,16 @@ public sealed class JobLogViewTests
         Assert.Null(view.JobLog.Lines);
         Type("q");
         Assert.True(keys.QuitRequested);
+    }
+
+    [Fact]
+    public void Help_over_the_details_hides_no_question()
+    {
+        Type("?x");
+        Assert.False(view.HelpOpen);
+        Assert.False(view.HistoryConfirm);
+        Type("xy");
+        Assert.Single(keys.RerunRequests);
     }
 
     [Fact]

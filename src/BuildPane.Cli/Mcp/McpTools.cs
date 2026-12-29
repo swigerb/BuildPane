@@ -154,7 +154,7 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
         [Description("The id of one job from get_run_history, when the run has several.")] Guid? jobId = null,
         [Description("Return only the lines that contain this text, in any case.")] string? search = null,
         [Description("Return lines from this line number on.")] int? firstLine = null,
-        [Description("How many lines to return for each job, up to 500.")] int lines = 200,
+        [Description("How many lines to return, up to 500, shared by the jobs of the run.")] int lines = 200,
         CancellationToken cancellationToken = default) => RunAsync(async () =>
     {
         if (runId is <= 0) throw new BuildPaneException("runId must be a positive GitHub workflow run ID.") { Code = ErrorCodes.InvalidArgument };
@@ -165,22 +165,39 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
             : runId is null ? new() { Result = JobResult.Failed, Limit = 1 } : new() { RunId = runId, Limit = MaxRuns }, cancellationToken);
         if (jobs.Count == 0) return McpContent.Message(redactor, "No matching jobs in the run history.");
         bool end = search is null && firstLine is null;
-        JsonArray result = [];
+        List<(JobExecution Job, int? Total, int? Matching, JobLogLine[]? Lines)> logs = [];
         foreach (JobExecution job in jobs)
         {
             var log = await jobLogs.ReadAsync(job, cancellationToken);
             var found = log?.Where(line => line.Number >= (firstLine ?? 1) && (search is null || line.Matches(search))).ToArray();
+            logs.Add((job, log?.Count, search is null ? null : found?.Length, end ? found?.TakeLast(lines).ToArray() : found?.Take(lines).ToArray()));
+        }
+        lines = Math.Max(1, lines / Math.Max(1, logs.Count(log => log.Lines?.Length > 0)));
+        JsonArray result = [];
+        foreach (var (job, total, matching, found) in logs)
+        {
             var shown = end ? found?.TakeLast(lines) : found?.Take(lines);
             result.Add(new JsonObject
             {
                 ["jobId"] = job.Id.ToString(), ["jobName"] = job.JobName, ["runId"] = job.RunId, ["result"] = job.Result.ToString(),
                 // Null means that no log was kept.
-                ["totalLines"] = log?.Count, ["matchingLines"] = search is null ? null : found?.Length,
-                ["lines"] = shown is null ? null : new JsonArray([.. shown.Select(line => (JsonNode)$"{line.Number.ToString(CultureInfo.InvariantCulture)}: {line.Text}")]),
+                ["totalLines"] = total, ["matchingLines"] = matching,
+                ["lines"] = shown is null ? null : new JsonArray([.. shown.Select(line => (JsonNode)$"{line.Number.ToString(CultureInfo.InvariantCulture)}: {Around(line.Text, search)}")]),
             });
         }
         return McpContent.Create(redactor, result, newestLast: end, maxText: 2000, dropFirst: "lines");
     }, cancellationToken);
+
+    /// <summary>Long lines are cut at the end, which must not hide what was searched for.</summary>
+    private string Around(string text, string? search)
+    {
+        int position = search is null ? 0 : text.IndexOf(search, StringComparison.OrdinalIgnoreCase);
+        // Redacted before cutting, so that a cut can't hide a part of a secret from the patterns.
+        if (position < 1000) return text;
+        text = redactor.Redact(text);
+        position = Math.Max(0, text.IndexOf(search!, StringComparison.OrdinalIgnoreCase) - 500);
+        return position == 0 ? text : "…" + text[(char.IsLowSurrogate(text[position]) ? position + 1 : position)..];
+    }
 
     private Task<CallToolResult> ListBuildsAsync(
         [Description("Only unfinished runs.")] bool active = false,

@@ -161,7 +161,7 @@ BuildPane keeps the whole output of the jobs that ran on this computer, so you c
 { "settings": { "jobLogs": { "megabytes": 500, "days": 30 } } }
 ```
 
-These are the defaults. When all logs together need more than `megabytes`, the oldest go first; `0` keeps none. `days` never outlasts the history of the job, and `0` keeps logs as long as the history. A log of more than 32 MB loses its middle. Secrets that BuildPane knows are masked before the log is written, and the files in `logs/jobs` are readable only by you. As on GitHub, a value that a workflow masks later stays readable in the lines before that.
+These are the defaults. When all logs together need more than `megabytes`, the oldest go first; `0` keeps none. `days` never outlasts the history of the job, and `0` keeps logs as long as the history. Changes and removals apply when the next job starts, or within a day. A log of more than 32 MB loses its middle. Secrets that BuildPane knows are masked before the log is written, and the files in `logs/jobs` are readable only by you. As on GitHub, a value that a workflow masks later stays readable in the lines before that.
 
 ### Paused runners that become too old
 

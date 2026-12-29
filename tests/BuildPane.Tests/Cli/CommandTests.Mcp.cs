@@ -332,8 +332,16 @@ public sealed partial class CommandTests
         Assert.Null(note);
         Assert.Equal(["10: ", "11: "], Lines((await ReadAsync(("firstLine", 10), ("lines", 2))).Job).Select(line => line[..4]));
         Assert.Empty(Lines((await ReadAsync(("search", "missing"))).Job));
+        // Far right in a long line, what was searched for is still shown.
+        using (IJobLogWriter? writer = await store.CreateAsync(setup.History.Jobs[1], TestContext.Current.CancellationToken))
+            writer!.Write(job.StartedAt, new string('y', 9000) + "needle");
+        setup.History.Jobs = [setup.History.Jobs[1], job];
+        Assert.EndsWith("needle", Assert.Single(Lines((await ReadAsync(("search", "NEEDLE"))).Job)));
+        // Jobs of one run share the lines.
+        setup.History.Jobs = [job, setup.History.Jobs[0]];
+        Assert.Equal(2, Lines((await ReadAsync(("runId", 42), ("lines", 4))).Job).Length);
 
-        setup.History.Jobs = [setup.History.Jobs[1]];
+        setup.History.Jobs = [job with { Id = Guid.NewGuid() }];
         Assert.False((await ReadAsync()).Job.TryGetProperty("lines", out JsonElement none) && none.ValueKind != JsonValueKind.Null);
         setup.History.Jobs = [];
         Assert.Contains("No matching jobs", (await session.CallAsync("get_job_log")).Text);
