@@ -18,7 +18,7 @@ public sealed class AutoCleanup(IRunnerFleet fleet, IConfigStore config, ISuperv
     internal static readonly TimeSpan Retry = TimeSpan.FromMinutes(1);
 
     /// <summary>How long a runner is left alone after nothing that looked removable could be removed.</summary>
-    internal static readonly TimeSpan Useless = TimeSpan.FromDays(1);
+    internal static readonly TimeSpan Useless = TimeSpan.FromHours(6);
 
     // A checkout can have thousands of files that belong to someone else.
     private const int MaxLines = 5;
