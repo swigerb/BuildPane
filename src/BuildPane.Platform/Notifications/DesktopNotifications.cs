@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Processes;
 using Microsoft.Win32;
 
 namespace BuildPane.Platform.Notifications;
@@ -17,8 +18,11 @@ public sealed class DesktopNotifications : IDesktopNotifications
         try {
             $ErrorActionPreference = 'Stop'
             $ProgressPreference = 'SilentlyContinue'
-            $id = 'Swigerb.BuildPane'
+            # Some versions of Windows show the id itself instead of the display name.
+            $id = 'BuildPane'
             $key = 'HKCU:\Software\Classes\AppUserModelId\' + $id
+            # From before version 0.3.
+            Remove-Item -LiteralPath 'HKCU:\Software\Classes\AppUserModelId\Swigerb.BuildPane' -Recurse -Force -ErrorAction SilentlyContinue
             if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
             New-ItemProperty -LiteralPath $key -Name DisplayName -Value BuildPane -Force | Out-Null
             $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
@@ -70,7 +74,7 @@ public sealed class DesktopNotifications : IDesktopNotifications
                 (ProcessResult? result, string? problem) = await RunAsync(new("/bin/launchctl", ["managername"]), cancellationToken);
                 return problem ?? (result!.StandardOutput.Trim() == "Aqua" ? null : "BuildPane is not running in a desktop session.");
             default:
-                if (!(environment("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries).Any(directory => fileExists(directory + "/notify-send")))
+                if (ProgramPath.Find("notify-send", false, environment("PATH"), null, fileExists) is null)
                     return "notify-send was not found. Install libnotify (libnotify-bin on Debian and Ubuntu).";
                 return !string.IsNullOrEmpty(environment("DBUS_SESSION_BUS_ADDRESS")) || environment("XDG_RUNTIME_DIR") is { Length: > 0 } runtime && fileExists(runtime + "/bus")
                     ? null : "BuildPane is not running in a desktop session.";

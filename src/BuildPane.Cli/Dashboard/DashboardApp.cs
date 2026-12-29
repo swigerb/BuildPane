@@ -21,6 +21,9 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
     MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null, IRunHistoryStore? history = null, RerunService? rerun = null,
     BuildsAccess? builds = null, Palette? palette = null, MachinesAccess? machines = null)
 {
+    /// <summary>Elapsed times and other clocks count in seconds.</summary>
+    internal static readonly TimeSpan RedrawInterval = TimeSpan.FromSeconds(1);
+
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
         var view = new DashboardViewState(logBufferLines) { Mode = source.Mode, MinuteMultipliers = multipliers ?? new(), Machine = machines?.Name };
@@ -42,6 +45,15 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         bool reportedLogs = false;
         Task<string?> completion = source.Completion;
         bool machinesFailed = false;
+        // Drawing is the most expensive part, so a frame in which nothing changed is left out.
+        DateTimeOffset drawnAt = DateTimeOffset.MinValue;
+        (object, object?, int, int, int) drawn = default;
+        (object, object?, int, int, int) Shown() => (source.Current, builds?.Monitor.Current, Machines(), console.Profile.Width, console.Profile.Height);
+        int Machines() => (machines?.Monitor?.Current ?? []).Aggregate(0, (hash, item) =>
+            HashCode.Combine(hash, item.Status, item.Message, item.Snapshot is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(item.Snapshot)));
+        // Something running has a symbol that moves.
+        bool Moving() => source.Current.Runners.Any(runner => runner.CurrentJob is not null) || view.Machines.Items.Any(item => item.Snapshot?.Runners.Any(runner => runner.CurrentJob is not null) == true) ||
+            view.Tab == DashboardTab.Builds && builds?.Monitor.Current.Runs.Any(run => run.State == BuildState.Running) == true;
         IRenderable Render()
         {
             try { return Draw(); }
@@ -72,6 +84,10 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                 {
                     view.StampNotice(time.GetUtcNow());
                     view.ExpireNotice(time.GetUtcNow());
+                    // Before any work that starts below can end, so the frame after its end is drawn as well.
+                    bool changed = commands.Any(command => command.Task.IsCompleted) || processTask is { IsCompleted: true } || historyTask is { IsCompleted: true } ||
+                        rerunTask is { IsCompleted: true } || buildTasks.Any(task => task.IsCompleted) || monitor.IsFaulted || !reportedLogs && reader.IsCompleted;
+                    (object, object?, int, int, int) shown = Shown();
                     view.SyncHistory(source.Current);
                     view.Builds.Update(builds?.Monitor.Current, time.GetUtcNow());
                     if (!machinesFailed && machines?.Monitor is { } monitored) view.Machines.Items = monitored.Current;
@@ -80,6 +96,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     {
                         commands.Add(Send(command, linked.Token));
                     }
+                    changed |= hotkeys.KeysRead;
                     if (processTask is { IsCompleted: true })
                     {
                         if (await processTask is { } loaded) view.Processes.Update(loaded.Target, loaded.Result);
@@ -132,6 +149,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     while (logs.Reader.TryRead(out LogEntry? entry))
                     {
                         view.Logs.Add(entry);
+                        changed = true;
                     }
                     if (source.Mode == DashboardMode.Local && !quitSent)
                     {
@@ -186,7 +204,12 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                         reportedLogs = true;
                         if (reader.IsFaulted) view.SetNotice(reader.Exception?.GetBaseException().Message ?? "Log stream failed.");
                     }
-                    context.UpdateTarget(Render());
+                    DateTimeOffset now = time.GetUtcNow();
+                    if (changed || shown != drawn || now - drawnAt >= RedrawInterval || now < drawnAt || Moving())
+                    {
+                        context.UpdateTarget(Render());
+                        (drawn, drawnAt) = (shown, now);
+                    }
                     Task<bool> tick = frameTimer.WaitForNextTickAsync(linked.Token).AsTask();
                     if (await Task.WhenAny(tick, completion) == completion)
                     {

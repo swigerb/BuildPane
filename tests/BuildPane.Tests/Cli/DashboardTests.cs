@@ -646,7 +646,7 @@ public sealed class DashboardTests
     }
 
     [Fact]
-    public void Job_average_uses_matching_completed_history_and_only_warns_above_one_and_a_half()
+    public void Job_average_is_the_one_of_the_snapshot_and_only_warns_above_one_and_a_half()
     {
         DashboardSnapshot snapshot = Snapshot("building");
         RunnerState runner = snapshot.Runners[0];
@@ -654,13 +654,9 @@ public sealed class DashboardTests
         JobExecution prior = job with { Id = Guid.NewGuid(), StartedAt = Now.AddHours(-1), CompletedAt = Now.AddHours(-1).AddMinutes(2), Result = JobResult.Succeeded };
         snapshot = snapshot with { Runners = [runner with { CurrentJob = job }], RecentRuns = [] };
         Assert.DoesNotContain("avg", Frame(snapshot, new(), 160, 45));
+        // Eight recent runs are not enough to tell matrix jobs apart.
         snapshot = snapshot with { RecentRuns = [prior] };
-        Assert.Contains("02:00 / ~02:00 avg", Frame(snapshot, new(), 160, 45));
-        snapshot = snapshot with { RecentRuns = [prior, prior with { Id = Guid.NewGuid(), CompletedAt = prior.StartedAt.AddMinutes(4) },
-            prior with { Id = Guid.NewGuid(), Workflow = "other", CompletedAt = prior.StartedAt.AddMinutes(30) },
-            prior with { Id = Guid.NewGuid(), JobKey = "other", CompletedAt = prior.StartedAt.AddMinutes(30) },
-            prior with { Id = Guid.NewGuid(), Result = JobResult.Canceled, CompletedAt = prior.StartedAt.AddMinutes(30) }] };
-        Assert.Contains("02:00 / ~03:00 avg", Frame(snapshot, new(), 160, 45));
+        Assert.DoesNotContain("avg", Frame(snapshot, new(), 160, 45));
         snapshot = snapshot with { Runners = [runner with { CurrentJob = job with { AverageDuration = TimeSpan.FromSeconds(80) } }], RecentRuns = [] };
         Assert.Contains("02:00 / ~01:20 avg", Frame(snapshot, new(), 160, 45));
         Assert.NotEqual(Color.Yellow, ElapsedColor(snapshot));
@@ -1341,6 +1337,37 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public async Task Dashboard_without_changes_is_drawn_once_a_second_and_at_once_after_a_key()
+    {
+        var source = new FakeSource(DashboardMode.Attached);
+        var console = new TestConsole().Width(80).Height(24);
+        var keys = new FakeKeys();
+        var time = new FakeTimeProvider(Now);
+        Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
+        async Task<bool> DrawnAsync(int ticks)
+        {
+            int before = console.Output.Length;
+            for (int tick = 0; tick < ticks; tick++)
+            {
+                time.Advance(TimeSpan.FromMilliseconds(200));
+                await Task.Delay(30, TestContext.Current.CancellationToken);
+            }
+            return console.Output.Length > before;
+        }
+        await DrawnAsync(5);
+        await DrawnAsync(5);
+        Assert.True(await DrawnAsync(5));
+        Assert.False(await DrawnAsync(4));
+        keys.Add('?');
+        Assert.True(await DrawnAsync(1));
+        Assert.False(await DrawnAsync(4));
+        Assert.True(await DrawnAsync(1));
+        keys.Add('q');
+        await DrawnAsync(1);
+        Assert.Null(await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Quiet_open_log_stream_does_not_prevent_plain_completion()
     {
         var source = new FakeSource(DashboardMode.Local);
@@ -1719,7 +1746,7 @@ public sealed class DashboardTests
             return query.Id is { } id ? Jobs.Where(job => job.Id == id).ToArray() : query.RunId is { } run ? Jobs.Where(job => job.RunId == run).ToArray() : Jobs;
         }
         public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult(RunHistorySummary.Empty);
-        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, string jobName, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
     }
 

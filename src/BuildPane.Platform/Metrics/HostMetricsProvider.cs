@@ -44,6 +44,8 @@ public sealed class HostMetricsProvider(TimeProvider time) : IHostMetricsProvide
         }
     }
 
+    public void SetActive(IReadOnlyList<string> diskPaths) => work.SetActive(diskPaths);
+
     public void Dispose() => work.Dispose();
 
     private static (long Idle, long Total)? ReadCpu()

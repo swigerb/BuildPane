@@ -20,6 +20,8 @@ public sealed class HotkeyController(IKeyReader keys)
     private readonly List<(long, string)> browserRequests = [];
     private readonly List<Guid> historyRequests = [];
     private readonly List<Guid> rerunRequests = [];
+    /// <summary>Whether the last <see cref="Poll"/> read a key, which can change what is shown.</summary>
+    public bool KeysRead { get; private set; }
     public void ResetQuit() { QuitRequested = false; }
     public void ResetBuildRequests() { buildRequests.Clear(); browserRequests.Clear(); }
     public void ResetMachineRetries() => machineRetries.Clear();
@@ -314,8 +316,10 @@ public sealed class HotkeyController(IKeyReader keys)
 
     public IEnumerable<DashboardCommand> Poll(DashboardSnapshot snapshot, DashboardViewState view)
     {
+        KeysRead = false;
         while (keys.TryReadKey(out ConsoleKeyInfo key))
         {
+            KeysRead = true;
             DashboardCommand? command = Handle(key, snapshot, view);
             if (command is not null)
             {

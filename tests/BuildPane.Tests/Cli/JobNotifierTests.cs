@@ -14,6 +14,10 @@ public sealed class JobNotifierTests
     [InlineData(true, false, JobResult.Succeeded, false)]
     [InlineData(true, false, JobResult.Failed, true)]
     [InlineData(true, false, JobResult.Canceled, false)]
+    [InlineData(true, false, JobResult.Skipped, false)]
+    [InlineData(true, false, JobResult.Abandoned, true)]
+    [InlineData(true, false, JobResult.Unknown, true)]
+    [InlineData(false, false, JobResult.Unknown, false)]
     [InlineData(false, true, JobResult.Succeeded, true)]
     [InlineData(false, true, JobResult.Failed, true)]
     [InlineData(false, true, JobResult.Canceled, true)]
@@ -25,7 +29,10 @@ public sealed class JobNotifierTests
         JobExecution done = active with { Result = result, CompletedAt = Now.AddSeconds(1) };
         DashboardSnapshot snapshot = Snapshot(null, done);
         IReadOnlyList<string> messages = Texts(notifier.Poll(snapshot, Now.AddSeconds(1)));
-        if (expected) Assert.Equal($"BuildPane: build {(result == JobResult.Succeeded ? "passed" : result.ToString().ToLowerInvariant())}", Assert.Single(messages));
+        if (expected) Assert.Equal("BuildPane: build " + result switch
+        {
+            JobResult.Succeeded => "passed", JobResult.Abandoned => "was abandoned", JobResult.Unknown => "ended without a result", _ => result.ToString().ToLowerInvariant(),
+        }, Assert.Single(messages));
         else Assert.Empty(messages);
         Assert.Empty(notifier.Poll(snapshot, Now.AddSeconds(2)));
     }

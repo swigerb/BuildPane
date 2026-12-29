@@ -311,6 +311,7 @@ public sealed class DaemonConnectionTests
 
     public class UnusedProxy : DispatchProxy
     {
-        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) => throw new NotSupportedException();
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.Name == "get_Changes" ? null : throw new NotSupportedException();
     }
 }

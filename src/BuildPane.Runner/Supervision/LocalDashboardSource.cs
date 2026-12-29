@@ -23,6 +23,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     private Task? releaseLoop;
     private Task? supportLoop;
     internal static readonly TimeSpan SupportInterval = TimeSpan.FromMinutes(1);
+    internal static readonly TimeSpan PruneInterval = TimeSpan.FromDays(1);
     private readonly CancellationTokenSource cancellation = new();
     private CancellationTokenSource? linked;
     private int started;
@@ -34,7 +35,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     private TaskCompletionSource<DashboardCommandResult>? drain;
     private TaskCompletionSource<DashboardCommandResult>? force;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> backgroundErrors = new(StringComparer.Ordinal);
-    private readonly Dictionary<Guid, (string Repository, string Workflow, string Key, TimeSpan? Average)> jobAverages = [];
+    private readonly Dictionary<Guid, (string Repository, string Workflow, string Key, string Name, TimeSpan? Average)> jobAverages = [];
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time,
         IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null)
@@ -217,15 +218,18 @@ public sealed class LocalDashboardSource : IDashboardSource
     private async Task UpdateAsync(BuildPaneConfig config, CancellationToken token)
     {
         using PeriodicTimer timer = new(TimeSpan.FromSeconds(config.Settings.MetricsIntervalSeconds), time);
+        DateTimeOffset nextPrune = DateTimeOffset.MinValue;
+        long? readRuns = null, readTotals = null;
         try
         {
-            if (config.Settings.HistoryRetentionDays > 0)
-            {
-                try { await history.PruneAsync(time.GetUtcNow().AddDays(-config.Settings.HistoryRetentionDays), token); BackgroundRecovered("prune"); }
-                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("prune", "History pruning unavailable", e); }
-            }
             while (true)
             {
+                if (config.Settings.HistoryRetentionDays > 0 && time.GetUtcNow() >= nextPrune)
+                {
+                    nextPrune = time.GetUtcNow() + PruneInterval;
+                    try { await history.PruneAsync(time.GetUtcNow().AddDays(-config.Settings.HistoryRetentionDays), token); BackgroundRecovered("prune"); }
+                    catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("prune", "History pruning unavailable", e); }
+                }
                 if (configStore is not null)
                 {
                     // Runners and alert thresholds can change while this runs. The fleet reports an invalid file.
@@ -241,14 +245,23 @@ public sealed class LocalDashboardSource : IDashboardSource
                 RunHistorySummary totals = Current.Totals;
                 try
                 {
+                    metrics.SetActive([.. config.Runners.Where(runner => fleet.States.Any(state => state.RunnerId == runner.Id && state.CurrentJob is not null)).Select(runner => Path.Combine(runner.InstallDirectory, runner.WorkDirectory))]);
                     host = await metrics.SampleAsync(config.Runners.Select(runner => Path.Combine(runner.InstallDirectory, runner.WorkDirectory)).ToArray(), config.Settings.LowDiskThresholdGigabytes * 1024L * 1024L * 1024L, token);
                     BackgroundRecovered("metrics");
                 }
                 catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("metrics", "Host metrics unavailable", e); }
-                try { runs = await history.QueryAsync(new() { Limit = 8 }, token); BackgroundRecovered("history"); }
-                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("history", "History unavailable", e); }
-                try { totals = await history.SummarizeAsync(new() { Limit = int.MaxValue }, token); BackgroundRecovered("summary"); }
-                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("summary", "History summary unavailable", e); }
+                // Taken before reading, so a job saved meanwhile is read the next time.
+                long? changes = history.Changes;
+                if (changes is null || changes != readRuns)
+                {
+                    try { runs = await history.QueryAsync(new() { Limit = 8 }, token); readRuns = changes; BackgroundRecovered("history"); }
+                    catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("history", "History unavailable", e); }
+                }
+                if (changes is null || changes != readTotals)
+                {
+                    try { totals = await history.SummarizeAsync(new() { Limit = int.MaxValue }, token); readTotals = changes; BackgroundRecovered("summary"); }
+                    catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("summary", "History summary unavailable", e); }
+                }
                 IReadOnlyList<RunnerState> runners = fleet.States;
                 foreach (RunnerState runner in runners)
                 {
@@ -258,14 +271,14 @@ public sealed class LocalDashboardSource : IDashboardSource
                         continue;
                     }
                     string key = job.JobKey ?? job.JobName;
-                    if (jobAverages.TryGetValue(job.Id, out var cached) && cached.Repository == repository && cached.Workflow == workflow && cached.Key == key)
+                    if (jobAverages.TryGetValue(job.Id, out var cached) && cached.Repository == repository && cached.Workflow == workflow && cached.Key == key && cached.Name == job.JobName)
                     {
                         continue;
                     }
                     try
                     {
-                        TimeSpan? average = await history.AverageDurationAsync(repository, workflow, key, token);
-                        jobAverages[job.Id] = (repository, workflow, key, average);
+                        TimeSpan? average = await history.AverageDurationAsync(repository, workflow, key, job.JobName, token);
+                        jobAverages[job.Id] = (repository, workflow, key, job.JobName, average);
                         BackgroundRecovered("average");
                     }
                     catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("average", "Job duration history unavailable", e); }

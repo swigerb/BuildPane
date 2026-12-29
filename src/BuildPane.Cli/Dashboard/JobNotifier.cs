@@ -60,10 +60,10 @@ internal sealed class JobNotifier
                 JobResult.Failed => "failed",
                 JobResult.Canceled => "canceled",
                 JobResult.Skipped => "skipped",
-                JobResult.Abandoned => "abandoned",
-                _ => "finished",
+                JobResult.Abandoned => "was abandoned",
+                _ => "ended without a result",
             };
-            string step = job.Result == JobResult.Failed && PaneContent.Clean(job.FailingStep) is { Length: > 0 } failing ? "Step: " + failing : "";
+            string step = job.Result is not (JobResult.Succeeded or JobResult.SucceededWithIssues) && PaneContent.Clean(job.FailingStep) is { Length: > 0 } failing ? "Step: " + failing : "";
             Add(new(job.Id.ToString("N"), $"{Name(job.JobName)} {result}", Join(job.Repository, job.Workflow, step, "runner " + job.RunnerId)), elsewhere is not null && Wants(elsewhere, job));
         }
 
@@ -96,7 +96,9 @@ internal sealed class JobNotifier
         }
     }
 
-    private static bool Wants(NotificationSettings settings, JobExecution job) => settings.OnComplete || settings.OnFailure && job.Result == JobResult.Failed;
+    /// <summary>A job without a clear result was lost with its runner, for example in a crash. Someone has to look at it as well.</summary>
+    private static bool Wants(NotificationSettings settings, JobExecution job) =>
+        settings.OnComplete || settings.OnFailure && job.Result is (JobResult.Failed or JobResult.Abandoned or JobResult.Unknown);
 
     private static (JobAlertKind, string?, string, string?) Key(JobAlert alert) => (alert.Kind, alert.Repository, alert.Job, alert.RunnerId);
 

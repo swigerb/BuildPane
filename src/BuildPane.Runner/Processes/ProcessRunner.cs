@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Processes;
 
 namespace BuildPane.Runner.Processes;
 
@@ -60,7 +61,7 @@ public sealed class ProcessRunner : IProcessRunner
 
     internal static ProcessStartInfo Info(ProcessSpec spec)
     {
-        var info = new ProcessStartInfo(spec.FileName) { UseShellExecute = false, CreateNoWindow = true };
+        var info = new ProcessStartInfo(ProgramPath.Resolve(spec.FileName)) { UseShellExecute = false, CreateNoWindow = true };
         if (spec.WorkingDirectory is not null) info.WorkingDirectory = spec.WorkingDirectory;
         foreach (string value in spec.Arguments) info.ArgumentList.Add(value);
         foreach (var pair in spec.Environment)

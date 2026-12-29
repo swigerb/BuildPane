@@ -3,14 +3,16 @@ using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Core.Redaction;
 
 namespace BuildPane.Core.Logging;
 
-public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capacity = 2000, string? logPath = null, long maxLogBytes = 1024 * 1024) : ILogHub
+public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capacity = 2000, string? logPath = null, string? jobLogPath = null, long maxLogBytes = 1024 * 1024) : ILogHub
 {
     private readonly object gate = new();
     private readonly Queue<LogEntry> history = new();
     private readonly List<Channel<LogEntry>> subscribers = [];
+    private readonly Dictionary<(string? RunnerId, LogSource Source), PrivateKeyLines> keys = [];
     private long sequence;
     private int capacity = capacity;
     private bool writeWarning;
@@ -28,14 +30,15 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
             string clean = Strip(text);
             redactor.Redact(clean);
+            if (!keys.TryGetValue((runnerId, source), out PrivateKeyLines? key)) keys[(runnerId, source)] = key = new();
             foreach (string line in clean.Length == 0 ? [""] : clean.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
-                var entry = new LogEntry(++sequence, timestamp ?? time.GetUtcNow(), runnerId is null ? null : redactor.Redact(Strip(runnerId)), source, severity, redactor.Redact(line));
+                var entry = new LogEntry(++sequence, timestamp ?? time.GetUtcNow(), runnerId is null ? null : redactor.Redact(Strip(runnerId)), source, severity, redactor.Redact(key.Mask(line)));
                 history.Enqueue(entry);
                 while (history.Count > capacity) history.Dequeue();
                 foreach (Channel<LogEntry> subscriber in subscribers)
                     subscriber.Writer.TryWrite(entry);
-                if (logPath is not null) Write(entry);
+                if ((source == LogSource.Step ? jobLogPath ?? logPath : logPath) is { } path) Write(entry, path);
             }
         }
     }
@@ -74,9 +77,8 @@ public sealed class LogHub(ISecretRedactor redactor, TimeProvider time, int capa
         }
     }
 
-    private void Write(LogEntry entry)
+    private void Write(LogEntry entry, string logPath)
     {
-        if (logPath is null) return;
         try
         {
             string parent = Path.GetDirectoryName(logPath)!;

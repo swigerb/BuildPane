@@ -48,6 +48,8 @@ To release, push a SemVer tag beginning with `v` (for example, `v0.1.0` or `v0.1
 
 Every package that ships with BuildPane needs its name and license in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt); a test checks the names. Self-contained builds append the notices of the .NET runtime themselves.
 
+[`dependencies.yml`](.github/workflows/dependencies.yml) looks for updates of packages and GitHub Actions every Monday and lists them in one issue. It opens no pull requests, so that every commit stays the owner's own.
+
 ## Repository layout
 
 | Path | Contains |

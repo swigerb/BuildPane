@@ -38,7 +38,9 @@ public static class ServiceRegistration
         services.AddSingleton<IConfigStore, JsonConfigStore>();
         services.AddSingleton<ISecretRedactor, SecretRedactor>();
         services.AddSingleton<ILogHub>(sp => new LogHub(sp.GetRequiredService<ISecretRedactor>(), sp.GetRequiredService<TimeProvider>(),
-            logPath: Path.Combine(sp.GetRequiredService<IAppPaths>().LogsDirectory, "daemon.log")));
+            logPath: Path.Combine(sp.GetRequiredService<IAppPaths>().LogsDirectory, "daemon.log"),
+            // One long build must not push out what BuildPane has to say.
+            jobLogPath: Path.Combine(sp.GetRequiredService<IAppPaths>().LogsDirectory, "jobs.log")));
         services.AddSingleton<IRunHistoryStore, SqliteRunHistoryStore>();
         services.AddSingleton<IMinutesEstimator>(_ => new MinutesEstimator());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
@@ -97,6 +99,7 @@ public static class ServiceRegistration
         services.AddSingleton<IDoctorCheck, StartupChecks>();
         services.AddSingleton<IDoctorCheck, SocketPathChecks>();
         services.AddSingleton<IDoctorCheck, NotificationChecks>();
+        services.AddSingleton<IDoctorCheck, LogChecks>();
         return services;
     }
 }

@@ -23,7 +23,7 @@ public sealed record HookSettings
 /// <summary>Notifications of the desktop, sent by the daemon, or of the terminal, sent by an open dashboard. Off unless asked for.</summary>
 public sealed record NotificationSettings
 {
-    /// <summary>Notify when a job fails.</summary>
+    /// <summary>Notify when a job fails, or ends without a clear result.</summary>
     public bool OnFailure { get; init; }
 
     /// <summary>Notify when any job finishes, whatever its result.</summary>

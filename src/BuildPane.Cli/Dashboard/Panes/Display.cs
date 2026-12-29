@@ -98,20 +98,6 @@ internal static class Display
         return room < 12 ? PaneContent.Shorten(text + command, width) : PaneContent.Shorten(text, room) + command;
     }
 
-    public static TimeSpan? JobAverage(JobExecution job, IReadOnlyList<JobExecution> history)
-    {
-        if (job.AverageDuration is { } average) return average;
-        if (job.Repository is null || job.Workflow is null) return null;
-        string key = job.JobKey ?? job.JobName;
-        long[] durations = history.Where(run => run.Id != job.Id && run.CompletedAt is not null &&
-                run.Result is JobResult.Succeeded or JobResult.SucceededWithIssues or JobResult.Failed &&
-                string.Equals(run.Repository, job.Repository, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(run.Workflow, job.Workflow, StringComparison.Ordinal) &&
-                string.Equals(run.JobKey ?? run.JobName, key, StringComparison.Ordinal))
-            .Select(run => run.ElapsedAt(run.CompletedAt!.Value).Ticks).ToArray();
-        return durations.Length == 0 ? null : TimeSpan.FromTicks((long)durations.Average());
-    }
-
     public static string Status(RunnerStatus status) => status switch
     {
         RunnerStatus.Listening => "Listening",

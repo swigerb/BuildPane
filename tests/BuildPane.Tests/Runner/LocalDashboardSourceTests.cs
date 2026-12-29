@@ -152,6 +152,41 @@ public sealed class LocalDashboardSourceTests
         Assert.Equal(("o/r", "CI", "display"), history.AverageKey);
     }
 
+    [Fact]
+    public async Task Totals_are_read_again_only_after_a_change_and_old_history_is_removed_daily()
+    {
+        var history = new FailingHistory { Counted = 0 };
+        var metrics = new Metrics();
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 29, 22, 0, 0, TimeSpan.Zero));
+        await using var source = new LocalDashboardSource(new Fleet(), metrics, history, new CapturingLog(),
+            new() { Settings = new() { MetricsIntervalSeconds = 1 } }, "1", time);
+        await source.StartAsync(TestContext.Current.CancellationToken);
+        async Task TickAsync(TimeSpan step)
+        {
+            DateTimeOffset expected = time.GetUtcNow() + step;
+            time.Advance(step);
+            await WaitAsync(() => source.Current.CapturedAt == expected);
+        }
+        await WaitAsync(() => source.Current.Host is not null);
+        await TickAsync(TimeSpan.FromSeconds(1));
+        await TickAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, history.Cycles);
+        history.Fail = true;
+        history.Counted = 1;
+        await TickAsync(TimeSpan.FromSeconds(1));
+        history.Fail = false;
+        await TickAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, history.Cycles);
+        await TickAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, history.Cycles);
+
+        Assert.Equal(1, history.Prunes);
+        await TickAsync(TimeSpan.FromHours(25));
+        Assert.Equal(2, history.Prunes);
+        await TickAsync(TimeSpan.FromHours(25));
+        Assert.Equal(3, history.Prunes);
+    }
+
     [Theory]
     [InlineData((DashboardCommandKind)999)]
     public async Task Commands_that_are_not_supported_never_stop_the_fleet(DashboardCommandKind kind)
@@ -469,6 +504,9 @@ public sealed class LocalDashboardSourceTests
         internal volatile string Message = "same";
         internal TimeSpan? Average;
         internal int AverageCalls;
+        internal int Prunes;
+        internal long? Counted;
+        public long? Changes => Counted;
         internal (string, string, string)? AverageKey;
         internal int SummaryLimit { get; private set; }
         private int cycles;
@@ -488,13 +526,17 @@ public sealed class LocalDashboardSourceTests
             Interlocked.Increment(ref cycles);
             return Fail ? Task.FromException<RunHistorySummary>(new IOException(Message)) : Task.FromResult(RunHistorySummary.Empty);
         }
-        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default)
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, string jobName, CancellationToken cancellationToken = default)
         {
             AverageKey = (repository, workflow, jobKey);
             AverageCalls++;
             return Task.FromResult(Average);
         }
-        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
+        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default)
+        {
+            Prunes++;
+            return Fail ? Task.FromException<int>(new IOException(Message)) : Task.FromResult(0);
+        }
     }
 
     private sealed class CapturingLog : ILogHub

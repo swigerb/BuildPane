@@ -99,6 +99,7 @@ public sealed class WorkFolderScannerTests
             await File.WriteAllBytesAsync(file, new byte[10], TestContext.Current.CancellationToken);
             var time = new FakeTimeProvider();
             using var cache = new WorkFolderSizeCache(time);
+            cache.SetActive([root]);
             Assert.Null(cache.Get([root]));
             await WaitFor(() => cache.Get([root]) == 10);
             await File.WriteAllBytesAsync(file, new byte[20], TestContext.Current.CancellationToken);
@@ -114,6 +115,53 @@ public sealed class WorkFolderScannerTests
             await File.WriteAllBytesAsync(Path.Combine(nested, "b"), new byte[5], TestContext.Current.CancellationToken);
             time.Advance(TimeSpan.FromSeconds(30));
             await WaitFor(() => cache.Get([root, nested]) == 25);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Between_jobs_a_folder_is_measured_after_the_job_after_cleaning_and_every_half_hour()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "bp-work-" + Guid.NewGuid().ToString("N"));
+        string checkout = Directory.CreateDirectory(Path.Combine(root, "checkout")).FullName;
+        string inner = Directory.CreateDirectory(Path.Combine(checkout, "checkout")).FullName;
+        try
+        {
+            string file = Path.Combine(checkout, "a");
+            await File.WriteAllBytesAsync(file, new byte[10], TestContext.Current.CancellationToken);
+            var time = new FakeTimeProvider();
+            using var cache = new WorkFolderSizeCache(time);
+            cache.SetActive([root]);
+            await WaitFor(() => cache.Get([root]) == 10);
+
+            await File.WriteAllBytesAsync(file, new byte[20], TestContext.Current.CancellationToken);
+            cache.SetActive([]);
+            time.Advance(TimeSpan.FromSeconds(30));
+            await WaitFor(() => cache.Get([root]) == 20);
+
+            // A cleaning that a locked file stopped leaves the checkout folder.
+            await File.WriteAllBytesAsync(Path.Combine(inner, "b"), new byte[1], TestContext.Current.CancellationToken);
+            Directory.SetLastWriteTimeUtc(inner, DateTime.UtcNow.AddSeconds(5));
+            time.Advance(TimeSpan.FromSeconds(30));
+            await WaitFor(() => cache.Get([root]) == 21);
+            File.Delete(Path.Combine(inner, "b"));
+            Directory.SetLastWriteTimeUtc(inner, DateTime.UtcNow.AddSeconds(10));
+            time.Advance(TimeSpan.FromSeconds(30));
+            await WaitFor(() => cache.Get([root]) == 20);
+
+            await File.WriteAllBytesAsync(file, new byte[30], TestContext.Current.CancellationToken);
+            time.Advance(TimeSpan.FromMinutes(29));
+            for (int turn = 0; turn < 10; turn++)
+            {
+                Assert.Equal(20, cache.Get([root]));
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
+            time.Advance(TimeSpan.FromMinutes(1));
+            await WaitFor(() => cache.Get([root]) == 30);
+
+            Directory.Delete(checkout, true);
+            time.Advance(TimeSpan.FromSeconds(30));
+            await WaitFor(() => cache.Get([root]) == 0);
         }
         finally { Directory.Delete(root, true); }
     }

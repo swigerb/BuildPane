@@ -20,6 +20,27 @@ public sealed class LogHubTests
     }
 
     [Fact]
+    public void Job_output_does_not_push_out_own_messages()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            string own = Path.Combine(root, "daemon.log"), jobs = Path.Combine(root, "jobs.log");
+            var hub = new LogHub(new SecretRedactor(), TimeProvider.System, logPath: own, jobLogPath: jobs, maxLogBytes: 500);
+            hub.Publish(null, LogSource.BuildPane, LogSeverity.Error, "own message");
+            hub.Publish("r", LogSource.Stdout, LogSeverity.Info, "listener message");
+            for (int line = 0; line < 100; line++) hub.Publish("r", LogSource.Step, LogSeverity.Info, "job output");
+            string text = File.ReadAllText(own);
+            Assert.Contains("own message", text, StringComparison.Ordinal);
+            Assert.Contains("listener message", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("job output", text, StringComparison.Ordinal);
+            Assert.Contains("job output", File.ReadAllText(jobs), StringComparison.Ordinal);
+            Assert.True(File.Exists(jobs + ".1"));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Removes_complete_ansi_sequences_and_controls_before_redacting()
     {
         string token = "ghp_" + "1234567890abcdef";

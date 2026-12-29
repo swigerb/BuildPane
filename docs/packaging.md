@@ -8,6 +8,8 @@ Download a binary and `SHA256SUMS` from [GitHub Releases](https://github.com/swi
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
+From version 0.3, every file of a release also has a GitHub build attestation. `gh attestation verify <file> --repo swigerb/BuildPane` checks that the release workflow of this repository built it.
+
 On Windows, use `Get-FileHash` and compare the result to the matching line in `SHA256SUMS`:
 
 ```powershell
