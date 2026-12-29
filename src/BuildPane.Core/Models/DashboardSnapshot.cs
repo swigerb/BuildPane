@@ -27,6 +27,9 @@ public sealed record DashboardSnapshot
     /// </summary>
     public IReadOnlyList<JobAlert> Alerts { get; init; } = [];
 
+    /// <summary>The latest automatic cleanup since supervision started.</summary>
+    public CleanupResult? LastCleanup { get; init; }
+
     public RunHistorySummary Totals { get; init; } = RunHistorySummary.Empty;
 
     /// <summary>
@@ -53,6 +56,9 @@ public sealed record DashboardSnapshot
     /// <summary>The latest notifications that the daemon could not deliver, for dashboards that had left them to it.</summary>
     public IReadOnlyList<string> UndeliveredNotices { get; init; } = [];
 }
+
+/// <param name="Removed">How many checkouts, old logs, and parts of checkouts that could not be removed whole.</param>
+public sealed record CleanupResult(DateTimeOffset CompletedAt, int Removed, long Bytes);
 
 public enum StopMode
 {

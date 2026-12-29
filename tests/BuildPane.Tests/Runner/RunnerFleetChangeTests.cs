@@ -90,6 +90,240 @@ public sealed class RunnerFleetChangeTests
     }
 
     [Fact]
+    public async Task Quiet_hours_let_the_job_finish_and_the_runner_comes_back_by_itself()
+    {
+        await using var home = await Home.StartAsync("a", "b");
+        await home.Fleet.SetPausedAsync("b", true, Token);
+        Child busy = home.Listeners.Only("a");
+        busy.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy && home.Status("b") == RunnerStatus.Paused);
+
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { QuietHours = [new() { From = "00:00", To = "00:00" }] } }, Token);
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Draining, Hold.Text: "Quiet hours all week.", Message: "Quiet hours all week." });
+        Assert.Equal(0, busy.Interrupts);
+        // The user's own pause is not the rule's.
+        Assert.Null(home.State("b")!.Hold);
+        busy.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Paused, Hold: not null });
+
+        // Resuming does not override the rule, and pausing during it stays afterwards.
+        await home.Fleet.SetPausedAsync("b", false, Token);
+        Assert.NotNull(home.State("b")!.Hold);
+        await home.Fleet.SetPausedAsync("a", true, Token);
+        Assert.True(home.State("a") is { Status: RunnerStatus.Paused, Hold: null, Message: null });
+        await home.Fleet.RestartAsync("b", Token);
+        await home.SaveAsync(home.Profile("a") with { Paused = true }, home.Profile("b"), home.Profile("c"));
+        await home.UntilAsync(() => home.State("c") is { Status: RunnerStatus.Paused, Hold: not null });
+        Assert.Empty(home.Listeners.Of("c"));
+
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { QuietHours = [] } }, Token);
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening && home.Status("c") == RunnerStatus.Listening);
+        Assert.Equal(RunnerStatus.Paused, home.Status("a"));
+        Assert.Single(home.Listeners.Of("a"));
+        Assert.DoesNotContain((await home.Config.LoadAsync(Token)).Runners, runner => runner.Id != "a" && runner.Paused);
+    }
+
+    [Fact]
+    public async Task On_battery_no_runner_starts_until_the_rule_is_gone()
+    {
+        await using var home = new Home(power: new Power());
+        await home.SaveAsync(home.Profile("a"));
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { Battery = new() { PauseBelowPercent = 50 } } }, Token);
+        await home.RunAsync();
+        Assert.True(home.State("a") is { Status: RunnerStatus.Paused, Hold: not null });
+        Assert.Contains("below 50%", home.State("a")!.Message, StringComparison.Ordinal);
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { Battery = new() { PauseBelowPercent = 40 } } }, Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening);
+        Assert.Null(home.State("a")!.Hold);
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { Battery = new() { Pause = true } } }, Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Paused);
+    }
+
+    [Fact]
+    public async Task Automatic_cleanup_takes_idle_runners_only_and_stops_when_enough_is_free()
+    {
+        await using var home = await Home.StartAsync("a", "b", "c", "d");
+        string Checkout(string id, string name)
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(home.Profile(id).InstallDirectory, "_work", name)).FullName;
+            File.WriteAllText(Path.Combine(folder, "file"), "12345");
+            File.SetLastWriteTimeUtc(Path.Combine(folder, "file"), DateTime.UtcNow.AddDays(-3));
+            Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-3));
+            return folder;
+        }
+        string[] a = [Checkout("a", "one"), Checkout("a", "two")];
+        string b = Checkout("b", "one");
+        string recent = Directory.CreateDirectory(Path.Combine(home.Profile("a").InstallDirectory, "_work", "recent")).FullName;
+        string c = Checkout("c", "one");
+        string[] d = [Checkout("d", "one"), Checkout("d", "two")];
+        Child busy = home.Listeners.Only("b");
+        busy.Publish("Running job: build");
+        await home.Fleet.SetPausedAsync("c", true, Token);
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Busy && home.Status("c") == RunnerStatus.Paused);
+
+        const long GB = 1024L * 1024 * 1024;
+        // Each removed checkout gives 3 GB. a and c together are not enough, and one of d is.
+        long Free() => 10 * GB + 3 * GB * a.Append(c).Concat(d).Count(folder => !Directory.Exists(folder));
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        var cleanup = new AutoCleanup(home.Fleet, home.Config, home.Locks, home.Log, time, _ => Free(), _ => false);
+        List<CleanupResult> results = [];
+        async Task CheckAsync(int limit)
+        {
+            BuildPaneConfig config = await home.Config.LoadAsync(Token);
+            cleanup.Check(new() { SampledAt = time.GetUtcNow(), Disks = [.. config.Runners.Select(runner => new DiskMetrics(Path.Combine(runner.InstallDirectory, runner.WorkDirectory), Free(), 100 * GB, true))] },
+                config with { Settings = new() { Cleanup = new() { BelowGigabytes = limit } } }, results.Add, Token);
+            await cleanup.Completion;
+        }
+        await CheckAsync(0);
+        await CheckAsync(10);
+        Assert.Empty(results);
+        await CheckAsync(20);
+        Assert.Equal((4, 20L), (Assert.Single(results).Removed, results[0].Bytes));
+        Assert.All(a.Append(c), folder => Assert.False(Directory.Exists(folder)));
+        Assert.True(Directory.Exists(b));
+        Assert.True(Directory.Exists(recent));
+        Assert.False(Directory.Exists(d[0]));
+        Assert.True(Directory.Exists(d[1]));
+        Assert.Contains(home.Log.Texts, text => text.Contains("removed " + a[0], StringComparison.Ordinal));
+        Assert.Equal(0, busy.Interrupts);
+        Assert.Equal(RunnerStatus.Paused, home.Status("c"));
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening && home.Status("d") == RunnerStatus.Listening);
+
+        // Nothing is stopped again soon, even if space is still low.
+        await CheckAsync(30);
+        Assert.Single(results);
+        time.Advance(AutoCleanup.Interval);
+        await CheckAsync(30);
+        Assert.Equal(1, results[1].Removed);
+        await home.UntilAsync(() => home.Status("d") == RunnerStatus.Listening);
+        time.Advance(AutoCleanup.Interval);
+        await CheckAsync(30);
+        Assert.Equal(0, results[2].Removed);
+        Assert.Contains(home.Log.Texts, text => text.Contains("found nothing to remove", StringComparison.Ordinal));
+
+        // Runners that have nothing to remove were never stopped for it.
+        Assert.Equal(2, home.Listeners.Of("a").Count);
+        // The busy one gets its turn as soon as its job has ended.
+        Assert.Single(home.Log.Texts, text => text.Contains("cleaned when the runner is idle", StringComparison.Ordinal));
+        busy.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening);
+        await CheckAsync(30);
+        Assert.Equal(1, results[3].Removed);
+        Assert.False(Directory.Exists(b));
+    }
+
+    [Fact]
+    public async Task Automatic_cleanup_does_not_hide_an_earlier_result_and_says_why_a_folder_was_refused()
+    {
+        await using var home = await Home.StartAsync("a", "b", "c");
+        string Work(string id) => Directory.CreateDirectory(Path.Combine(home.Profile(id).InstallDirectory, "_work")).FullName;
+        Directory.CreateDirectory(Path.Combine(Work("a"), "old"));
+        Directory.SetLastWriteTimeUtc(Path.Combine(Work("a"), "old"), DateTime.UtcNow.AddDays(-3));
+        for (int index = 0; index < 8; index++) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(Work("c"), "copy" + index)).FullName, "config.sh"), "");
+        foreach (string folder in Directory.GetDirectories(Work("c"))) File.WriteAllText(Path.Combine(folder, "run.sh"), "");
+        Child busy = home.Listeners.Only("b");
+        busy.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Busy);
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        var cleanup = new AutoCleanup(home.Fleet, home.Config, home.Locks, home.Log, time, _ => 1, _ => false);
+        List<CleanupResult> results = [];
+        async Task CheckAsync()
+        {
+            BuildPaneConfig config = await home.Config.LoadAsync(Token);
+            cleanup.Check(new() { SampledAt = time.GetUtcNow(), Disks = [.. config.Runners.Select(runner => new DiskMetrics(Path.Combine(runner.InstallDirectory, runner.WorkDirectory), 1, 100, true))] },
+                config with { Settings = new() { Cleanup = new() { BelowGigabytes = 1 } } }, results.Add, Token);
+            await cleanup.Completion;
+        }
+        await CheckAsync();
+        Assert.Equal(1, Assert.Single(results).Removed);
+        Assert.Equal(5, home.Log.Texts.Count(text => text.Contains("Contains runner files", StringComparison.Ordinal)));
+        Assert.Contains(home.Log.Texts, text => text.Contains("3 more were not cleaned", StringComparison.Ordinal));
+        Assert.Single(home.Listeners.Of("c"));
+        busy.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Listening);
+        time.Advance(TimeSpan.FromMinutes(5));
+        await CheckAsync();
+        Assert.Single(results);
+        Assert.DoesNotContain(home.Log.Texts, text => text.Contains("found nothing to remove", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_runner_returns_after_maintenance_as_the_user_and_the_rules_want(bool fails)
+    {
+        await using var home = await Home.StartAsync("a", "b");
+        async Task RunAsync(string id, Func<Task> during, bool userPaused = false)
+        {
+            Task<bool> work = home.Fleet.RunWhileIdleAsync(id, new("test"), async () =>
+            {
+                // The user's own pause is shown before any other reason.
+                Assert.Equal((RunnerStatus.Paused, userPaused ? null : "test"), (home.State(id)!.Status, home.State(id)!.Hold?.Text));
+                await during();
+                if (fails) throw new IOException("test");
+            }, Token);
+            if (fails) await Assert.ThrowsAsync<IOException>(() => work);
+            else Assert.True(await work);
+        }
+        await RunAsync("a", () => Task.CompletedTask);
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Listening, Hold: null });
+        await RunAsync("a", () => home.Fleet.SetPausedAsync("a", true, Token));
+        Assert.True(home.State("a") is { Status: RunnerStatus.Paused, Hold: null });
+        await RunAsync("a", () => home.Fleet.SetPausedAsync("a", false, Token), userPaused: true);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening);
+        await RunAsync("b", async () =>
+        {
+            await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { QuietHours = [new() { From = "00:00", To = "00:00" }] } }, Token);
+            await home.UntilAsync(() => home.Status("a") == RunnerStatus.Paused);
+        });
+        Assert.True(home.State("b") is { Status: RunnerStatus.Paused, Hold.Text: "Quiet hours all week." });
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { QuietHours = [] } }, Token);
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening && home.Status("b") == RunnerStatus.Listening);
+    }
+
+    [Fact]
+    public async Task Plugging_in_during_the_job_keeps_the_runner_in_service()
+    {
+        var power = new Power { State = new(false, 90) };
+        await using var home = new Home(power: power);
+        await home.SaveAsync(home.Profile("a"));
+        await home.Config.UpdateAsync(value => value with { Settings = value.Settings with { Battery = new() { Pause = true } } }, Token);
+        await home.RunAsync();
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening);
+        Child child = home.Listeners.Only("a");
+        child.Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        power.State = new(true, 90);
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Draining, Hold: not null });
+        power.State = new(false, 90);
+        await home.UntilAsync(() => home.State("a") is { Status: RunnerStatus.Busy, Hold: null });
+        child.Publish("Job build completed with result: Succeeded");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening);
+        Assert.Equal(0, child.Interrupts);
+        Assert.Single(home.Listeners.Of("a"));
+    }
+
+    [Fact]
+    public async Task Nothing_runs_while_a_runner_is_busy_or_unknown()
+    {
+        await using var home = await Home.StartAsync("a");
+        bool ran = false;
+        Task Run() { ran = true; return Task.CompletedTask; }
+        Assert.False(await home.Fleet.RunWhileIdleAsync("x", new("test"), Run, Token));
+        home.Listeners.Only("a").Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        Assert.False(await home.Fleet.RunWhileIdleAsync("a", new("test"), Run, Token));
+        Assert.False(ran);
+        Assert.Equal(RunnerStatus.Busy, home.Status("a"));
+    }
+
+    private sealed class Power : IPowerReader
+    {
+        internal PowerState State { get; set; } = new(true, 40);
+        public ValueTask<PowerState?> ReadAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult<PowerState?>(State);
+    }
+
+    [Fact]
     public async Task Paused_runners_can_be_added_and_removed()
     {
         await using var home = await Home.StartAsync("a");
@@ -406,13 +640,13 @@ public sealed class RunnerFleetChangeTests
         internal Listeners Listeners { get; } = new();
         internal CapturingLog Log { get; } = new();
 
-        internal Home(IRunnerRegistrar? registrar = null)
+        internal Home(IRunnerRegistrar? registrar = null, IPowerReader? power = null)
         {
             Paths = new(root);
             Config = new(Paths);
             Locks = new(Paths, Path.Combine(root, "locks"));
             SupervisorServices services = RunnerSupervisorTests.Services(Paths) with { Processes = Listeners, Lock = Locks, Log = Log, GitHub = new RunnerManagerTests.GitHub() };
-            Fleet = new(Config, registrar is null ? services : services with { Registrar = registrar });
+            Fleet = new(Config, registrar is null ? services : services with { Registrar = registrar }, power: power);
         }
 
         internal static async Task<Home> StartAsync(params string[] ids)
@@ -443,6 +677,7 @@ public sealed class RunnerFleetChangeTests
             new(Config, new RunnerManagerTests.Downloader(), registrar ?? new RunnerManagerTests.Registrar { FileRegistration = true }, github ?? new(), new RunnerManagerTests.Hooks(), Locks, Paths);
 
         internal Task<BuildPaneConfig> SaveAsync(params RunnerProfile[] profiles) => Config.UpdateAsync(value => value with { Runners = profiles }, Token);
+        internal RunnerState? State(string id) => Fleet.States.FirstOrDefault(state => state.RunnerId == id);
         internal RunnerStatus? Status(string id) => Fleet.States.FirstOrDefault(state => state.RunnerId == id)?.Status;
 
         internal async Task UntilAsync(Func<bool> condition)

@@ -16,7 +16,12 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private bool stopping;
     // Stopping without waiting for the job, which then ends as canceled, whatever the listener still says about it.
     private bool jobStopped;
+    // By the user or by a rule.
     private bool paused = profile.Paused;
+    private bool userPaused = profile.Paused;
+    private RunnerHold? hold;
+    // While its folder is being cleaned.
+    private RunnerHold? maintenance;
     private bool registering;
     private bool lockHeld;
     private bool beingRemoved;
@@ -37,13 +42,16 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private JobLogCapture? capture;
     private readonly List<Task> lateSaves = [];
 
-    public RunnerProfile Profile { get { lock (gate) return profile with { Paused = paused }; } }
+    public RunnerProfile Profile { get { lock (gate) return profile with { Paused = userPaused }; } }
     public RunnerState State { get { lock (gate) return state; } }
 
     /// <summary>
     /// Whether the runner is stopping for <c>runner remove</c>, which unregisters it on GitHub and needs its registration for that.
     /// </summary>
     internal bool BeingRemoved { set { lock (gate) beingRemoved = value; } }
+
+    /// <summary>The rule in force when this runner is added.</summary>
+    internal RunnerHold? Hold { init { hold = value; paused |= value is not null; } }
 
     /// <summary>
     /// Whether an ephemeral runner may still have the registration that its last job used up. It is removed before the next start.
@@ -172,12 +180,41 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         return Task.FromResult(new DashboardCommandResult(true));
     }
 
-    public async Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default)
+    public Task SetPausedAsync(bool paused, CancellationToken cancellationToken = default) => ChangePauseAsync(() => userPaused = paused, cancellationToken);
+
+    /// <summary>Like a pause, but by a rule. The runner comes back when neither the rule nor the user pauses it.</summary>
+    internal Task SetHoldAsync(RunnerHold? hold, CancellationToken cancellationToken = default) => ChangePauseAsync(() => this.hold = hold, cancellationToken);
+
+    /// <summary>Stops an idle runner until <see cref="EndMaintenanceAsync"/>. False when it isn't idle or doesn't stop.</summary>
+    internal async Task<bool> BeginMaintenanceAsync(RunnerHold reason, CancellationToken cancellationToken)
+    {
+        Task change, running;
+        lock (gate)
+        {
+            if (stopping || maintenance is not null || state.CurrentJob is { CompletedAt: null } || state.Status is not (RunnerStatus.Listening or RunnerStatus.Paused)) return false;
+            change = ChangePauseAsync(() => maintenance = reason, cancellationToken);
+            running = loop ?? Task.CompletedTask;
+        }
+        await change;
+        try { await running.WaitAsync(TimeSpan.FromMinutes(1), services.Time, cancellationToken); }
+        catch (TimeoutException) { return false; }
+        lock (gate) return state.Status == RunnerStatus.Paused;
+    }
+
+    internal Task EndMaintenanceAsync()
+    {
+        lock (gate) return maintenance is null ? Task.CompletedTask : ChangePauseAsync(() => maintenance = null, CancellationToken.None);
+    }
+
+    private async Task ChangePauseAsync(Action change, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         bool start = false;
         lock (gate)
         {
+            change();
+            bool paused = userPaused || hold is not null || maintenance is not null;
+            state = WithHold(state);
             if (this.paused == paused)
             {
                 // Repeating resume retries a start that failed, but leaves a working runner alone.
@@ -652,6 +689,12 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
 
     private void Set(RunnerStatus status, string? message = null, DateTimeOffset? retry = null)
     {
-        lock (gate) state = state with { Status = status, ChangedAt = services.Time.GetUtcNow(), Message = message, NextRetryAt = retry, ConsecutiveFailures = failures };
+        lock (gate) state = WithHold(state with { Status = status, ChangedAt = services.Time.GetUtcNow(), Message = message, NextRetryAt = retry, ConsecutiveFailures = failures, Hold = null });
+    }
+
+    private RunnerState WithHold(RunnerState value)
+    {
+        RunnerHold? shown = !userPaused && !stopping && value.Status is (RunnerStatus.Paused or RunnerStatus.Draining) ? maintenance ?? hold : null;
+        return value with { Hold = shown, Message = shown?.Text ?? (value.Hold is not null && value.Message == value.Hold.Text ? null : value.Message) };
     }
 }

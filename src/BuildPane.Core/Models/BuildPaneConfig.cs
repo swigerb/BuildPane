@@ -31,6 +31,11 @@ public sealed record NotificationSettings
 
     /// <summary>Notify when a job gets a <see cref="JobAlert"/>.</summary>
     public bool OnAlert { get; init; }
+
+    /// <summary>Notify when a disk with a work folder falls below <see cref="BuildPaneSettings.LowDiskThresholdGigabytes"/>.</summary>
+    public bool OnLowDisk { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore] public bool Any => OnFailure || OnComplete || OnAlert || OnLowDisk;
 }
 
 /// <summary>The server that AI assistants use, <c>buildpane mcp</c>.</summary>
@@ -40,6 +45,16 @@ public sealed record McpSettings
     public bool AllowActions { get; init; }
 }
 
+/// <summary>Cleaning by itself, like <c>buildpane clean</c>. Off unless asked for.</summary>
+public sealed record CleanupSettings
+{
+    /// <summary>Clean the work folders of idle runners when less than this is free. 0 turns it off.</summary>
+    public int BelowGigabytes { get; init; }
+
+    /// <summary>Leave checkouts alone that were used within this many days.</summary>
+    public int OlderThanDays { get; init; } = 1;
+}
+
 public sealed record BuildPaneSettings
 {
     /// <summary>Overrides where new runners are installed. Must not contain whitespace.</summary>
@@ -47,6 +62,12 @@ public sealed record BuildPaneSettings
 
     public int LowDiskThresholdGigabytes { get; init; } = 10;
     public int MetricsIntervalSeconds { get; init; } = 2;
+    /// <summary>Keep the machine from going to sleep by itself while a job runs.</summary>
+    public bool KeepAwake { get; init; } = true;
+    /// <summary>When runners take no new jobs.</summary>
+    public IReadOnlyList<QuietHours> QuietHours { get; init; } = [];
+    public BatterySettings Battery { get; init; } = new();
+    public CleanupSettings Cleanup { get; init; } = new();
     public int LogBufferLines { get; init; } = 2000;
 
     /// <summary>0 keeps history forever.</summary>

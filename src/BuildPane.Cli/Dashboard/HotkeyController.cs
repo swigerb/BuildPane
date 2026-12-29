@@ -189,7 +189,7 @@ public sealed class HotkeyController(IKeyReader keys)
                     return null;
                 }
                 if (target is null) view.SetNotice("No runner selected.");
-                else if (target.Status == RunnerStatus.Paused || target.Status == RunnerStatus.Draining)
+                else if (target.Hold is null && (target.Status == RunnerStatus.Paused || target.Status == RunnerStatus.Draining))
                 {
                     view.SetNotice("Resume requested.");
                     return new DashboardCommand(DashboardCommandKind.ResumeRunner, target.RunnerId);

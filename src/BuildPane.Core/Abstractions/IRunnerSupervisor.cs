@@ -40,6 +40,9 @@ public interface IRunnerFleet : IAsyncDisposable
     /// <summary>In configuration order.</summary>
     IReadOnlyList<RunnerState> States { get; }
 
+    /// <summary>The rule that keeps all runners from taking new jobs now.</summary>
+    RunnerHold? Hold => null;
+
     /// <summary>One runner failing to start does not stop the others. The caller must hold the supervision lease.</summary>
     Task StartAsync(CancellationToken cancellationToken = default);
 
@@ -49,6 +52,10 @@ public interface IRunnerFleet : IAsyncDisposable
     Task<bool> RestartAsync(string runnerId, CancellationToken cancellationToken = default);
 
     Task<bool> SetPausedAsync(string runnerId, bool paused, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    /// <summary>Takes an idle or paused runner out of service, runs <paramref name="action"/>, and puts it back as it was.</summary>
+    /// <returns>False, without running it, when the runner is unknown, has a job or is changing.</returns>
+    Task<bool> RunWhileIdleAsync(string runnerId, RunnerHold reason, Func<Task> action, CancellationToken cancellationToken = default) => Task.FromResult(false);
 
     Task<DashboardCommandResult> CancelJobAsync(string runnerId, Guid? jobId = null, CancellationToken cancellationToken = default) =>
         Task.FromResult(new DashboardCommandResult(false, "Unknown runner."));

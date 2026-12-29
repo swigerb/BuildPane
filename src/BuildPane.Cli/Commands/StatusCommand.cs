@@ -20,7 +20,7 @@ public sealed class StatusCommand(CommandOutput outputService, StatusReader read
             else Output.Table(["Runner", "Target", "State", "Job"], runners.Select(runner =>
                 {
                     RunnerState? state = snapshot!.Runners.FirstOrDefault(value => value.RunnerId == runner.Id);
-                    return new string?[] { runner.Name, runner.Target, state?.Status.ToString() ?? (runner.Paused ? "Paused" : "Stopped"), state?.CurrentJob?.JobName };
+                    return new string?[] { runner.Name, runner.Target, state is { Hold: { } hold } ? $"{state.Status}: {hold.Text}" : state?.Status.ToString() ?? (runner.Paused ? "Paused" : "Stopped"), state?.CurrentJob?.JobName };
                 }));
             foreach (JobAlert alert in snapshot!.Alerts) Output.Line("! " + Display.Alert(alert));
             foreach ((_, string warning) in snapshot.SupportWarnings()) Output.Line($"! {warning}.");
@@ -29,6 +29,7 @@ public sealed class StatusCommand(CommandOutput outputService, StatusReader read
                     host.MemoryUsedBytes is { } used && host.MemoryTotalBytes is { } total
                         ? FormattableString.Invariant($"{used / 1_000_000_000d:0.0}/{total / 1_000_000_000d:0.0} GB") : null,
                     string.Join(", ", host.Disks.Select(disk => FormattableString.Invariant($"{disk.Path}: {disk.FreeBytes / 1_000_000_000d:0.0} GB{(disk.IsLow ? " LOW" : "")}"))) }]);
+            if (snapshot.LastCleanup is { } cleanup) Output.Line(Display.Cleanup(cleanup) + $" ({cleanup.CompletedAt.ToLocalTime():g})");
             Output.Line($"_work: {Display.WorkSize(workBytes)}");
         }
         if (problem is not null) Output.ErrorLine(StatusReader.Unchecked(problem));
