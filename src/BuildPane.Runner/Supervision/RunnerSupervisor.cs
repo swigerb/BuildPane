@@ -20,6 +20,8 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     private bool paused = profile.Paused;
     private bool userPaused = profile.Paused;
     private RunnerHold? hold;
+    // While its folder is being cleaned.
+    private RunnerHold? maintenance;
     private bool registering;
     private bool lockHeld;
     private bool beingRemoved;
@@ -183,6 +185,27 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
     /// <summary>Like a pause, but by a rule. The runner comes back when neither the rule nor the user pauses it.</summary>
     internal Task SetHoldAsync(RunnerHold? hold, CancellationToken cancellationToken = default) => ChangePauseAsync(() => this.hold = hold, cancellationToken);
 
+    /// <summary>Stops an idle runner until <see cref="EndMaintenanceAsync"/>. False when it isn't idle or doesn't stop.</summary>
+    internal async Task<bool> BeginMaintenanceAsync(RunnerHold reason, CancellationToken cancellationToken)
+    {
+        Task change, running;
+        lock (gate)
+        {
+            if (stopping || maintenance is not null || state.CurrentJob is { CompletedAt: null } || state.Status is not (RunnerStatus.Listening or RunnerStatus.Paused)) return false;
+            change = ChangePauseAsync(() => maintenance = reason, cancellationToken);
+            running = loop ?? Task.CompletedTask;
+        }
+        await change;
+        try { await running.WaitAsync(TimeSpan.FromMinutes(1), services.Time, cancellationToken); }
+        catch (TimeoutException) { return false; }
+        lock (gate) return state.Status == RunnerStatus.Paused;
+    }
+
+    internal Task EndMaintenanceAsync()
+    {
+        lock (gate) return maintenance is null ? Task.CompletedTask : ChangePauseAsync(() => maintenance = null, CancellationToken.None);
+    }
+
     private async Task ChangePauseAsync(Action change, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -190,7 +213,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
         lock (gate)
         {
             change();
-            bool paused = userPaused || hold is not null;
+            bool paused = userPaused || hold is not null || maintenance is not null;
             state = WithHold(state);
             if (this.paused == paused)
             {
@@ -671,7 +694,7 @@ public sealed class RunnerSupervisor(RunnerProfile profile, MinuteMultipliers mu
 
     private RunnerState WithHold(RunnerState value)
     {
-        RunnerHold? shown = !userPaused && !stopping && value.Status is (RunnerStatus.Paused or RunnerStatus.Draining) ? hold : null;
+        RunnerHold? shown = !userPaused && !stopping && value.Status is (RunnerStatus.Paused or RunnerStatus.Draining) ? maintenance ?? hold : null;
         return value with { Hold = shown, Message = shown?.Text ?? (value.Hold is not null && value.Message == value.Hold.Text ? null : value.Message) };
     }
 }

@@ -1,0 +1,84 @@
+using BuildPane.Core.Abstractions;
+using BuildPane.Core.Models;
+using BuildPane.Runner.Provisioning;
+
+namespace BuildPane.Runner.Supervision;
+
+/// <summary>
+/// Cleans the work folders of idle runners when disk space is low, with the checks of <c>buildpane clean</c>. Each runner takes no
+/// jobs while its folder is cleaned, one runner at a time. Not thread-safe, except for its own background work.
+/// </summary>
+public sealed class AutoCleanup(IRunnerFleet fleet, IConfigStore config, ISupervisorLock locks, ILogHub log, TimeProvider time,
+    Func<string, long?>? freeBytes = null, Func<RunnerProfile, bool>? running = null)
+{
+    /// <summary>When nothing more could be removed, looking again soon would only stop the runners again.</summary>
+    internal static readonly TimeSpan Interval = TimeSpan.FromHours(1);
+
+    // Removing a little more keeps space that hovers around the limit from starting this all the time.
+    private const double Extra = 1.1;
+    private static readonly RunnerHold Hold = new("Cleaning its work folder, because disk space is low.");
+    private readonly RunnerCleaner cleaner = new(config, locks, time, running);
+    private readonly Func<string, long?> freeBytes = freeBytes ?? Free;
+    private DateTimeOffset? lastRun;
+    private Task work = Task.CompletedTask;
+
+    /// <summary>Starts a cleaning if one is due. Never waits for it.</summary>
+    public void Check(HostMetricsSnapshot? host, BuildPaneConfig current, Action<CleanupResult> completed, CancellationToken cancellationToken)
+    {
+        CleanupSettings settings = current.Settings.Cleanup;
+        long limit = settings.BelowGigabytes * 1024L * 1024L * 1024L;
+        if (limit == 0 || host is null || !work.IsCompleted || time.GetUtcNow() - lastRun < Interval) return;
+        string[] low = [.. host.Disks.Where(disk => disk.FreeBytes < limit).Select(disk => disk.Path)];
+        RunnerProfile[] runners = [.. current.Runners.Where(runner => low.Contains(Work(runner), StringComparer.Ordinal))];
+        if (runners.Length == 0) return;
+        lastRun = time.GetUtcNow();
+        work = Task.Run(() => RunAsync(runners, settings, (long)(limit * Extra), completed, cancellationToken), CancellationToken.None);
+    }
+
+    /// <summary>Completes when no cleaning runs.</summary>
+    public Task Completion => work;
+
+    private async Task RunAsync(RunnerProfile[] runners, CleanupSettings settings, long enough, Action<CleanupResult> completed, CancellationToken token)
+    {
+        long bytes = 0;
+        int count = 0;
+        try
+        {
+            foreach (RunnerProfile runner in runners)
+            {
+                bool Enough() => freeBytes(Work(runner)) >= enough;
+                if (Enough()) continue;
+                CleanResult? result = null;
+                if (!await fleet.RunWhileIdleAsync(runner.Id, Hold, async () =>
+                    result = await cleaner.CleanAsync(new(runner.Id, settings.OlderThanDays) { Enough = Enough }, token), token))
+                {
+                    log.Publish(runner.Id, LogSource.BuildPane, LogSeverity.Info, "Disk space is low, but the runner is not idle. Its work folder was left alone.");
+                    continue;
+                }
+                foreach (CleanItem item in result!.Removed) log.Publish(runner.Id, LogSource.BuildPane, LogSeverity.Info, $"Disk space is low: removed {item.Path} ({Size(item.Bytes ?? 0)}).");
+                foreach (CleanItem item in result.Skipped.Where(item => item.Failed == true)) log.Publish(runner.Id, LogSource.BuildPane, LogSeverity.Warning, $"Not cleaned: {item.Path}: {item.Reason}");
+                bytes += result.ReclaimedBytes;
+                count += result.Removed.Count;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException) { log.Publish(null, LogSource.BuildPane, LogSeverity.Error, "Automatic cleanup failed: " + error.Message); }
+        if (count == 0) log.Publish(null, LogSource.BuildPane, LogSeverity.Warning, "Disk space is low, and automatic cleanup found nothing to remove.");
+        completed(new(time.GetUtcNow(), count, bytes));
+    }
+
+    private static string Work(RunnerProfile runner) => Path.Combine(runner.InstallDirectory, runner.WorkDirectory);
+
+    private static string Size(long bytes) => FormattableString.Invariant($"{bytes / 1_073_741_824d:0.0} GiB");
+
+    private static long? Free(string path)
+    {
+        try
+        {
+            var directory = new DirectoryInfo(Path.GetFullPath(path));
+            while (directory is { Exists: false }) directory = directory.Parent;
+            return directory is null ? null : new DriveInfo(directory.FullName).AvailableFreeSpace;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+}

@@ -55,6 +55,7 @@ internal static class Display
         : bytes >= 1_073_741_824 ? FormattableString.Invariant($"{bytes / 1_073_741_824d:0.#} GiB")
         : bytes >= 1_048_576 ? FormattableString.Invariant($"{bytes / 1_048_576d:0.#} MiB")
         : bytes >= 1024 ? FormattableString.Invariant($"{bytes / 1024d:0.#} KiB") : FormattableString.Invariant($"{bytes} B");
+    public static string Cleanup(CleanupResult result) => result.Removed == 0 ? "Disk space is low, and automatic cleanup found nothing to remove." : $"Automatic cleanup freed {Capacity(result.Bytes)}.";
     public static string WorkSize(long? bytes) => bytes.HasValue ? Capacity(bytes.Value) : "unavailable";
 
     public static string? RunLink(JobExecution job)

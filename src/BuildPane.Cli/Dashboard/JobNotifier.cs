@@ -23,6 +23,12 @@ internal sealed class JobNotifier
     private readonly HashSet<(JobAlertKind, string?, string, string?, DateTimeOffset)> seenAlerts = [];
     private HashSet<(JobAlertKind, string?, string, string?)> currentAlerts;
 
+    /// <summary>Free space moves around the limit. It has to stay above it for a while before another notice.</summary>
+    internal static readonly TimeSpan DiskQuiet = TimeSpan.FromMinutes(30);
+
+    /// <summary>When each work folder's disk was last low.</summary>
+    private readonly Dictionary<string, DateTimeOffset> lowDisks = new(StringComparer.Ordinal);
+
     internal JobNotifier(DashboardSnapshot initial, DateTimeOffset opened, NotificationSettings settings)
     {
         this.opened = opened;
@@ -33,6 +39,7 @@ internal sealed class JobNotifier
             else active.Add(job.Id);
         }
         currentAlerts = [.. initial.Alerts.Select(Key)];
+        foreach (DiskMetrics disk in Low(initial)) lowDisks[disk.Path] = opened;
         foreach (JobAlert alert in initial.Alerts) seenAlerts.Add(Occurrence(alert));
     }
 
@@ -84,6 +91,14 @@ internal sealed class JobNotifier
                 elsewhere is { OnAlert: true } && alert.Kind is (JobAlertKind.Slow or JobAlertKind.Stuck));
         }
         currentAlerts = present;
+        DiskMetrics[] low = [.. Low(snapshot)];
+        // Several runners usually share a disk, which gives one notice.
+        foreach (var disk in low.GroupBy(disk => (disk.TotalBytes, disk.FreeBytes)))
+        {
+            if (!wanted.OnLowDisk || disk.Any(item => lowDisks.TryGetValue(item.Path, out DateTimeOffset last) && now - last < DiskQuiet)) continue;
+            Add(new($"disk/{disk.First().Path}/{now.UtcTicks / DiskQuiet.Ticks}", $"Only {Display.Capacity(disk.Key.FreeBytes)} of disk space left", Join(disk.First().Path, "'buildpane clean' frees space")), elsewhere is { OnLowDisk: true });
+        }
+        foreach (DiskMetrics disk in low) lowDisks[disk.Path] = now;
         foreach (string key in snapshot.UndeliveredNotices)
             if (delegated.Remove(key, out JobNotice? returned)) notices.Add(returned);
         return notices;
@@ -103,6 +118,8 @@ internal sealed class JobNotifier
     private static (JobAlertKind, string?, string, string?) Key(JobAlert alert) => (alert.Kind, alert.Repository, alert.Job, alert.RunnerId);
 
     private static (JobAlertKind, string?, string, string?, DateTimeOffset) Occurrence(JobAlert alert) => (alert.Kind, alert.Repository, alert.Job, alert.RunnerId, alert.Since);
+
+    private static IEnumerable<DiskMetrics> Low(DashboardSnapshot snapshot) => snapshot.Host?.Disks.Where(disk => disk.IsLow) ?? [];
 
     private static string Name(string job) => PaneContent.Clean(job) is { Length: > 0 } name ? name : "Job";
 

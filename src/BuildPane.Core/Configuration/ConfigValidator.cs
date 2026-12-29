@@ -33,6 +33,7 @@ public static class ConfigValidator
         else if (config.Settings.QuietHours.Any(quiet => quiet?.Days is null || quiet.Days.Any(day => !Enum.IsDefined(day)) || !QuietHours.TryTime(quiet.From, out _) || !QuietHours.TryTime(quiet.To, out _)))
             errors.Add("Quiet hours need from and to as HH:mm, for example 09:00, and days such as monday.");
         if (config.Settings.Battery is not { PauseBelowPercent: >= 0 and <= 100 }) errors.Add("Battery must be an object with a percentage of 0 to 100.");
+        if (config.Settings.Cleanup is not { BelowGigabytes: >= 0 and <= 1_000_000, OlderThanDays: >= 0 }) errors.Add("Cleanup must be an object, and its limits must not be negative.");
         if (config.Settings.Repositories is null) errors.Add("Repositories must be a list.");
         else foreach (string repository in config.Settings.Repositories.Where(repository => !GitHubRepository.TryParse(repository, out _)))
             errors.Add($"Repository '{repository}' must be owner/repo or host/owner/repo.");

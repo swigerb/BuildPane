@@ -82,10 +82,12 @@ public static class ServiceRegistration
         services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
             sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>(), sp.GetRequiredService<IKeepAwake>()));
+            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>(), sp.GetRequiredService<IKeepAwake>(), sp.GetRequiredService<AutoCleanup>()));
         services.AddSingleton<IDesktopNotifications>(sp => new DesktopNotifications(sp.GetRequiredService<IProcessRunner>()));
         services.AddSingleton<IKeepAwake, KeepAwake>();
         services.AddSingleton<IPowerReader, PowerReader>();
+        services.AddSingleton<AutoCleanup>(sp => new(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IConfigStore>(), sp.GetRequiredService<ISupervisorLock>(),
+            sp.GetRequiredService<ILogHub>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<DesktopNotifier>();
         services.AddSingleton<SupervisionHost>();
         services.AddSingleton<ShutdownSignals>();

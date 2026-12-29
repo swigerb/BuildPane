@@ -3,7 +3,12 @@ using BuildPane.Core.Models;
 
 namespace BuildPane.Runner.Provisioning;
 
-public sealed record CleanOptions(string? RunnerId = null, int OlderThanDays = 7, bool DiagOnly = false, bool DryRun = false);
+public sealed record CleanOptions(string? RunnerId = null, int OlderThanDays = 7, bool DiagOnly = false, bool DryRun = false)
+{
+    /// <summary>Asked before each removal; nothing more is removed once it says true.</summary>
+    public Func<bool>? Enough { get; init; }
+}
+
 public sealed record CleanItem(string RunnerId, string Path, string? Reason = null, long? Bytes = null, bool? Failed = null);
 public sealed record CleanResult(bool DryRun, IReadOnlyList<CleanItem> Removed, IReadOnlyList<CleanItem> Skipped, long ReclaimedBytes, bool HasFailures);
 
@@ -97,7 +102,7 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
                             if (scan.RunnerFiles) { skipped.Add(new(profile.Id, entry, "Contains runner files; it was not cleaned.", Failed: true)); failed = true; continue; }
                             if (scan.Newest > cutoff) { skipped.Add(new(profile.Id, entry, "Newer than the age limit.")); continue; }
                             if (options.DryRun) { removed.Add(new(profile.Id, entry, Bytes: scan.Bytes)); continue; }
-                            if (Active(profile, skipped)) { stopped = true; break; }
+                            if (options.Enough?.Invoke() == true || Active(profile, skipped)) { stopped = true; break; }
                             await RemoveAsync(profile.Id, entry, removed, skipped, cancellationToken);
                         }
                     }
@@ -119,7 +124,7 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
                 {
                     if (Active(profile, skipped)) { stopped = true; break; }
                     if (path == worker || path == listener) { skipped.Add(new(profile.Id, path, "Current runner or worker log is preserved.")); continue; }
-                    if (await CleanDiagnosticAsync(profile.Id, path, cutoff, options.DryRun, removed, skipped, () => Active(profile, skipped), cancellationToken))
+                    if (await CleanDiagnosticAsync(profile.Id, path, cutoff, options.DryRun, removed, skipped, () => options.Enough?.Invoke() == true || Active(profile, skipped), cancellationToken))
                     { stopped = true; break; }
                 }
                 if (stopped) continue;
@@ -128,7 +133,7 @@ public sealed class RunnerCleaner(IConfigStore config, ISupervisorLock locks, Ti
                     foreach (string path in Directory.EnumerateFiles(pages, "*.log").Order(StringComparer.Ordinal))
                     {
                         if (Active(profile, skipped)) { stopped = true; break; }
-                        if (await CleanDiagnosticAsync(profile.Id, path, cutoff, options.DryRun, removed, skipped, () => Active(profile, skipped), cancellationToken))
+                        if (await CleanDiagnosticAsync(profile.Id, path, cutoff, options.DryRun, removed, skipped, () => options.Enough?.Invoke() == true || Active(profile, skipped), cancellationToken))
                         { stopped = true; break; }
                     }
             }

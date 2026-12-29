@@ -38,6 +38,28 @@ public sealed class JobNotifierTests
     }
 
     [Fact]
+    public void Low_disk_space_notifies_once_for_each_occurrence()
+    {
+        static DashboardSnapshot Disks(params (string Path, long Free, bool Low)[] disks) => Snapshot(null) with
+        { Host = new() { SampledAt = Now, Disks = [.. disks.Select(disk => new DiskMetrics(disk.Path, disk.Free * 1_073_741_824, 1_073_741_824_000, disk.Low))] } };
+        var settings = new NotificationSettings { OnLowDisk = true };
+        var notifier = new JobNotifier(Snapshot(null), Now, settings);
+        Assert.Empty(notifier.Poll(Disks(("a", 20, false), ("b", 20, false)), Now));
+        JobNotice notice = Assert.Single(notifier.Poll(Disks(("a", 9, true), ("b", 9, true)), Now));
+        Assert.Contains("of disk space left", notice.Title, StringComparison.Ordinal);
+        // Moving around the limit, and a further runner on the same disk.
+        Assert.Empty(notifier.Poll(Disks(("a", 11, false), ("b", 11, false)), Now.AddMinutes(1)));
+        Assert.Empty(notifier.Poll(Disks(("a", 9, true), ("b", 9, true), ("c", 9, true)), Now.AddMinutes(20)));
+        // Another disk.
+        Assert.Single(notifier.Poll(Disks(("a", 9, true), ("other", 3, true)), Now.AddMinutes(21)));
+        Assert.Single(notifier.Poll(Disks(("a", 9, true)), Now.AddMinutes(90)));
+
+        Assert.Empty(new JobNotifier(Snapshot(null), Now, new() { OnAlert = true }).Poll(Disks(("a", 9, true)), Now));
+        Assert.Empty(new JobNotifier(Snapshot(null), Now, settings).Poll(Disks(("a", 9, true)), Now, elsewhere: settings));
+        Assert.Empty(new JobNotifier(Disks(("a", 9, true)), Now, settings).Poll(Disks(("a", 9, true)), Now));
+    }
+
+    [Fact]
     public void Initial_completions_are_not_replayed_but_jobs_active_on_reconnect_can_finish()
     {
         JobExecution old = Job("old") with { CompletedAt = Now.AddSeconds(-1), Result = JobResult.Failed };

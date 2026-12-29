@@ -139,6 +139,81 @@ public sealed class RunnerFleetChangeTests
         await home.UntilAsync(() => home.Status("a") == RunnerStatus.Paused);
     }
 
+    [Fact]
+    public async Task Automatic_cleanup_takes_idle_runners_only_and_stops_when_enough_is_free()
+    {
+        await using var home = await Home.StartAsync("a", "b", "c", "d");
+        string Checkout(string id, string name)
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(home.Profile(id).InstallDirectory, "_work", name)).FullName;
+            File.WriteAllText(Path.Combine(folder, "file"), "12345");
+            foreach (string path in new[] { Path.Combine(folder, "file"), folder }) File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-3));
+            return folder;
+        }
+        string[] a = [Checkout("a", "one"), Checkout("a", "two")];
+        string b = Checkout("b", "one");
+        string recent = Directory.CreateDirectory(Path.Combine(home.Profile("a").InstallDirectory, "_work", "recent")).FullName;
+        string c = Checkout("c", "one");
+        string[] d = [Checkout("d", "one"), Checkout("d", "two")];
+        Child busy = home.Listeners.Only("b");
+        busy.Publish("Running job: build");
+        await home.Fleet.SetPausedAsync("c", true, Token);
+        await home.UntilAsync(() => home.Status("b") == RunnerStatus.Busy && home.Status("c") == RunnerStatus.Paused);
+
+        const long GB = 1024L * 1024 * 1024;
+        // Each removed checkout gives 3 GB. a and c together are not enough, and one of d is.
+        long Free() => 10 * GB + 3 * GB * a.Append(c).Concat(d).Count(folder => !Directory.Exists(folder));
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        var cleanup = new AutoCleanup(home.Fleet, home.Config, home.Locks, home.Log, time, _ => Free(), _ => false);
+        List<CleanupResult> results = [];
+        async Task CheckAsync(int limit)
+        {
+            BuildPaneConfig config = await home.Config.LoadAsync(Token);
+            cleanup.Check(new() { SampledAt = time.GetUtcNow(), Disks = [.. config.Runners.Select(runner => new DiskMetrics(Path.Combine(runner.InstallDirectory, runner.WorkDirectory), Free(), 100 * GB, true))] },
+                config with { Settings = new() { Cleanup = new() { BelowGigabytes = limit } } }, results.Add, Token);
+            await cleanup.Completion;
+        }
+        await CheckAsync(0);
+        await CheckAsync(10);
+        Assert.Empty(results);
+        await CheckAsync(20);
+        Assert.Equal((4, 20L), (Assert.Single(results).Removed, results[0].Bytes));
+        Assert.All(a.Append(c), folder => Assert.False(Directory.Exists(folder)));
+        Assert.True(Directory.Exists(b));
+        Assert.True(Directory.Exists(recent));
+        Assert.False(Directory.Exists(d[0]));
+        Assert.True(Directory.Exists(d[1]));
+        Assert.Contains(home.Log.Texts, text => text.Contains("removed " + a[0], StringComparison.Ordinal));
+        Assert.Equal(0, busy.Interrupts);
+        Assert.Equal(RunnerStatus.Paused, home.Status("c"));
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Listening && home.Status("d") == RunnerStatus.Listening);
+
+        // Nothing is stopped again soon, even if space is still low.
+        await CheckAsync(30);
+        Assert.Single(results);
+        time.Advance(AutoCleanup.Interval);
+        await CheckAsync(30);
+        Assert.Equal(1, results[1].Removed);
+        time.Advance(AutoCleanup.Interval);
+        await CheckAsync(30);
+        Assert.Equal(0, results[2].Removed);
+        Assert.Contains(home.Log.Texts, text => text.Contains("found nothing to remove", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Nothing_runs_while_a_faulted_runner_or_an_unknown_one_is_asked_for()
+    {
+        await using var home = await Home.StartAsync("a");
+        bool ran = false;
+        Task Run() { ran = true; return Task.CompletedTask; }
+        Assert.False(await home.Fleet.RunWhileIdleAsync("x", new("test"), Run, Token));
+        home.Listeners.Only("a").Publish("Running job: build");
+        await home.UntilAsync(() => home.Status("a") == RunnerStatus.Busy);
+        Assert.False(await home.Fleet.RunWhileIdleAsync("a", new("test"), Run, Token));
+        Assert.False(ran);
+        Assert.Equal(RunnerStatus.Busy, home.Status("a"));
+    }
+
     private sealed class Power : IPowerReader
     {
         public ValueTask<PowerState?> ReadAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult<PowerState?>(new(true, 40));

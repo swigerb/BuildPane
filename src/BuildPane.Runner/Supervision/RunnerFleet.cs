@@ -107,6 +107,31 @@ public sealed class RunnerFleet(IConfigStore config, SupervisorServices services
         finally { applyGate.Release(); }
     }
 
+    public async Task<bool> RunWhileIdleAsync(string runnerId, RunnerHold reason, Func<Task> action, CancellationToken cancellationToken = default)
+    {
+        RunnerSupervisor supervisor;
+        Task<bool> begin;
+        lock (gate)
+        {
+            if (stopped || Find(runnerId) is not { Leaving: null } member) return false;
+            supervisor = member.Supervisor;
+            begin = supervisor.BeginMaintenanceAsync(reason, cancellationToken);
+        }
+        try
+        {
+            if (!await begin) return false;
+            await action();
+            return true;
+        }
+        finally
+        {
+            Task end = Task.CompletedTask;
+            // Coming back during a shutdown or a removal would start it again.
+            lock (gate) if (!stopped && Find(runnerId) is { Leaving: null } member && member.Supervisor == supervisor) end = supervisor.EndMaintenanceAsync();
+            await end;
+        }
+    }
+
     private Member? Find(string runnerId)
     {
         lock (gate) return members.FirstOrDefault(member => member.Profile.Id == runnerId);

@@ -18,6 +18,7 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly RunnerReleaseCache? releaseCache;
     private readonly RunnerSupportReader? support;
     private readonly IKeepAwake? keepAwake;
+    private readonly AutoCleanup? cleanup;
     private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DashboardSnapshot current;
     private Task? loop;
@@ -39,23 +40,23 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly Dictionary<Guid, (string Repository, string Workflow, string Key, string Name, TimeSpan? Average)> jobAverages = [];
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null)
-        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes, jobProcesses, support, keepAwake) { }
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null)
+        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup) { }
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake)
-        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake) { }
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup)
+        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup) { }
 
     public static LocalDashboardSource FromConfigStore(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null)
-        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake);
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null)
+        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup);
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig? config, IConfigStore? configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake)
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup)
     {
         this.fleet = fleet; this.metrics = metrics; this.history = history; this.log = log;
         this.config = config; this.configStore = configStore; this.time = time;
-        this.jobProcesses = jobProcesses; this.support = support; this.keepAwake = keepAwake;
+        this.jobProcesses = jobProcesses; this.support = support; this.keepAwake = keepAwake; this.cleanup = cleanup;
         watch = processes is null ? null : new(processes);
         if (downloader is not null && paths is not null) releaseCache = new(downloader, paths, time);
         current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
@@ -208,6 +209,7 @@ public sealed class LocalDashboardSource : IDashboardSource
         if (loop is not null) await loop;
         if (releaseLoop is not null) await releaseLoop;
         if (supportLoop is not null) await supportLoop;
+        if (cleanup is not null) await cleanup.Completion;
         await KeepAwakeAsync(false);
         linked?.Dispose();
         cancellation.Dispose();
@@ -239,7 +241,7 @@ public sealed class LocalDashboardSource : IDashboardSource
                     try
                     {
                         BuildPaneConfig changed = await configStore.LoadAsync(token);
-                        config = config with { Runners = changed.Runners, Settings = config.Settings with { Alerts = changed.Settings.Alerts, KeepAwake = changed.Settings.KeepAwake } };
+                        config = config with { Runners = changed.Runners, Settings = config.Settings with { Alerts = changed.Settings.Alerts, KeepAwake = changed.Settings.KeepAwake, Cleanup = changed.Settings.Cleanup } };
                     }
                     catch (ConfigException) { }
                 }
@@ -254,6 +256,7 @@ public sealed class LocalDashboardSource : IDashboardSource
                     BackgroundRecovered("metrics");
                 }
                 catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("metrics", "Host metrics unavailable", e); }
+                if (!DrainRequested) cleanup?.Check(host, config, result => UpdateSnapshot(snapshot => snapshot with { LastCleanup = result }), token);
                 // Taken before reading, so a job saved meanwhile is read the next time.
                 long? changes = history.Changes;
                 if (changes is null || changes != readRuns)

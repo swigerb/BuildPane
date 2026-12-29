@@ -85,10 +85,10 @@ Use `buildpane watch --no-tui` for plain-text output when you don't want the das
 BuildPane can notify you about jobs. All of it is off initially; turn it on under `notifications` in `config.json`, without a restart of the daemon:
 
 ```json
-{ "notifications": { "onFailure": true, "onComplete": false, "onAlert": true } }
+{ "notifications": { "onFailure": true, "onComplete": false, "onAlert": true, "onLowDisk": true } }
 ```
 
-`onFailure` is for jobs that failed or ended without a clear result, for example because the runner crashed, `onComplete` for every finished job and `onAlert` for the [job alerts](#job-alerts) below. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it cannot show them, for example because Windows notifications are turned off, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
+`onFailure` is for jobs that failed or ended without a clear result, for example because the runner crashed, `onComplete` for every finished job `onAlert` for the [job alerts](#job-alerts) below, and `onLowDisk` when less than `settings.lowDiskThresholdGigabytes` (10) is free on a disk with a work folder. That one comes again only after the space was fine for half an hour. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it cannot show them, for example because Windows notifications are turned off, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
 
 `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
@@ -142,6 +142,16 @@ Runners can leave the computer alone at certain times, or while it runs on batte
 Times are local. Without `days` they apply every day, and `days` are the days on which they begin, so Friday from 23:00 to 06:00 ends on Saturday. `"battery": { "pause": true }` takes no jobs on battery at all, and `pauseBelowPercent` only when less than that is left. A computer without a battery ignores both.
 
 A running job always finishes. After that the runner is `Paused`, and the dashboard, `buildpane status` and AI assistants say why and until when. It comes back by itself, unless you paused it. `buildpane runner resume` does not override a rule; change the setting instead.
+
+### Automatic cleanup
+
+BuildPane can run the [cleanup](#dashboard-keys) by itself when a disk fills up. It is off until you set a limit:
+
+```json
+{ "settings": { "cleanup": { "belowGigabytes": 20, "olderThanDays": 1 } } }
+```
+
+When less than 20 GB is free, runners on that disk are cleaned one after another, with the same checks as `buildpane clean`, until about 10% more than the limit is free. Checkouts that were used within `olderThanDays` stay. An idle runner takes no jobs for that moment, and a runner with a job is left alone. The log lists what was removed, and the dashboard and `buildpane status` show how much was freed. If space is still low afterwards, BuildPane tries again after an hour.
 
 ### Paused runners that become too old
 

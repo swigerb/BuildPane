@@ -86,7 +86,7 @@ internal static class HeaderPane
         if (height == 3)
         {
             var extra = new List<Fragment>();
-            notice ??= Alert(snapshot, width - 2);
+            notice ??= Alert(snapshot, width - 2) ?? (snapshot.LastCleanup is { } cleanup && snapshot.CapturedAt - cleanup.CompletedAt < TimeSpan.FromHours(1) ? Display.Cleanup(cleanup) : null);
             if (notice is not null) extra.Add(new Fragment($" {notice}", Color.Yellow));
             if (width < 100 && update && (notice is null || new Segment(PaneContent.Clean(notice)).CellCount() + 1 + "[runner update]".Length + 1 <= width))
                 extra.Add(new Fragment("[runner update]", Color.Grey, Right: true));
