@@ -29,7 +29,7 @@ internal static class JobPane
                 string owner = narrow && snapshot.Runners.Count > 1 ? view.FocusedRunnerId == runner.RunnerId ? $"  [{runner.Name}]" : $"  {runner.Name}" : "";
                 lines.Add(PaneLine.Text($" {job.Repository ?? runner.Target}  /  {job.Workflow ?? "-"}{owner}"));
                 TimeSpan elapsed = job.ElapsedAt(snapshot.CapturedAt);
-                TimeSpan? average = Display.JobAverage(job, snapshot.RecentRuns);
+                TimeSpan? average = job.AverageDuration;
                 int paneWidth = narrow ? width : (int)Math.Round(width * 0.6);
                 int contentWidth = Math.Max(0, paneWidth - (height >= 3 && paneWidth >= 3 ? 2 : 0));
                 string prefix = " Job: ";

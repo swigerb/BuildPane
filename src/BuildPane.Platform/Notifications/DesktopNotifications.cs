@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Processes;
 using Microsoft.Win32;
 
 namespace BuildPane.Platform.Notifications;
@@ -70,7 +71,7 @@ public sealed class DesktopNotifications : IDesktopNotifications
                 (ProcessResult? result, string? problem) = await RunAsync(new("/bin/launchctl", ["managername"]), cancellationToken);
                 return problem ?? (result!.StandardOutput.Trim() == "Aqua" ? null : "BuildPane is not running in a desktop session.");
             default:
-                if (!(environment("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries).Any(directory => fileExists(directory + "/notify-send")))
+                if (ProgramPath.Find("notify-send", false, environment("PATH"), null, fileExists) is null)
                     return "notify-send was not found. Install libnotify (libnotify-bin on Debian and Ubuntu).";
                 return !string.IsNullOrEmpty(environment("DBUS_SESSION_BUS_ADDRESS")) || environment("XDG_RUNTIME_DIR") is { Length: > 0 } runtime && fileExists(runtime + "/bus")
                     ? null : "BuildPane is not running in a desktop session.";

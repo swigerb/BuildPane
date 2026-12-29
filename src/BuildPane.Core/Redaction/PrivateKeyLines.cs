@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace BuildPane.Core.Redaction;
 
 /// <summary>
@@ -9,48 +11,45 @@ public sealed class PrivateKeyLines
     // Covers an RSA key of 16384 bits. Other output can come in between.
     private const int MaxLines = 250;
     private const int MaxOther = 5;
-    private const string Begin = "-----BEGIN ", End = "-----END ", Name = "PRIVATE KEY-----";
+    private static readonly Regex Begin = new("-----BEGIN [A-Z ]{0,20}PRIVATE KEY(?: BLOCK)?-----", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex End = new("-----END [A-Z ]{0,20}PRIVATE KEY(?: BLOCK)?-----", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    // The last line of a key can be short. The others are long enough to be told apart from what tools put around them.
+    private static readonly Regex Body = new("[A-Za-z0-9+/=]{40,}", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly char[] Around = [' ', '\t', '+', '-', '>', '#', '"', '\'', '\\', ',', ';'];
     private int left;
     private int other;
 
     public string Mask(string line)
     {
         ArgumentNullException.ThrowIfNull(line);
-        int begin = Marker(line, Begin, 0);
-        if (begin >= 0)
+        if (line.Contains("-----BEGIN ", StringComparison.Ordinal) && Begin.Match(line) is { Success: true } begin)
         {
-            left = Marker(line, End, begin) >= 0 ? 0 : MaxLines;
+            left = End.IsMatch(line, begin.Index) ? 0 : MaxLines;
             other = 0;
             // The redactor masks the header, and a key that is on one line.
             return line;
         }
         if (left == 0) return line;
         left--;
-        int end = Marker(line, End, 0);
-        if (end >= 0)
+        if (End.Match(line) is { Success: true } end)
         {
             left = 0;
-            return "***" + line[(line.IndexOf(Name, end, StringComparison.Ordinal) + Name.Length)..];
+            return Body.Replace(line[..end.Index], "***") + "***" + line[(end.Index + end.Length)..];
         }
-        string text = line.Trim().TrimStart('+', '-', '>', '|', ' ');
-        int space = text.LastIndexOf(' ');
-        // Logs can put a time in front.
-        if (space > 0 && char.IsAsciiDigit(text[0]) && text[space - 1] == 'Z') text = text[(space + 1)..];
-        if (text.StartsWith("Proc-Type:", StringComparison.Ordinal) || text.StartsWith("DEK-Info:", StringComparison.Ordinal)) return line;
-        if (text.Length > 0 && text.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '/' or '='))
+        string masked = Body.Replace(line, "***");
+        if (masked.Length != line.Length) { other = 0; return masked; }
+        string text = line.Trim(Around);
+        if (text.EndsWith("\\n", StringComparison.Ordinal)) text = text[..^2];
+        // Line numbers, times and names of containers stand in front.
+        text = text[(text.LastIndexOfAny([' ', '\t', '|']) + 1)..];
+        if (text.Length > 0 && (line.AsSpan().Trim().Length == text.Length || text.EndsWith('=')) && text.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '/' or '='))
         {
             other = 0;
-            return "***";
+            return line.Replace(text, "***", StringComparison.Ordinal);
         }
-        if (text.Length > 0 && ++other > MaxOther) left = 0;
+        // Headers such as DEK-Info belong to the key.
+        if (line.AsSpan().Trim().Length > 0 && ++other > MaxOther) left = 0;
         return line;
-    }
-
-    private static int Marker(string line, string marker, int start)
-    {
-        int at = line.IndexOf(marker, start, StringComparison.Ordinal);
-        if (at < 0) return -1;
-        int name = line.IndexOf(Name, at, StringComparison.Ordinal);
-        return name >= 0 && name - at <= 40 ? at : -1;
     }
 }

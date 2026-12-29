@@ -1,6 +1,6 @@
 using System.ComponentModel;
 
-namespace BuildPane.Runner.Processes;
+namespace BuildPane.Core.Processes;
 
 /// <summary>Finds the programs that BuildPane starts by name, the same way on every system.</summary>
 public static class ProgramPath
@@ -15,7 +15,7 @@ public static class ProgramPath
     public static string? Find(string program) => Find(program, OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("PATH"),
         OperatingSystem.IsWindows() ? Environment.SystemDirectory : null, Runs);
 
-    internal static string? Find(string program, bool windows, string? path, string? system, Func<string, bool> runs)
+    public static string? Find(string program, bool windows, string? path, string? system, Func<string, bool> runs)
     {
         if (program.Contains('/') || windows && program.AsSpan().ContainsAny('\\', ':')) return program;
         string file = windows && !Path.HasExtension(program) ? program + ".exe" : program;

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.RegularExpressions;
 using BuildPane.Core.Abstractions;
 
@@ -15,11 +16,14 @@ public sealed class SecretRedactor : ISecretRedactor
         + @"(?:gh[pousr]_[A-Za-z0-9._-]{12,}|github_pat_[A-Za-z0-9_]{12,}\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Multiline);
     // Formats that are recognized without a name in front. The case matters: it keeps ordinary words out.
-    private const string KeyLine = @"(?:\s|\\[rn])";
+    // JSON can hold a line end as \n, and a plus, slash or equals sign as \u002B and the like, also escaped twice.
+    private const string Break = @"(?:\s|\\+[rn])";
+    private const string Escaped = @"\\+u00(?:2[BbFf]|3[Dd])|\\+/";
+    private const string EndOfKey = @"-----END [A-Z ]{0,20}PRIVATE KEY(?: BLOCK)?-----";
     private static readonly Regex Formats = new(
-        @"(?<keep>\bsig=)[A-Za-z0-9%+/=_-]{20,}|"
+        @"(?<keep>\bsig=)(?:[A-Za-z0-9%+/=_-]|" + Escaped + "){20,}|"
         + @"(?<keep>\bhooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]{20,}|"
-        + @"\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b"
+        + @"(?<keep>\\[nrt]|\b)(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b"
         + @"|npm_[A-Za-z0-9]{36}\b"
         + @"|oy2[a-z0-9]{43}\b"
         + @"|xox[a-z]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}"
@@ -28,9 +32,14 @@ public sealed class SecretRedactor : ISecretRedactor
         + @"|[rs]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{24,}"
         + @"|glpat-[A-Za-z0-9_.-]{20,}|pypi-[A-Za-z0-9_-]{50,}|hf_[A-Za-z0-9]{34}\b"
         + @"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)|"
-        + "-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----" + KeyLine + @"*(?:[A-Z][A-Za-z-]+: [^\r\n\\]*" + KeyLine + "+)*"
-        + "(?:" + KeyLine + "*[A-Za-z0-9+/=]{16,})*(?:" + KeyLine + "*[A-Za-z0-9+/=]*" + KeyLine + "*-----END [A-Z ]{0,20}PRIVATE KEY-----)?",
+        // Up to the end of the key, or without one, whatever looks like a key.
+        + @"-----BEGIN [A-Z ]{0,20}PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?" + EndOfKey + "|"
+        + Break + @"*(?:[A-Z][A-Za-z-]+: [^\r\n\\]*" + Break + "+)*(?:" + Break + "*(?:[A-Za-z0-9+/=]|" + Escaped + "){16,})*)",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.ExplicitCapture);
+
+    /// <summary>One of these is in every match of <see cref="Formats"/>. Looking for them first keeps ordinary lines fast.</summary>
+    private static readonly SearchValues<string> FormatHints = SearchValues.Create(["sig=", "hooks.slack.com/", "AKIA", "ASIA", "npm_", "oy2", "xox", "xapp-", "sk-", "AIza", "ya29.",
+        "GOCSPX-", "k_live_", "k_test_", "whsec_", "glpat-", "pypi-", "hf_", "eyJ", "-----BEGIN "], StringComparison.Ordinal);
     private static readonly Regex Mask = new(@"::add-mask::[ \t]*([^\r\n]*)", RegexOptions.CultureInvariant);
     private static readonly Regex CommaAssignment = new(@",[A-Za-z0-9_.-]+[ \t]*[:=]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private readonly object gate = new();
@@ -70,7 +79,7 @@ public sealed class SecretRedactor : ISecretRedactor
         }
         foreach (string secret in known)
             text = text.Replace(secret, "***", StringComparison.Ordinal);
-        text = Formats.Replace(text, match => match.Groups["keep"].Value + "***");
+        if (text.AsSpan().ContainsAny(FormatHints)) text = Formats.Replace(text, match => match.Groups["keep"].Value + "***");
         var result = new System.Text.StringBuilder(text.Length);
         int position = 0;
         for (var match = Patterns.Match(text); match.Success; match = Patterns.Match(text, position))

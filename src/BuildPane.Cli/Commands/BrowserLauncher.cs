@@ -1,6 +1,6 @@
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
-using BuildPane.Runner.Processes;
+using BuildPane.Core.Processes;
 
 namespace BuildPane.Cli.Commands;
 

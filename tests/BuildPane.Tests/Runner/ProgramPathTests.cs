@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using BuildPane.Core.Processes;
 using BuildPane.Runner.Processes;
 
 namespace BuildPane.Tests.Runner;

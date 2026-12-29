@@ -185,7 +185,7 @@ public sealed class DashboardImageTests
             job with { Id = Guid.NewGuid(), JobName = "release", StartedAt = Now.AddHours(-2), CompletedAt = Now.AddHours(-2).AddMinutes(3), Result = JobResult.Succeeded },
             job with { Id = Guid.NewGuid(), JobName = "lint", Repository = "octo/tools", StartedAt = Now.AddHours(-3), CompletedAt = Now.AddHours(-3).AddMinutes(1), Result = JobResult.Canceled },
         ];
-        runner = history ? runner with { LastJob = recent[0] } : runner with { Status = RunnerStatus.Busy, CurrentJob = job };
+        runner = history ? runner with { LastJob = recent[0] } : runner with { Status = RunnerStatus.Busy, CurrentJob = job with { AverageDuration = TimeSpan.FromMinutes(2) } };
         return new() { CapturedAt = Now, StartedAt = Now.AddHours(-3), Version = "1.2.3", ProcessId = 42, LatestRunnerVersion = "2.340.0",
             Runners = [runner, new() { RunnerId = "windows-01", Name = "windows-01", Target = "octo/web", Status = RunnerStatus.Listening,
                 ChangedAt = Now.AddHours(-1), Labels = ["self-hosted", "windows"] },

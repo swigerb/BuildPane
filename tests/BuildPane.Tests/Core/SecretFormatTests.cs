@@ -32,7 +32,7 @@ public sealed class SecretFormatTests
     public void Masks_known_formats_wherever_they_stand(string secret, string masked)
     {
         var redactor = new SecretRedactor();
-        foreach (string pattern in new[] { "{0}", "using {0} now", "[\"{0}\"]", "a={0}", "({0})", "end {0}" })
+        foreach (string pattern in new[] { "{0}", "using {0} now", "[\"{0}\"]", "a={0}", "({0})", "end {0}", "{\"text\":\"one\\n{0}\"}" })
         {
             string clean = redactor.Redact(pattern.Replace("{0}", secret, StringComparison.Ordinal));
             Assert.Equal(pattern.Replace("{0}", masked, StringComparison.Ordinal), clean);
@@ -55,6 +55,7 @@ public sealed class SecretFormatTests
     [InlineData("", "\n")]
     [InlineData("RSA ", "\r\n")]
     [InlineData("OPENSSH ", "\\n")]
+    [InlineData("PGP ", "\n")]
     public void Masks_a_private_key_in_one_text(string kind, string line)
     {
         string text = $"before{line}{Key(kind, line)}{line}after";
@@ -82,6 +83,38 @@ public sealed class SecretFormatTests
         Assert.All(seen.Where(text => text is not ("other" or "Done")), text => Assert.Equal("***", text.Trim()));
     }
 
+    [Theory]
+    [InlineData("{0}")]
+    [InlineData("web-1  | {0}")]
+    [InlineData("     12\t{0}")]
+    [InlineData("# {0}")]
+    [InlineData("\"{0}\\n\" +")]
+    [InlineData("2026-12-29T10:00:00.0000000Z {0}")]
+    public void Masks_the_lines_of_a_private_key_whatever_stands_around_them(string pattern)
+    {
+        var key = new PrivateKeyLines();
+        var redactor = new SecretRedactor();
+        foreach (string kind in new[] { "RSA ", "PGP " })
+        {
+            string all = string.Join('\n', Key(kind, "\n").Split('\n').Select(line => redactor.Redact(key.Mask(pattern.Replace("{0}", line, StringComparison.Ordinal)))));
+            Assert.DoesNotContain("PRIVATE KEY", all, StringComparison.Ordinal);
+            Assert.DoesNotContain(Letters[..10], all, StringComparison.Ordinal);
+            Assert.DoesNotContain("Qm9v", all, StringComparison.Ordinal);
+        }
+        Assert.Equal("done", key.Mask("done"));
+    }
+
+    [Theory]
+    [InlineData(@"\n", @"\u002B")]
+    [InlineData(@"\n", @"\/")]
+    [InlineData(@"\\n", @"\\u002b")]
+    public void Masks_a_private_key_in_json(string line, string escaped)
+    {
+        string body = string.Join(line, Enumerable.Repeat(Letters[..30] + escaped + Letters[..30], 4));
+        foreach (string end in new[] { line + "-----END PRIVATE KEY-----", "" })
+            Assert.Equal("{\"pem\":\"***\"}", new SecretRedactor().Redact("{\"pem\":\"-----BEGIN PRIVATE KEY-----" + line + body + end + "\"}"));
+    }
+
     [Fact]
     public void A_header_without_a_key_does_not_hide_the_output_after_it()
     {
@@ -93,8 +126,9 @@ public sealed class SecretFormatTests
 
     private static string Key(string kind, string line)
     {
-        var text = new StringBuilder("-----BEGIN " + kind + "PRIVATE KEY-----" + line);
+        string block = kind == "PGP " ? " BLOCK" : "";
+        var text = new StringBuilder("-----BEGIN " + kind + "PRIVATE KEY" + block + "-----" + line);
         for (int index = 0; index < 5; index++) text.Append(Letters).Append(line);
-        return text.Append("Qm9vaw==").Append(line).Append("-----END " + kind + "PRIVATE KEY-----").ToString();
+        return text.Append("Qm9vaw==").Append(line).Append("-----END " + kind + "PRIVATE KEY" + block + "-----").ToString();
     }
 }

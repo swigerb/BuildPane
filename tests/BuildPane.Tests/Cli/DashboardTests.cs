@@ -646,7 +646,7 @@ public sealed class DashboardTests
     }
 
     [Fact]
-    public void Job_average_uses_matching_completed_history_and_only_warns_above_one_and_a_half()
+    public void Job_average_is_the_one_of_the_snapshot_and_only_warns_above_one_and_a_half()
     {
         DashboardSnapshot snapshot = Snapshot("building");
         RunnerState runner = snapshot.Runners[0];
@@ -654,13 +654,9 @@ public sealed class DashboardTests
         JobExecution prior = job with { Id = Guid.NewGuid(), StartedAt = Now.AddHours(-1), CompletedAt = Now.AddHours(-1).AddMinutes(2), Result = JobResult.Succeeded };
         snapshot = snapshot with { Runners = [runner with { CurrentJob = job }], RecentRuns = [] };
         Assert.DoesNotContain("avg", Frame(snapshot, new(), 160, 45));
+        // Eight recent runs are not enough to tell matrix jobs apart.
         snapshot = snapshot with { RecentRuns = [prior] };
-        Assert.Contains("02:00 / ~02:00 avg", Frame(snapshot, new(), 160, 45));
-        snapshot = snapshot with { RecentRuns = [prior, prior with { Id = Guid.NewGuid(), CompletedAt = prior.StartedAt.AddMinutes(4) },
-            prior with { Id = Guid.NewGuid(), Workflow = "other", CompletedAt = prior.StartedAt.AddMinutes(30) },
-            prior with { Id = Guid.NewGuid(), JobKey = "other", CompletedAt = prior.StartedAt.AddMinutes(30) },
-            prior with { Id = Guid.NewGuid(), Result = JobResult.Canceled, CompletedAt = prior.StartedAt.AddMinutes(30) }] };
-        Assert.Contains("02:00 / ~03:00 avg", Frame(snapshot, new(), 160, 45));
+        Assert.DoesNotContain("avg", Frame(snapshot, new(), 160, 45));
         snapshot = snapshot with { Runners = [runner with { CurrentJob = job with { AverageDuration = TimeSpan.FromSeconds(80) } }], RecentRuns = [] };
         Assert.Contains("02:00 / ~01:20 avg", Frame(snapshot, new(), 160, 45));
         Assert.NotEqual(Color.Yellow, ElapsedColor(snapshot));
