@@ -62,7 +62,7 @@ public sealed class LocalDashboardSource : IDashboardSource
         this.jobProcesses = jobProcesses; this.support = support; this.keepAwake = keepAwake; this.cleanup = cleanup; this.jobLogs = jobLogs; this.limiter = limiter;
         watch = processes is null ? null : new(processes);
         if (downloader is not null && paths is not null) releaseCache = new(downloader, paths, time);
-        current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
+        current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId, AssignedLabels = RunnerLabels.Effective([]) };
     }
 
     public DashboardMode Mode => DashboardMode.Local;

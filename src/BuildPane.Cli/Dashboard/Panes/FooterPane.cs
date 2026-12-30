@@ -14,7 +14,6 @@ internal static class FooterPane
             ? (width < 75 ? $"[Q]{quit} [P]Pause [F]Filter [H]Hist [N]Next [R] [D] [C] [?]"
                 : $"[Q]{quit} [P]Pause [F]Filter [H]Hist [N]Next [R]Rest [D]Drain [C]Cancel [?]" + (width < 86 ? "" : " ↑↓ Pg End"))
             : $"[Q] {quit}  [P] Pause  [F] Filter  [H] History  [N] Next  [R] Restart  [D] Drain  [C] Cancel" + (width < 132 ? "" : "  [T] Processes") + "  [?] Help  ↑↓ Pg End";
-        // Another machine can only be looked at.
         if (viewOnly) keys = Regex.Replace(keys, @"\[[RDC]\] ?\w* *", "");
         return new PaneContent("", [PaneLine.Text(keys, Color.Cyan1)], 1, false);
     }

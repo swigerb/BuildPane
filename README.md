@@ -96,7 +96,7 @@ BuildPane can notify you about jobs. All of it is off initially; turn it on unde
 
 A running daemon or dashboard picks up runners that you add or remove within a few seconds, without a restart. Setting `enabled` to `false` on a runner in `config.json` stops it after its job and hides it without unregistering it; `true` brings it back. If `config.json` cannot be read, BuildPane reports it and keeps the current runners.
 
-The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `4` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R`, `D` and `C` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners or jobs that need attention. Each tab keeps its selection and scroll position.
+The dashboard has five tabs: **Overview**, **Runners**, **Builds**, **History** and **Machines**. `Tab` and `Shift+Tab` move between them, and `1` to `5` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R`, `D` and `C` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners or jobs that need attention. Each tab keeps its selection and scroll position.
 
 **Builds** lists recent, queued and running GitHub Actions runs for the repositories of your runners, including jobs on GitHub-hosted runners. `Enter` opens a run with its jobs, steps and runners; on a job, `Enter` shows its log, whichever runner ran it. The log of a failed job opens at the first error; `E` goes to the next one, `/` searches, and `O` opens the job in the browser. For a running job, `Enter` shows the live output when a local runner has it, and otherwise opens the browser, because GitHub has the log only after the job. GitHub deletes logs after a while, 90 days unless the repository says otherwise. In the lists, `O` opens the run in the browser, `X` reruns failed jobs and `C` cancels the run; both ask first. `W` starts a workflow by hand: choose it, fill in the branch and its inputs, and confirm. It offers the workflows that have a `workflow_dispatch` trigger, and needs write access to the repository. `buildpane workflow list` and `buildpane workflow run <file> --input name=value` do the same from the command line. To add repositories, list them in `config.json`, as `owner/repo` or `host/owner/repo`:
 
@@ -259,7 +259,9 @@ BuildPane never asks for a password. Set up a key for SSH and connect once with 
 
 Machines that answer add their runners to the Runners tab as `linux/api-1`. A machine that doesn't is shown with the reason and tried again after 5 seconds, then less and less often up to every 5 minutes; `Enter` on the Machines tab tries at once. For the whole dashboard of one machine with live output, run `buildpane watch --machine linux`, which also works with `--no-tui` and `--json`.
 
-Other machines are view only: pausing, restarting and canceling work only on the machine itself. The Builds tab, the notifications and the totals are those of this computer. Changes to `machines` apply the next time you open the dashboard.
+`R`, `D` and `C` also work on the runners of other machines: select one in the Runners tab, or press the key on the Machines tab. They restart it, pause or resume it, or cancel its job, after a question that names the machine. If the connection is lost before the answer arrives, BuildPane says that it does not know whether the change was made. A daemon that is too old for a change says so. To only look at a machine, add `"viewOnly": true` to its entry. That prevents mistakes, but whoever can sign in there can still run `buildpane` there.
+
+The Builds tab, the notifications and the totals are those of this computer. Changes to `machines` apply the next time you open the dashboard.
 
 ### Take over an existing runner
 

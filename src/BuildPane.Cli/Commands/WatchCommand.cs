@@ -15,8 +15,8 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         if (settings.Skill) { Output.Writer.Write(AgentGuide.Text); return 0; }
         if (settings.Machine is not null)
         {
-            await using IDashboardSource other = await ConnectAsync(settings.Machine, settings.Json, cancellationToken);
-            await DisplayAsync(Output, other, settings, keys, time, cancellationToken, config, machine: settings.Machine);
+            await using MachineSource other = await ConnectAsync(settings.Machine, settings.Json, cancellationToken);
+            await DisplayAsync(Output, other, settings, keys, time, cancellationToken, config, machine: other.Machine);
             return 0;
         }
         var connection = await DaemonConnection.ConnectAsync(bridge, time, TimeSpan.FromSeconds(1), cancellationToken);
@@ -41,7 +41,7 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
         return 0;
     }
 
-    private async Task<ViewOnlySource> ConnectAsync(string name, bool json, CancellationToken cancellationToken)
+    private async Task<MachineSource> ConnectAsync(string name, bool json, CancellationToken cancellationToken)
     {
         IReadOnlyList<MachineProfile> machines = config is null ? [] : (await config.LoadAsync(cancellationToken)).Machines;
         MachineProfile machine = machines.FirstOrDefault(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
@@ -49,12 +49,12 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
                 : $"config.json has: {string.Join(", ", machines.Select(item => item.Name))}.")) { Code = ErrorCodes.NotFound };
         if (!json && CommandHelpers.Interactive(Output)) Output.ErrorLine($"Connecting to {machine.Name}...");
         MachineConnection connection = await connector!.ConnectAsync(machine, cancellationToken);
-        return connection.Source is { } source ? new(source, machine.Name)
+        return connection.Source is { } source ? new(source, machine)
             : throw new BuildPaneException($"Could not connect to {machine.Name}: {connection.Message}") { Code = ErrorCodes.Daemon };
     }
 
     internal static async Task DisplayAsync(CommandOutput output, IDashboardSource source, WatchSettings settings, IKeyReader keys, TimeProvider time, CancellationToken cancellationToken, IConfigStore? config = null,
-        IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null, IMachineConnector? connector = null, string? machine = null, IJobLogStore? jobLogs = null, IUpdateChecker? updates = null)
+        IRunHistoryStore? history = null, RerunService? rerun = null, BuildsAccess? builds = null, IMachineConnector? connector = null, MachineProfile? machine = null, IJobLogStore? jobLogs = null, IUpdateChecker? updates = null)
     {
         string? reason;
         if (settings.NoTui || settings.Json || !CommandHelpers.Interactive(output))
@@ -69,7 +69,7 @@ public sealed class WatchCommand(CommandOutput outputService, IRunnerBridge brid
             MinuteMultipliers? multipliers = null;
             NotificationSettings? notifications = null;
             ColorTheme theme = ColorTheme.Auto;
-            MachinesAccess machines = new(Name: machine);
+            MachinesAccess machines = new(Name: machine?.Name, ViewOnly: machine?.ViewOnly == true);
             if (config is not null)
             {
                 try

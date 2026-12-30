@@ -28,7 +28,7 @@ internal static class ProcessesPane
     {
         if (view.Confirming is { } process)
         {
-            string question = $" [Y] Yes  [N] No  End {process.Name} ({Id(process)}) and everything below it?";
+            string question = $" [Y] Yes  [N] No  End {process.Name} ({Id(process)}){(view.Machine is { } machine ? " on " + machine : "")} and everything below it?";
             return PaneLine.Text(PaneContent.Shorten(question, width), Color.Yellow, true);
         }
         if (view.Error is { } error) return PaneLine.Text(PaneContent.Shorten(" " + error, width), Color.Yellow);

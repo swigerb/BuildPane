@@ -28,6 +28,11 @@ public sealed class MachinesMonitor(IReadOnlyList<MachineProfile> machines, IMac
     /// <summary>Ends only when canceled, after closing every connection.</summary>
     public Task RunAsync(CancellationToken cancellationToken) => Task.WhenAll(followers.Select(follower => follower.RunAsync(cancellationToken)));
 
+    /// <summary>Sends a command to a machine. Problems are results, not exceptions.</summary>
+    /// <param name="command">With the runner's own ID on that machine.</param>
+    public Task<DashboardCommandResult> SendAsync(string name, DashboardCommand command, CancellationToken cancellationToken = default) =>
+        followers.FirstOrDefault(follower => follower.Name == name)?.Connected?.SendAsync(command, cancellationToken) ?? Task.FromResult(new DashboardCommandResult(false, $"{name} is not connected."));
+
     /// <summary>Tries a machine again now instead of at its next turn.</summary>
     public void Retry(string name) => followers.FirstOrDefault(follower => follower.Name == name)?.Retry();
 
@@ -38,6 +43,7 @@ public sealed class MachinesMonitor(IReadOnlyList<MachineProfile> machines, IMac
         private TaskCompletionSource retry = NewRetry();
 
         internal string Name => machine.Name;
+        internal IDashboardSource? Connected => Volatile.Read(ref connected);
 
         internal MachineState Current
         {
@@ -57,8 +63,9 @@ public sealed class MachinesMonitor(IReadOnlyList<MachineProfile> machines, IMac
             {
                 Volatile.Write(ref state, state with { NextTry = null });
                 MachineConnection connection = await ConnectAsync(cancellationToken);
-                if (connection.Source is { } source)
+                if (connection.Source is { } answered)
                 {
+                    var source = new MachineSource(answered, machine);
                     DateTimeOffset since = time.GetUtcNow();
                     string? reason;
                     await using (source)
@@ -97,7 +104,7 @@ public sealed class MachinesMonitor(IReadOnlyList<MachineProfile> machines, IMac
         }
 
         /// <summary>Reads the log lines away, because a connection keeps all of them until somebody does.</summary>
-        private static async Task<string?> FollowAsync(IDashboardSource source, CancellationToken cancellationToken)
+        private static async Task<string?> FollowAsync(MachineSource source, CancellationToken cancellationToken)
         {
             try
             {

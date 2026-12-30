@@ -19,6 +19,13 @@ public sealed record DashboardSnapshot
     public IReadOnlyList<RunnerState> Runners { get; init; } = [];
     public HostMetricsSnapshot? Host { get; init; }
 
+    /// <summary>The labels that GitHub assigns to runners of the computer the snapshot is from. Empty when an older daemon sent it.</summary>
+    public IReadOnlyList<string> AssignedLabels { get; init; } = [];
+
+    /// <summary>Every label a workflow can use for a runner of this snapshot.</summary>
+    public IReadOnlyList<string> LabelsOf(RunnerState runner) =>
+        AssignedLabels.Count == 0 ? RunnerLabels.Effective(runner.Labels) : [.. AssignedLabels.Concat(runner.Labels).Distinct(StringComparer.OrdinalIgnoreCase)];
+
     /// <summary>Newest first.</summary>
     public IReadOnlyList<JobExecution> RecentRuns { get; init; } = [];
 
