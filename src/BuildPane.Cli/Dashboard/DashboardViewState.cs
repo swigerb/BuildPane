@@ -80,6 +80,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     /// <param name="machine">Set when the runner is on another machine.</param>
     public void AskCancel(RunnerState runner, JobExecution job, string? machine = null)
     {
+        HistoryConfirm = false;
         CancelRequest = (runner.RunnerId, job.Id);
         namesMachine = machine is not null;
         cancelQuestion = $"Cancel this job{(machine is null ? "" : " on " + machine)}? [Y] Yes  [N] No: {job.JobName} on {runner.Name}";
@@ -90,6 +91,8 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     /// <param name="question">The change, such as "Restart a runner".</param>
     public void AskMachine(DashboardCommand command, string machine, string question, RunnerState runner)
     {
+        // Only one question at a time, or an answer could be meant for the other.
+        HistoryConfirm = false;
         MachineRequest = (command, machine);
         namesMachine = true;
         // The machine comes first, because a narrow terminal cuts the end off.
@@ -109,6 +112,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     {
         RunnerState[] resume = [.. runners.Where(UserPaused)], pause = [.. runners.Where(runner => !UserPaused(runner))];
         int jobs = pause.Count(runner => runner.CurrentJob is { CompletedAt: null });
+        HistoryConfirm = false;
         AllRequest = ([.. pause.Select(runner => runner.RunnerId)], [.. resume.Select(runner => runner.RunnerId)]);
         namesMachine = machine is not null;
         allQuestion = $"All runners{(machine is null ? "" : " on " + machine)}?" + (pause.Length == 0 ? "" : $" [P] Pause {pause.Length}" + (jobs == 0 ? "" : $", {Panes.Display.Count(jobs, "job")} will finish first"))

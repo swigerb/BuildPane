@@ -220,6 +220,8 @@ Every status also has a sign or a word, so nothing depends on color. Set the env
 
 ### New versions
 
+After an upgrade, run `buildpane stop` and `buildpane start` before you change any settings, and close open dashboards. A daemon that still runs the old version ignores new settings, and removes them when it saves `config.json`. The first command of the new version may upgrade the history database, which older versions then cannot read.
+
 An open dashboard asks GitHub at most once a day whether there is a newer BuildPane. It then says so for a few seconds with the way to upgrade, which depends on how you installed it, and a wide terminal keeps the new version in the first line. Prereleases are only mentioned if you use one. The request names neither you nor your version, and nothing happens without a connection. `buildpane version --check` asks at once. To turn the daily check off:
 
 ```json

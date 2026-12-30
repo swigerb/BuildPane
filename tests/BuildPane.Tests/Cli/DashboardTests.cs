@@ -964,6 +964,11 @@ public sealed class DashboardTests
         Assert.Contains("Rerun failed jobs?", Frame(snapshot, view, width, height));
         controller.Handle(Key(ConsoleKey.Escape), snapshot, view);
         Assert.False(view.HistoryConfirm);
+        // Another question takes the place of this one, so its answer reruns nothing.
+        controller.Handle(new('x', ConsoleKey.X, false, false, false), snapshot, view);
+        controller.Handle(new('a', ConsoleKey.A, false, false, false), snapshot, view);
+        controller.Handle(new('y', ConsoleKey.Y, false, false, false), snapshot, view);
+        Assert.Empty(controller.RerunRequests);
         controller.Handle(Key(ConsoleKey.Escape), snapshot, view);
         Assert.Null(view.HistorySelection);
         controller.Handle(Key(ConsoleKey.Escape), snapshot, view);
