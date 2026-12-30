@@ -111,7 +111,7 @@ internal static class JobPane
                 lines.Add(PaneLine.Text(runner.Status == RunnerStatus.Listening ? " Listening for Jobs" : $" {Display.Status(runner.Status)}",
                     Display.StatusColor(runner.Status), true));
                 lines.Add(PaneLine.Text($" Repos: {runner.Target}"));
-                foreach (string labelLine in LabelLines(runner.Labels, narrow ? width : (int)Math.Round(width * 0.6)))
+                foreach (string labelLine in LabelLines(snapshot.LabelsOf(runner), narrow ? width : (int)Math.Round(width * 0.6)))
                     lines.Add(PaneLine.Text(labelLine));
                 if (runner.LastJob is { } last)
                 {
@@ -138,9 +138,9 @@ internal static class JobPane
         return new PaneContent("Active Job & Step Pipeline", lines, height, joinRight: !narrow);
     }
 
-    private static IEnumerable<string> LabelLines(IReadOnlyList<string> custom, int width)
+    private static IEnumerable<string> LabelLines(IReadOnlyList<string> all, int width)
     {
-        string labels = string.Join(", ", RunnerLabels.Effective(custom));
+        string labels = string.Join(", ", all);
         int budget = Math.Max(1, width - 2 - 9);
         string prefix = " Labels: ";
         while (labels.Length > budget)

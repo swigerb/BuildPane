@@ -276,6 +276,18 @@ public sealed class MachinesTests
     }
 
     [Fact]
+    public void Labels_are_those_of_the_machine_the_runner_is_on()
+    {
+        DashboardSnapshot remote = Snapshot("far") with { AssignedLabels = ["self-hosted", "macOS", "ARM64"] };
+        remote = remote with { Runners = [remote.Runners[0] with { Labels = ["gpu", "macos"] }] };
+        DashboardViewState view = View(new MachineState(Linux, MachineStatus.Connected, remote));
+        view.SelectTab(DashboardTab.Runners);
+        Press(view, Snapshot("near"), ConsoleKey.DownArrow, 1);
+        Assert.Contains("Labels: self-hosted, macOS, ARM64, gpu ", Frame(Snapshot("near"), view, 120, 30));
+        Assert.Contains("self-hosted, macOS, ARM64, gpu", Frame(remote, new DashboardViewState { Machine = "linux" }, 160, 45));
+    }
+
+    [Fact]
     public void A_question_that_does_not_fit_cannot_be_confirmed()
     {
         MachineProfile longName = Linux with { Name = "build-server-europe-west-number1" };

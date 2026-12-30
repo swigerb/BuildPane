@@ -86,7 +86,7 @@ public sealed class HotkeyController(IKeyReader keys)
             if (key.Key == ConsoleKey.Escape || answer == 'N') return null;
             if (answer == 'P' && all.Pause.Count > 0 || answer == 'R' && all.Resume.Count > 0)
             {
-                if (!view.CancelVisible) return null;
+                if (!view.CancelVisible) { view.SetNotice(TooSmall); return null; }
                 view.SetNotice(answer == 'P' ? "Pause of all runners requested." : "Resume of all runners requested.");
                 allRequests.Add((answer == 'P', answer == 'P' ? all.Pause : all.Resume));
                 return null;
@@ -102,7 +102,7 @@ public sealed class HotkeyController(IKeyReader keys)
             return null;
         }
         if (DashboardTabs.ForKey(key.KeyChar) is { } tab) { view.SelectTab(tab); return null; }
-        if ((view.LostRunner is not null || view.SelectedRunnerRemoved(snapshot)) && char.ToUpperInvariant(key.KeyChar) is ('R' or 'D' or 'C' or 'T'))
+        if ((view.LostRunner is not null && view.Tab == DashboardTab.Runners || view.SelectedRunnerRemoved(snapshot)) && char.ToUpperInvariant(key.KeyChar) is ('R' or 'D' or 'C' or 'T'))
         {
             // Never act on another runner that the user has not seen selected yet.
             string gone = view.Disconnected(view.LostRunner ?? view.FocusedRunnerId) ?? "The selected runner was removed.";

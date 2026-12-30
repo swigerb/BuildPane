@@ -98,7 +98,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     private bool namesMachine;
     /// <summary>Whether the machine that a question is about, and the answers, can be read in full.</summary>
     internal bool QuestionFits(int width) =>
-        !namesMachine || (cancelQuestion ?? machineQuestion) is not { } question || question.IndexOf("[N] No", StringComparison.Ordinal) + 7 <= width;
+        !namesMachine || (cancelQuestion ?? machineQuestion ?? allQuestion) is not { } question || question.IndexOf("[N] No", StringComparison.Ordinal) + 7 <= width;
     public void ClearMachine() { MachineRequest = null; machineQuestion = null; }
     /// <summary>Why a runner is not in the list anymore.</summary>
     internal string? Disconnected(string? runnerId) => Machines.Find(runnerId) is ({ Snapshot: null } machine, _) ? $"{machine.Profile.Name} is not connected anymore." : null;
@@ -110,6 +110,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         RunnerState[] resume = [.. runners.Where(UserPaused)], pause = [.. runners.Where(runner => !UserPaused(runner))];
         int jobs = pause.Count(runner => runner.CurrentJob is { CompletedAt: null });
         AllRequest = ([.. pause.Select(runner => runner.RunnerId)], [.. resume.Select(runner => runner.RunnerId)]);
+        namesMachine = machine is not null;
         allQuestion = $"All runners{(machine is null ? "" : " on " + machine)}?" + (pause.Length == 0 ? "" : $" [P] Pause {pause.Length}" + (jobs == 0 ? "" : $", {Panes.Display.Count(jobs, "job")} will finish first"))
             + (resume.Length == 0 ? "" : $" [R] Resume {resume.Length}") + " [N] No";
     }
@@ -178,7 +179,6 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         Processes.Close();
         logOffsets[Tab] = Logs.Offset;
         Tab = tab;
-        LostRunner = null;
         if (tab == DashboardTab.Runners) runnerSelection ??= overviewFocus;
         Logs.SetRunner(FocusedRunnerId);
         Logs.SetOffset(logOffsets.GetValueOrDefault(tab));

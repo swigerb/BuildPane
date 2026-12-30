@@ -66,7 +66,7 @@ internal sealed class BridgeClientSource : IDashboardSource
     {
         static bool Broken<T>(IReadOnlyList<T> items) where T : class => items.Any(item => item is null);
         static bool BrokenJob(JobExecution? job) => job is not null && Broken(job.Steps);
-        if (Broken(snapshot.Runners) || Broken(snapshot.RecentRuns) || Broken(snapshot.Alerts) || Broken(snapshot.RunnerSupport) || Broken(snapshot.UndeliveredNotices)
+        if (Broken(snapshot.Runners) || Broken(snapshot.AssignedLabels) || Broken(snapshot.RecentRuns) || Broken(snapshot.Alerts) || Broken(snapshot.RunnerSupport) || Broken(snapshot.UndeliveredNotices)
             || Broken(snapshot.Totals.Repositories) || Broken(snapshot.Totals.SlowerJobs) || Broken(snapshot.Totals.FlakyJobs) || snapshot.Host is { } host && Broken(host.Disks) || snapshot.RecentRuns.Any(BrokenJob)
             || snapshot.Runners.Any(runner => Broken(runner.Labels) || BrokenJob(runner.CurrentJob) || BrokenJob(runner.LastJob)))
             throw new InvalidDataException("The daemon sent an incomplete snapshot.");

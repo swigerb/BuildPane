@@ -129,6 +129,26 @@ public sealed class DashboardTests
         Assert.Contains("###", output);
         Assert.DoesNotContain("╭", output);
         Assert.DoesNotContain("█", output);
+        // Help lines, trends, a log and a form have symbols of their own.
+        snapshot = snapshot with { Totals = snapshot.Totals with { SlowerJobs = [new("octo/api", "CI", "test", TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(150))] } };
+        foreach (int step in Enumerable.Range(0, 7))
+        {
+            if (step < 5) view.SelectTab((DashboardTab)step);
+            if (step == 5)
+            {
+                view.SelectTab(DashboardTab.History);
+                view.JobLog.Open(snapshot.Runners[0].CurrentJob!);
+            }
+            if (step == 6)
+            {
+                view.SelectTab(DashboardTab.Builds);
+                view.Builds.Start.Open([GitHubRepository.TryParse("octo/api", out GitHubRepository? repository) ? repository : throw new InvalidOperationException()], null);
+            }
+            var ascii = new TestConsole().Width(160).Height(45).SupportsUnicode(false);
+            ascii.Write(DashboardView.Render(snapshot, view, 160, 45, Now));
+            Assert.All(ascii.Output, symbol => Assert.True(symbol < 127, $"{step}: {symbol}"));
+            Assert.All(ascii.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries), line => Assert.True(line.TrimEnd('\r').Length <= 160));
+        }
     }
 
     [Theory]

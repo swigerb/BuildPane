@@ -35,6 +35,7 @@ public sealed class LocalDashboardSourceTests
             time.Advance(TimeSpan.FromSeconds(1));
             await WaitAsync(() => source.Current.Runners.Count != 0);
             Assert.Same(first, source.Current.Host);
+            Assert.Equal(RunnerLabels.Effective([]), source.Current.AssignedLabels);
             Assert.Single(source.Current.Runners);
             Assert.False(source.Completion.IsCompleted);
             metrics.Fail = false;

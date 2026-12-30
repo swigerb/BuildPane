@@ -54,18 +54,18 @@ internal static class RunnersPane
 
     private static List<PaneLine> Details(DashboardSnapshot snapshot, DashboardViewState view, RunnerState runner, int width)
     {
+        (MachineState Machine, string Id)? other = view.Machines.Find(runner.RunnerId);
+        DashboardSnapshot source = other is var (machine, _) ? machine.Snapshot! with { CapturedAt = snapshot.CapturedAt } : snapshot;
         string version = runner.RunnerVersion is null ? "" : $"  |  v{runner.RunnerVersion}";
         string kind = runner.Ephemeral ? "  |  ephemeral" : "";
         var lines = new List<PaneLine>
         {
             PaneLine.Text(PaneContent.Shorten($" {runner.Name}  |  {runner.Target}{version}{kind}", width), Color.White, true),
-            PaneLine.Text(PaneContent.Shorten($" Labels: {string.Join(", ", RunnerLabels.Effective(runner.Labels))}", width), Color.Grey),
+            PaneLine.Text(PaneContent.Shorten($" Labels: {string.Join(", ", source.LabelsOf(runner))}", width), Color.Grey),
         };
         if (runner.Message is not null) lines.Add(PaneLine.Text(PaneContent.Shorten($" {runner.Message}", width), Color.Yellow));
         foreach (JobAlert alert in snapshot.Alerts.Where(alert => alert.RunnerId == runner.RunnerId).Take(2))
             lines.Add(PaneLine.Text(" ! " + Display.AlertText(alert.Reason, alert, Math.Max(0, width - 3)), Color.Yellow));
-        (MachineState Machine, string Id)? other = view.Machines.Find(runner.RunnerId);
-        DashboardSnapshot source = other is var (machine, _) ? machine.Snapshot! with { CapturedAt = snapshot.CapturedAt } : snapshot;
         foreach ((_, string warning) in source.SupportWarnings().Where(warning => warning.RunnerId == (other?.Id ?? runner.RunnerId)))
             lines.Add(PaneLine.Text(PaneContent.Shorten(" ! " + (other is null ? "" : $"On {other.Value.Machine.Profile.Name}: ") + warning, width), Color.Yellow));
         if (other is not null) lines.Add(PaneLine.Text(PaneContent.Shorten($" {(other.Value.Machine.Profile.ViewOnly ? "View only. " : "")}Live output: buildpane watch --machine {other.Value.Machine.Profile.Name}", width), Color.Grey));
