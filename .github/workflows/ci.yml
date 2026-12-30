@@ -33,6 +33,13 @@ jobs:
         run: dotnet build BuildPane.slnx --configuration Release --warnaserror
       - name: Test all projects
         run: dotnet test --solution BuildPane.slnx --configuration Release --no-build
+      - name: Test the processor limit with systemd
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)" BUILDPANE_TEST_SYSTEMD=1
+          for attempt in $(seq 20); do busctl --user status > /dev/null 2>&1 && break; sleep 0.5; done
+          dotnet test --project tests/BuildPane.Tests --configuration Release --no-build --filter-class BuildPane.Tests.Platform.ProcessLimiterTests
       - name: Publish and run the single-file application
         shell: pwsh
         run: |

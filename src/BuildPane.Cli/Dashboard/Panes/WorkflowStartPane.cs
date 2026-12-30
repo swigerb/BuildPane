@@ -92,7 +92,7 @@ internal static class WorkflowStartPane
                 label = "";
             }
         }
-        int top = view.ShowSummary(rows.Count, room);
+        int top = view.ShowSummary(rows.Count, room, width);
         return [.. rows.Skip(top).Take(room)];
     }
 

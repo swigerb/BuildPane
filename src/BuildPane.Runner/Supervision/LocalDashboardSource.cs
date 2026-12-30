@@ -20,11 +20,13 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly IKeepAwake? keepAwake;
     private readonly AutoCleanup? cleanup;
     private readonly IJobLogStore? jobLogs;
+    private readonly JobLimiter? limiter;
     private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DashboardSnapshot current;
     private Task? loop;
     private Task? releaseLoop;
     private Task? supportLoop;
+    private Task? limitLoop;
     internal static readonly TimeSpan SupportInterval = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan PruneInterval = TimeSpan.FromDays(1);
     private readonly CancellationTokenSource cancellation = new();
@@ -41,23 +43,23 @@ public sealed class LocalDashboardSource : IDashboardSource
     private readonly Dictionary<Guid, (string Repository, string Workflow, string Key, string Name, TimeSpan? Average)> jobAverages = [];
 
     public LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig config, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null, IJobLogStore? jobLogs = null)
-        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup, jobLogs) { }
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null, IJobLogStore? jobLogs = null, JobLimiter? limiter = null)
+        : this(fleet, metrics, history, log, config, null, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup, jobLogs, limiter) { }
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup, IJobLogStore? jobLogs)
-        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup, jobLogs) { }
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup, IJobLogStore? jobLogs, JobLimiter? limiter)
+        : this(fleet, metrics, history, log, null, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup, jobLogs, limiter) { }
 
     public static LocalDashboardSource FromConfigStore(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, IConfigStore configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null, IJobLogStore? jobLogs = null)
-        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup, jobLogs);
+        IRunnerDownloader? downloader = null, IAppPaths? paths = null, IProcessSampler? processes = null, JobProcesses? jobProcesses = null, RunnerSupportReader? support = null, IKeepAwake? keepAwake = null, AutoCleanup? cleanup = null, IJobLogStore? jobLogs = null, JobLimiter? limiter = null)
+        => new(fleet, metrics, history, log, configStore, version, time, downloader, paths, processes, jobProcesses, support, keepAwake, cleanup, jobLogs, limiter);
 
     private LocalDashboardSource(IRunnerFleet fleet, IHostMetricsProvider metrics, IRunHistoryStore history, ILogHub log, BuildPaneConfig? config, IConfigStore? configStore, string version, TimeProvider time,
-        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup, IJobLogStore? jobLogs)
+        IRunnerDownloader? downloader, IAppPaths? paths, IProcessSampler? processes, JobProcesses? jobProcesses, RunnerSupportReader? support, IKeepAwake? keepAwake, AutoCleanup? cleanup, IJobLogStore? jobLogs, JobLimiter? limiter)
     {
         this.fleet = fleet; this.metrics = metrics; this.history = history; this.log = log;
         this.config = config; this.configStore = configStore; this.time = time;
-        this.jobProcesses = jobProcesses; this.support = support; this.keepAwake = keepAwake; this.cleanup = cleanup; this.jobLogs = jobLogs;
+        this.jobProcesses = jobProcesses; this.support = support; this.keepAwake = keepAwake; this.cleanup = cleanup; this.jobLogs = jobLogs; this.limiter = limiter;
         watch = processes is null ? null : new(processes);
         if (downloader is not null && paths is not null) releaseCache = new(downloader, paths, time);
         current = new() { CapturedAt = time.GetUtcNow(), StartedAt = time.GetUtcNow(), Version = version, ProcessId = Environment.ProcessId };
@@ -91,7 +93,24 @@ public sealed class LocalDashboardSource : IDashboardSource
         if (releaseCache is not null)
             releaseLoop = Task.Run(() => releaseCache.MonitorAsync(version => UpdateSnapshot(snapshot => snapshot with { LatestRunnerVersion = version }), linked.Token,
                 error => BackgroundError("release", "Runner release monitor unavailable", error)), CancellationToken.None);
+        if (limiter is not null) limitLoop = Task.Run(() => LimitJobsAsync(limiter, settings, linked.Token), CancellationToken.None);
         if (support is not null) supportLoop = Task.Run(() => MonitorSupportAsync(support, settings, linked.Token), CancellationToken.None);
+    }
+
+    /// <summary>On its own, because the measurements of the other loop can take longer than a job needs to get to its first step.</summary>
+    private async Task LimitJobsAsync(JobLimiter limiter, BuildPaneConfig config, CancellationToken token)
+    {
+        using PeriodicTimer timer = new(JobLimiter.Interval, time);
+        try
+        {
+            do
+            {
+                try { await limiter.UpdateAsync(fleet.States, async cancel => configStore is null ? config : config = await configStore.LoadAsync(cancel), token); BackgroundRecovered("limits"); }
+                catch (Exception e) when (e is not OutOfMemoryException && !(e is OperationCanceledException && token.IsCancellationRequested)) { BackgroundError("limits", "Job limits unavailable", e); }
+            }
+            while (await timer.WaitForNextTickAsync(token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     /// <summary>GitHub is asked once a day. The short interval notices runners that were paused, updated or added.</summary>
@@ -210,6 +229,7 @@ public sealed class LocalDashboardSource : IDashboardSource
         if (loop is not null) await loop;
         if (releaseLoop is not null) await releaseLoop;
         if (supportLoop is not null) await supportLoop;
+        if (limitLoop is not null) await limitLoop;
         if (cleanup is not null) await cleanup.Completion;
         await KeepAwakeAsync(false);
         linked?.Dispose();

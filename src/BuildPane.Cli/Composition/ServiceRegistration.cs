@@ -60,6 +60,7 @@ public static class ServiceRegistration
         services.AddSingleton<BuildsAccess>();
         services.AddSingleton<StatusReader>();
         services.AddSingleton<McpTools>();
+        services.AddSingleton<IUpdateChecker, UpdateChecker>();
         services.AddSingleton<IRunnerDownloader, RunnerDownloader>();
         services.AddSingleton<RunnerSupportReader>();
         services.AddSingleton<IRunnerRegistrar, RunnerRegistrar>();
@@ -85,7 +86,9 @@ public static class ServiceRegistration
         services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
             sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>(), sp.GetRequiredService<IKeepAwake>(), sp.GetRequiredService<AutoCleanup>(), sp.GetRequiredService<IJobLogStore>()));
+            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>(), sp.GetRequiredService<IKeepAwake>(), sp.GetRequiredService<AutoCleanup>(), sp.GetRequiredService<IJobLogStore>(), sp.GetRequiredService<JobLimiter>()));
+        services.AddSingleton<IProcessLimiter, ProcessLimiter>();
+        services.AddSingleton<JobLimiter>();
         services.AddSingleton<IDesktopNotifications>(sp => new DesktopNotifications(sp.GetRequiredService<IProcessRunner>()));
         services.AddSingleton<IKeepAwake, KeepAwake>();
         services.AddSingleton<IPowerReader, PowerReader>();
@@ -107,6 +110,7 @@ public static class ServiceRegistration
         services.AddSingleton<IDoctorCheck, StartupChecks>();
         services.AddSingleton<IDoctorCheck, SocketPathChecks>();
         services.AddSingleton<IDoctorCheck, NotificationChecks>();
+        services.AddSingleton<IDoctorCheck, JobLimitChecks>();
         services.AddSingleton<IDoctorCheck, LogChecks>();
         return services;
     }

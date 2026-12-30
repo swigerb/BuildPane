@@ -39,6 +39,53 @@ public sealed partial class CommandTests
         Assert.Equal(DashboardCommandKind.ResumeRunner, setup.Bridge.Source.Command!.Kind);
     }
 
+    private static Setup Mixed()
+    {
+        var setup = new Setup();
+        RunnerProfile first = setup.Config.Configuration.Runners[0];
+        setup.Config.Configuration = setup.Config.Configuration with { Runners = [first with { Id = "a" }, first with { Id = "b" }, first with { Id = "c", Paused = true }, first with { Id = "off", Enabled = false }] };
+        setup.Bridge.Source.Current = setup.Bridge.Source.Current with { Runners = [new() { RunnerId = "b", Name = "b", Target = "owner/repo", Status = RunnerStatus.Busy, ChangedAt = DateTimeOffset.UtcNow,
+            CurrentJob = new() { Id = Guid.NewGuid(), RunnerId = "b", JobName = "build", StartedAt = DateTimeOffset.UtcNow } }] };
+        return setup;
+    }
+
+    [Fact]
+    public async Task All_runners_are_paused_except_for_one_that_is_named()
+    {
+        using Setup setup = Mixed();
+        setup.Bridge.Source.Answer = command => command.RunnerId == "a" ? new(false, "No luck.") : new(true);
+        Assert.Equal(1, (await setup.Tester.RunAsync(["runner", "pause", "--all", "--yes"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Equal([new(DashboardCommandKind.PauseRunner, "a"), new(DashboardCommandKind.PauseRunner, "b")], setup.Bridge.Source.Commands);
+        Assert.Equal([true, true, true, false], setup.Config.Configuration.Runners.Select(runner => runner.Paused));
+        Assert.Contains("Paused 1 of 2 runners.", setup.Console.Output);
+        Assert.Contains("a: No luck.", setup.Errors.ToString());
+    }
+
+    [Fact]
+    public async Task All_runners_are_resumed_with_json_and_without_a_daemon()
+    {
+        using Setup setup = Mixed();
+        setup.Bridge.Connected = false;
+        JsonElement result = await JsonAsync(setup, 0, "runner", "resume", "--all", "--yes", "--json");
+        JsonElement only = Assert.Single(result.GetProperty("runners").EnumerateArray());
+        Assert.Equal(("c", "resumed"), (only.GetProperty("runner").GetString(), only.GetProperty("status").GetString()));
+        Assert.All(setup.Config.Configuration.Runners, runner => Assert.False(runner.Paused));
+        Assert.Empty((await JsonAsync(setup, 0, "runner", "resume", "--all", "--json")).GetProperty("runners").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Pausing_all_asks_with_the_numbers_and_needs_a_clear_target()
+    {
+        using Setup setup = Mixed();
+        Assert.Equal(1, (await setup.Tester.RunAsync(["runner", "pause", "--all"], TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("Pass --yes to answer: Pause 2 runners? 1 job will finish first.", setup.Errors.ToString());
+        foreach (string[] arguments in new string[][] { ["runner", "pause"], ["runner", "pause", "a", "--all"] })
+            Assert.Equal(1, (await setup.Tester.RunAsync(arguments, TestContext.Current.CancellationToken)).ExitCode);
+        Assert.Contains("Pass the ID of a runner, or --all.", setup.Errors.ToString());
+        Assert.Empty(setup.Bridge.Source.Commands);
+        Assert.Equal(1, setup.Config.Configuration.Runners.Count(runner => runner.Paused));
+    }
+
     [Theory]
     [InlineData("yes", 0, true)]
     [InlineData("leaving", 0, true)]
@@ -699,6 +746,20 @@ public sealed partial class CommandTests
     }
 
     [Fact]
+    public async Task Stats_lists_slower_and_flaky_jobs()
+    {
+        using var setup = new Setup();
+        setup.Console.Width(160);
+        setup.History.Summary = new() { TotalRuns = 40, SlowerJobs = [new("octo/api", "CI", "test", TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(150))],
+            FlakyJobs = [new("octo/web", "CI", "e2e [red]", 2, 9, DateTimeOffset.UtcNow) { LastFailedRunId = 4711 }] };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        foreach (string text in new[] { "01:40", "02:30", "+50%", "e2e [red]", "2 of 9", "4711" }) Assert.Contains(text, setup.Console.Output);
+        JsonElement json = await JsonAsync(setup, 0, "stats", "--json");
+        Assert.Equal("test", json.GetProperty("slowerJobs")[0].GetProperty("job").GetString());
+        Assert.Equal(2, json.GetProperty("flakyJobs")[0].GetProperty("flakyCommits").GetInt32());
+    }
+
+    [Fact]
     public async Task Stats_shows_run_counts_and_rates_without_repository_metadata()
     {
         using var setup = new Setup();
@@ -1152,7 +1213,9 @@ public sealed partial class CommandTests
         public async IAsyncEnumerable<LogEntry> ReadLogsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
         { await foreach (var entry in logs.Reader.ReadAllAsync(cancellationToken)) yield return entry; }
         public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default)
-        { Command = command; return Task.FromResult(Result); }
+        { Command = command; Commands.Add(command); return Task.FromResult(Answer?.Invoke(command) ?? Result); }
+        internal List<DashboardCommand> Commands { get; } = [];
+        internal Func<DashboardCommand, DashboardCommandResult>? Answer { get; set; }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 

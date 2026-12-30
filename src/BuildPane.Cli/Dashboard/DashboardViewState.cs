@@ -23,6 +23,9 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     /// <summary>Covers the details of the selected run.</summary>
     public JobLogViewState JobLog { get; } = new();
 
+    /// <summary>A newer BuildPane, once one was found.</summary>
+    public Core.Models.ReleaseVersion? Update { get; set; }
+
     /// <summary>The full log that takes the place of the tab, if one is open there.</summary>
     public JobLogViewState? ShownLog => (HistoryOpen ? JobLog : Tab == DashboardTab.Builds && Processes.Target is null ? Builds.Log : null) is { Title: not null } log ? log : null;
     public int HistoryIndex { get; private set; }
@@ -79,6 +82,21 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         cancelQuestion = $"Cancel this job? [Y] Yes  [N] No: {job.JobName} on {runner.Name}";
     }
     public void ClearCancel() { CancelRequest = null; cancelQuestion = null; }
+    /// <summary>The runners that a pending question would pause, and those that it would resume.</summary>
+    public (IReadOnlyList<string> Pause, IReadOnlyList<string> Resume)? AllRequest { get; private set; }
+    public void AskAll(IReadOnlyList<RunnerState> runners)
+    {
+        RunnerState[] resume = [.. runners.Where(UserPaused)], pause = [.. runners.Where(runner => !UserPaused(runner))];
+        int jobs = pause.Count(runner => runner.CurrentJob is { CompletedAt: null });
+        AllRequest = ([.. pause.Select(runner => runner.RunnerId)], [.. resume.Select(runner => runner.RunnerId)]);
+        allQuestion = "All runners?" + (pause.Length == 0 ? "" : $" [P] Pause {pause.Length}" + (jobs == 0 ? "" : $", {Panes.Display.Count(jobs, "job")} will finish first"))
+            + (resume.Length == 0 ? "" : $" [R] Resume {resume.Length}") + " [N] No";
+    }
+    public void ClearAll() { AllRequest = null; allQuestion = null; }
+    private string? allQuestion;
+    /// <summary>A runner on hold comes back by itself, so it can still be paused.</summary>
+    internal static bool UserPaused(RunnerState runner) => runner.Hold is null && runner.Status is RunnerStatus.Paused or RunnerStatus.Draining;
+
     /// <summary>Withdraws the question when its job ends, so that a late answer cannot hit the next job.</summary>
     /// <returns>True when it was withdrawn just now.</returns>
     public bool SyncCancel(DashboardSnapshot snapshot)
@@ -99,7 +117,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         if (runner?.RunnerId == target.RunnerId) SetNotice("That job has already finished.");
         return true;
     }
-    public string? VisibleNotice => cancelQuestion ?? Notice ?? PersistentNotice;
+    public string? VisibleNotice => cancelQuestion ?? allQuestion ?? Notice ?? PersistentNotice;
     public void StampNotice(DateTimeOffset now) { if (noticeStarted is not null && noticeUntil is null) noticeUntil = now.AddSeconds(5); }
 
     public void TogglePause()

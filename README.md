@@ -61,7 +61,7 @@ Next to the overview above and [History](#history-and-stats), the dashboard has 
 | `buildpane runner discover` | Find repositories whose workflows use self-hosted runners, and add runners for them | Yes |
 | `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | Yes |
 | `buildpane runner import <folder>` | Take over a runner that is already installed and registered | No |
-| `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | Yes |
+| `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it; `--all` instead of a runner does it for every one and asks first, or pass `--yes` | Yes |
 | `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | Yes |
 | `buildpane runner list` | List configured runners | Yes |
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
@@ -77,6 +77,7 @@ Next to the overview above and [History](#history-and-stats), the dashboard has 
 | `buildpane mcp` | Serve AI assistants through the Model Context Protocol; see [AI assistants](#ai-assistants) | No |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |
+| `buildpane version` | Show the version; `--check` asks GitHub whether there is a [newer one](#new-versions) | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard, for example with a screen reader. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; errors and other messages go to stderr as JSON, one object per line. `--no-input` makes any command fail instead of asking. [Command line for scripts](https://github.com/swigerb/BuildPane/blob/main/docs/cli.md) lists exit codes, error codes and what each command changes, and `buildpane --skill` prints a guide for AI agents.
@@ -89,7 +90,7 @@ BuildPane can notify you about jobs. All of it is off initially; turn it on unde
 { "notifications": { "onFailure": true, "onComplete": false, "onAlert": true, "onLowDisk": true } }
 ```
 
-`onFailure` is for jobs that failed or ended without a clear result, for example because the runner crashed, `onComplete` for every finished job `onAlert` for the [job alerts](#job-alerts) below, and `onLowDisk` when less than `settings.lowDiskThresholdGigabytes` (10) is free on a disk with a work folder. That one comes again only after the space was fine for half an hour. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it cannot show them, for example because Windows notifications are turned off, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
+`onFailure` is for jobs that failed or ended without a clear result, for example because the runner crashed, `onComplete` for every finished job, `onAlert` for the [job alerts](#job-alerts) below, and `onLowDisk` when less than `settings.lowDiskThresholdGigabytes` (10) is free on a disk with a work folder. That one comes again only after the space was fine for half an hour. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it cannot show them, for example because Windows notifications are turned off, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
 
 `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
@@ -123,6 +124,18 @@ BuildPane points out jobs that may need you, in the header, the runner lists, `b
 While a job runs, BuildPane keeps the computer from going to sleep by itself. The screen can still turn off, and closing the lid or choosing Sleep works as always. `"keepAwake": false` under `settings` turns this off without a restart.
 
 Windows ends such requests about 5 minutes after the sleep timeout on laptops with Modern Standby that run on battery. On Linux this needs systemd, and a desktop with its own sleep timer may not follow it.
+
+### Lower priority and processor limit
+
+Jobs can use the whole computer. To keep it usable for other work meanwhile, set `jobs` under `settings`, or on one runner under `runners`, whose values then come first:
+
+```json
+{ "settings": { "jobs": { "priority": "low", "cpuPercent": 50 } } }
+```
+
+`priority` is `normal`, `low`, where other programs come first, or `lowest`. `cpuPercent` is the share of all processors together that a job may use at most. A change applies to the next job. Every program that a job starts follows both, but not containers, WSL or services, which run elsewhere. The part of the runner that talks to GitHub keeps its normal priority.
+
+A limit needs Windows, or Linux with systemd; there, `low` also counts against programs of other sessions. macOS can only lower the priority. When a limit could not be applied, the output of the job says so. `buildpane doctor` tells beforehand when the system has none.
 
 ### Quiet hours and battery
 
@@ -170,7 +183,7 @@ GitHub gives jobs to a runner version only until 63 days after a newer version c
 
 ### Dashboard keys
 
-In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `L` for the full log, `Esc` to return, and `X` to confirm rerunning failed jobs.
+In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `A` pauses or resumes all of them after asking, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `L` for the full log, `Esc` to return, and `X` to confirm rerunning failed jobs.
 
 Canceling one job stops it the way a runner shutdown does, because GitHub can only cancel whole runs. GitHub may show the job as failed, and its `if: always()` steps may not run. To cancel a whole run cleanly, use `C` on the Builds tab or cancel it on GitHub.
 
@@ -204,6 +217,14 @@ The dashboard and the charts of `buildpane stats` follow `settings.theme` in `co
 | `colorblind` | Blue for success and orange for failure instead of green and red, for the background that the terminal reports |
 
 Every status also has a sign or a word, so nothing depends on color. Set the environment variable `NO_COLOR` to turn colors off. A changed theme applies the next time you open the dashboard.
+
+### New versions
+
+An open dashboard asks GitHub at most once a day whether there is a newer BuildPane. It then says so for a few seconds with the way to upgrade, which depends on how you installed it, and a wide terminal keeps the new version in the first line. Prereleases are only mentioned if you use one. The request names neither you nor your version, and nothing happens without a connection. `buildpane version --check` asks at once. To turn the daily check off:
+
+```json
+{ "settings": { "checkForUpdates": false } }
+```
 
 ### Several runners at once
 
@@ -286,5 +307,7 @@ Existing job hooks still run and their nonzero exit codes block jobs by default.
 ## History and stats
 
 Press `H` in the dashboard to open the History tab, with recent runs and repository statistics. The header shows wall-clock runtime and estimated minutes and US dollars saved. `buildpane stats` separates runtime, rounded billable minutes and Linux-equivalent minutes saved overall and per repository; `--json` preserves those fields and includes the configured multipliers (`minuteMultipliers` is `null` when configuration cannot be read). Statistics remain available when configuration is invalid. The defaults are Linux 1x, Windows 2x and macOS 10x, configurable under `settings.minuteMultipliers`. Dollars use GitHub's prices for standard runners as of 2026-12-25; change them under `settings.minutePrices` with `linux`, `linuxArm`, `windows`, `windowsArm` and `macOS`, in dollars per minute, and restart the daemon. Each run keeps the amount calculated when it ran, and older runs without one are counted separately. These are estimates before the usage your plan includes; GitHub's published prices give slightly different ratios, and public or skipped jobs count as zero. Visibility is refreshed after five minutes; if a lookup fails, BuildPane retries it and keeps unknown visibility counted as private unless a later lookup confirms it is public.
+
+`buildpane stats` also lists jobs that got slower and jobs that are flaky, and the History tab shows the worst of each. A job got slower when the typical time of its last 5 successful runs is at least a quarter and 30 seconds above that of up to 20 runs before them, and more than its usual ups and downs. A job is flaky when it both failed and succeeded on the same commit within 30 days, in a rerun or in separate runs. Jobs with fewer than 10 successful runs, or 5 runs for flakiness, are left out. Workflows started by `pull_request_target` or `workflow_run` always run on the commit of the default branch, so theirs can look flaky when the pull requests differ. Only jobs of your own runners count, because BuildPane has no history of the others. With `--json` they are `slowerJobs` and `flakyJobs`.
 
 ![BuildPane history and statistics view](https://raw.githubusercontent.com/swigerb/BuildPane/main/docs/images/dashboard-history.svg)

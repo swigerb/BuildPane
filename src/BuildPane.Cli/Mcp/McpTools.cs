@@ -61,7 +61,7 @@ public sealed class McpTools(IConfigStore config, IRunnerBridge bridge, IRunHist
             "Read or search the whole log of a finished job that ran on this computer. Without a search text or a first line it returns the end of the log. Start with get_failure_details, which is much shorter." + Untrusted);
         yield return Read(ListBuildsAsync, "list_builds", "List builds",
             "List the workflow runs of the repositories on the Builds tab, on any runner, as GitHub reports them: unfinished runs first, then the newest. Uses the GitHub CLI." + Untrusted, openWorld: true);
-        yield return Read(GetStatisticsAsync, "get_statistics", "Get statistics", "Summarize the run history: results, durations and estimated minutes saved, in total and for each repository." + Untrusted);
+        yield return Read(GetStatisticsAsync, "get_statistics", "Get statistics", "Summarize the run history: results, durations and estimated minutes saved, in total and for each repository, and which jobs got slower or are flaky." + Untrusted);
     }
 
     private IEnumerable<McpServerTool> ActionTools()

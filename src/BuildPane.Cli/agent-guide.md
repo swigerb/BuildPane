@@ -27,8 +27,9 @@ buildpane history <run-id> --json    # one run with its steps and their usual ti
 buildpane logs --last-failed --json  # failing step and log excerpt
 buildpane logs <run-id> --search error --json  # matching lines of the full logs; --full for everything
 buildpane workflow list --repository <owner/repo> --json  # workflows that can be started by hand, with their inputs
-buildpane stats --json
+buildpane stats --json               # totals, slowerJobs and flakyJobs
 buildpane doctor --json              # what is wrong with the setup
+buildpane version --check --json     # is there a newer BuildPane, and how to upgrade
 buildpane runner discover --json     # repositories that want a self-hosted runner
 ```
 
@@ -38,7 +39,7 @@ buildpane runner discover --json     # repositories that want a self-hosted runn
 buildpane start --json                        # start the daemon in the background
 buildpane runner add --repo <owner/repo> --json --no-input
 buildpane runner pause <runner> --json        # finishes the current job first
-buildpane runner resume <runner> --json
+buildpane runner resume <runner> --json       # or --all --yes instead of <runner>, for both
 buildpane rerun <run-id> --json               # failed jobs only
 buildpane clean --dry-run --json              # then again without --dry-run
 ```

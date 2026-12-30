@@ -41,6 +41,18 @@ public sealed class StatsCommand(CommandOutput outputService, IRunHistoryStore h
                 chart.AddItem($"Other ({Rate(summary.Other, summary.TotalRuns)})", summary.Other, Color.Grey);
                 Output.Console.Write(palette.Apply(chart));
             }
+            if (summary.SlowerJobs.Count > 0)
+            {
+                Output.Line("Slower than before (typical time of the last 5 successful runs and of up to 20 before them):");
+                Output.Table(["Repository", "Workflow", "Job", "Before", "Now", "Change"], summary.SlowerJobs.Select(job =>
+                    new string?[] { job.Repository, job.Workflow, job.Job, Display.Duration(job.Before), Display.Duration(job.Now), Display.Change(job) }));
+            }
+            if (summary.FlakyJobs.Count > 0)
+            {
+                Output.Line("Flaky (failed and succeeded on the same commit in the last 30 days):");
+                Output.Table(["Repository", "Workflow", "Job", "Flaky commits", "Last failed run"], summary.FlakyJobs.Select(job =>
+                    new string?[] { job.Repository, job.Workflow, job.Job, $"{job.FlakyCommits} of {job.Commits}", job.LastFailedRunId?.ToString(System.Globalization.CultureInfo.InvariantCulture) }));
+            }
             if (summary.Repositories.Count > 0)
             {
                 Output.Table(["Repository", "Runs", "Succeeded", "Failed", "Average"], summary.Repositories.Select(repository =>

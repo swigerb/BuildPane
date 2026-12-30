@@ -307,6 +307,14 @@ public sealed class DashboardTests
         Assert.Contains("3/4 passed", output);
         Assert.Contains("01:01", output);
         if (width == 160) Assert.Contains("public and skipped jobs count as 0", output);
+        if (height >= 24)
+        {
+            SlowerJob slower = new("octo/api", "CI", "test", TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(150));
+            string trends = Frame(snapshot with { Totals = snapshot.Totals with { SlowerJobs = [slower, slower], FlakyJobs = [new("octo/web", "CI", "e2e", 1, 9, Now)] } }, view, width, height);
+            Assert.Contains("Slower: octo/api test 01:40 → 02:30", trends);
+            Assert.Contains("+1 in 'stats'", trends);
+            Assert.Contains("Flaky: octo/web e2e on 1 of 9 commits", trends);
+        }
         view.MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m };
         output = Frame(snapshot, view, width, height);
         Assert.Contains("Linux 1.5x", output);
@@ -802,6 +810,37 @@ public sealed class DashboardTests
             Assert.Contains("1 draining", lines[1]);
             Assert.Contains("1 paused", lines[1]);
         }
+    }
+
+    [Fact]
+    public void A_asks_what_to_do_with_all_runners()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState busy = snapshot.Runners[0];
+        snapshot = snapshot with { Runners = [busy, busy with { RunnerId = "held", Status = RunnerStatus.Paused, CurrentJob = null, Hold = new("on battery") }, busy with { RunnerId = "paused", Status = RunnerStatus.Paused, CurrentJob = null }] };
+        var view = new DashboardViewState { Mode = DashboardMode.Attached };
+        HotkeyController Press(params char[] keys) { var hotkeys = new HotkeyController(new FakeKeys(keys)); Assert.Empty(hotkeys.Poll(snapshot, view)); return hotkeys; }
+
+        Assert.Empty(Press('a').AllRequests);
+        Assert.Contains("All runners? [P] Pause 2, 1 job will finish first [R] Resume 1 [N] No", Frame(snapshot, view, 80, 24));
+        Assert.Empty(Press('n').AllRequests);
+        Assert.Null(view.AllRequest);
+        (bool pause, IReadOnlyList<string> runners) = Assert.Single(Press('a', 'p').AllRequests);
+        Assert.True(pause);
+        Assert.Equal(["first", "held"], runners);
+        (pause, runners) = Assert.Single(Press('a', 'r').AllRequests);
+        Assert.False(pause);
+        Assert.Equal(["paused"], runners);
+        // Another key withdraws the question and then does its own work.
+        Assert.Empty(Press('a', '?').AllRequests);
+        Assert.True(view.HelpOpen);
+        Assert.Null(view.AllRequest);
+        snapshot = snapshot with { Runners = [busy] };
+        Press('a');
+        Assert.DoesNotContain("Resume", view.VisibleNotice);
+        snapshot = snapshot with { Runners = [] };
+        Press('n', 'a');
+        Assert.Null(view.AllRequest);
     }
 
     [Fact]
