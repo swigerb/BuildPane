@@ -25,8 +25,12 @@ public sealed class UpdateChecker(HttpClient http, IAppPaths paths, IConfigStore
                 // Written first, so that a failure is not repeated by every dashboard that opens.
                 known = new(now, known?.Stable, known?.Newest);
                 if (!await WriteAsync(known, cancellationToken)) return Newer(current, known);
-                known = await AskAsync(cancellationToken);
-                await WriteAsync(known, cancellationToken);
+                try
+                {
+                    known = await AskAsync(cancellationToken);
+                    await WriteAsync(known, cancellationToken);
+                }
+                catch (Exception error) when (error is not OutOfMemoryException && !(error is OperationCanceledException && cancellationToken.IsCancellationRequested)) { }
             }
             return Newer(current, known);
         }

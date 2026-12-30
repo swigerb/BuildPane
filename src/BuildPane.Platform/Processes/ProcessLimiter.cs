@@ -89,26 +89,33 @@ public sealed class ProcessLimiter(IProcessRunner processes) : IProcessLimiter, 
         {
             if (Group(tree[0].Id) is not { } before) return null;
             scope = ("buildpane-job-" + job.ToString("N") + ".scope", before);
-            if (await CallAsync(ScopeArguments(scope.Unit, tree[0].Id, limits, Environment.ProcessorCount), cancellationToken) is { } refused) return "systemd refused the limit: " + refused;
+            if (await CallAsync(ScopeArguments(scope.Unit, tree[0].Id, limits, Environment.ProcessorCount, Service(before, Environment.UserName == "root")), cancellationToken) is { } refused) return "systemd refused the limit: " + refused;
             lock (gate) scopes[job] = scope;
+            // systemd answers before it has moved the process, and until then it takes no others.
+            for (int attempt = 0; Group(tree[0].Id) is { } now && !now.EndsWith("/" + scope.Unit, StringComparison.Ordinal); attempt++)
+            {
+                if (attempt == 40) return "systemd did not apply the limit.";
+                await Task.Delay(50, cancellationToken);
+            }
         }
         // Moving the first process does not move those that it had already started. One that is elsewhere by now is there on purpose.
         string[] left = [.. tree.Skip(1).Where(process => Group(process.Id) == scope.Before).Select(process => process.Id.ToString(CultureInfo.InvariantCulture))];
-        if (left.Length > 0) await CallAsync(["AttachProcessesToUnit", "ssau", scope.Unit, "", left.Length.ToString(CultureInfo.InvariantCulture), .. left], cancellationToken);
-        if (known) return null;
-        // systemd answers before it has moved the process, and it does not say when it may not limit processor time.
-        for (int attempt = 0; attempt < 20; attempt++)
-        {
-            if (Group(tree[0].Id) is not { } now) return null;
-            if (now.EndsWith("/" + scope.Unit, StringComparison.Ordinal))
-                return File.Exists($"/sys/fs/cgroup{now}/cpu.max") ? null : "systemd does not let your account limit processor time. Add Delegate=cpu to user@.service.";
-            await Task.Delay(50, cancellationToken);
-        }
-        return "systemd did not apply the limit.";
+        if (left.Length > 0 && await CallAsync(["AttachProcessesToUnit", "ssau", scope.Unit, "", left.Length.ToString(CultureInfo.InvariantCulture), .. left], cancellationToken) is { } kept
+            && left.Any(id => Group(int.Parse(id, CultureInfo.InvariantCulture)) == scope.Before)) return "a program that had already started is not limited: " + kept;
+        // systemd does not say when it may not limit processor time.
+        return !limits.HasCpuLimit || Group(tree[0].Id) is not { } group || File.Exists($"/sys/fs/cgroup{group}/cpu.max") ? null
+            : "systemd does not let your account limit processor time. Add Delegate=cpu to user@.service.";
+    }
+
+    /// <summary>The service that a control group belongs to, when the systemd that is asked for the scope runs it.</summary>
+    internal static string? Service(string group, bool system)
+    {
+        string name = group[(group.LastIndexOf('/') + 1)..];
+        return name.EndsWith(".service", StringComparison.Ordinal) && !name.StartsWith("user@", StringComparison.Ordinal) && group.Contains("/user@", StringComparison.Ordinal) != system ? name : null;
     }
 
     /// <summary>Starts a scope around a process that already runs, which no command of systemd's does.</summary>
-    internal static string[] ScopeArguments(string unit, int process, JobLimitSettings limits, int processors)
+    internal static string[] ScopeArguments(string unit, int process, JobLimitSettings limits, int processors, string? service = null)
     {
         List<string> properties = ["PIDs", "au", "1", process.ToString(CultureInfo.InvariantCulture), "Description", "s", "BuildPane job", "CollectMode", "s", "inactive-or-failed"];
         int count = 3;
@@ -123,6 +130,13 @@ public sealed class ProcessLimiter(IProcessRunner processes) : IProcessLimiter, 
             count++;
             // 100 is what every other group has.
             properties.AddRange(["CPUWeight", "t", limits.Priority == JobPriority.Lowest ? "1" : "20"]);
+        }
+        if (service is not null)
+        {
+            count += 2;
+            // The job must not outlive BuildPane after a crash, as systemd then starts it again. The order is for the
+            // other case: when the service is asked to stop, it waits for the job, and the scope goes after it.
+            properties.AddRange(["BindsTo", "as", "1", service, "Before", "as", "1", service]);
         }
         return ["StartTransientUnit", "ssa(sv)a(sa(sv))", unit, "fail", count.ToString(CultureInfo.InvariantCulture), .. properties, "0"];
     }
@@ -175,6 +189,7 @@ public sealed class ProcessLimiter(IProcessRunner processes) : IProcessLimiter, 
             {
                 using Process process = Process.GetProcessById(tree[index].Id);
                 // An open handle keeps the id from being used again, and the time tells whether that happened before.
+                _ = process.SafeHandle;
                 if (process.StartTime.ToFileTimeUtc() != tree[index].Started) continue;
                 if (handle is not null && !(IsProcessInJob(process.SafeHandle, handle, out bool inside) && inside) && !AssignProcessToJobObject(handle, process.SafeHandle) && index == 0)
                     problem = "Windows refused the processor limit: " + new Win32Exception(Marshal.GetLastPInvokeError()).Message;

@@ -115,6 +115,54 @@ public sealed class ProcessLimiterTests
         finally { shell.Kill(true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Job_ends_with_a_service_that_crashes_and_a_stop_waits_for_it(bool crash)
+    {
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("BUILDPANE_TEST_SYSTEMD") is null, "Needs a session of systemd, which CI provides.");
+        var processes = new ProcessRunner();
+        string unit = "buildpane-test-" + Guid.NewGuid().ToString("N") + ".service", stopped = Path.GetTempFileName();
+        async Task<string> RunAsync(string program, params string[] arguments)
+        {
+            ProcessResult result = await processes.RunAsync(new(program, arguments), TimeSpan.FromSeconds(20), Token);
+            Assert.True(result.ExitCode == 0, result.StandardError);
+            return result.StandardOutput.Trim();
+        }
+        // Like the service of BuildPane: asked to stop, it waits for its job.
+        await RunAsync("systemd-run", "--user", "--unit", unit, "-p", "KillMode=mixed", "-p", "Restart=on-failure", "-p", "RestartSec=30", "sh", "-c",
+            $"sleep 300 & job=$!; trap 'sleep 2; kill -0 $job && echo waited > {stopped}; kill $job; exit 0' TERM; wait");
+        try
+        {
+            int main = int.Parse(await RunAsync("systemctl", "--user", "show", unit, "-p", "MainPID", "--value"), CultureInfo.InvariantCulture);
+            await TreeAsync(main, 2);
+            ProcessUsage job = new ProcessSampler().Sample()!.Single(process => process.ParentId == main);
+            using var limiter = new ProcessLimiter(processes);
+            Assert.Null(await limiter.LimitAsync(Guid.NewGuid(), [job], new() { CpuPercent = 50 }, Token));
+            Assert.Contains("buildpane-job-", File.ReadAllText($"/proc/{job.Id}/cgroup"));
+            if (crash) await RunAsync("kill", "-9", main.ToString(CultureInfo.InvariantCulture));
+            else await RunAsync("systemctl", "--user", "stop", unit);
+            for (int attempt = 0; attempt < 100 && File.Exists($"/proc/{job.Id}/cgroup"); attempt++) await Task.Delay(100, Token);
+            Assert.False(File.Exists($"/proc/{job.Id}/cgroup"));
+            Assert.Equal(crash ? "" : "waited", File.ReadAllText(stopped).Trim());
+        }
+        finally
+        {
+            await processes.RunAsync(new("systemctl", ["--user", "stop", unit]), TimeSpan.FromSeconds(20), Token);
+            File.Delete(stopped);
+        }
+    }
+
+    [Theory]
+    [InlineData("/user.slice/user-1000.slice/user@1000.service/app.slice/buildpane.service", false, "buildpane.service")]
+    [InlineData("/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope", false, null)]
+    [InlineData("/user.slice/user-1000.slice/user@1000.service", false, null)]
+    [InlineData("/system.slice/agent.service", false, null)]
+    [InlineData("/system.slice/agent.service", true, "agent.service")]
+    [InlineData("/", true, null)]
+    public void Scope_is_bound_only_to_a_service_of_the_same_systemd(string group, bool system, string? service) =>
+        Assert.Equal(service, ProcessLimiter.Service(group, system));
+
     [Fact]
     public void Scope_gets_the_share_of_all_processors()
     {
@@ -122,6 +170,8 @@ public sealed class ProcessLimiterTests
             string.Join(' ', ProcessLimiter.ScopeArguments("x.scope", 42, new() { CpuPercent = 25, Priority = JobPriority.Lowest }, 8)));
         Assert.Equal("StartTransientUnit ssa(sv)a(sa(sv)) x.scope fail 4 PIDs au 1 42 Description s BuildPane job CollectMode s inactive-or-failed CPUWeight t 20 0",
             string.Join(' ', ProcessLimiter.ScopeArguments("x.scope", 42, new() { CpuPercent = 100, Priority = JobPriority.Low }, 8)));
+        Assert.EndsWith(" 6 PIDs au 1 42 Description s BuildPane job CollectMode s inactive-or-failed CPUWeight t 20 BindsTo as 1 b.service Before as 1 b.service 0",
+            string.Join(' ', ProcessLimiter.ScopeArguments("x.scope", 42, new() { Priority = JobPriority.Low }, 8, "b.service")));
     }
 
     [Fact]

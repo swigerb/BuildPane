@@ -57,7 +57,7 @@ public sealed class UpdateCheckerTests : IDisposable
         gitHub.Status = HttpStatusCode.ServiceUnavailable;
         time.Advance(TimeSpan.FromDays(1));
         // What is known stays known.
-        Assert.Null(await Checker().FindAsync("0.2.0", Token));
+        Assert.NotNull(await Checker().FindAsync("0.2.0", Token));
         Assert.NotNull(await Checker().FindAsync("0.2.0", Token));
         Assert.Equal(2, gitHub.Requests);
         // After an upgrade the last answer is compared again.

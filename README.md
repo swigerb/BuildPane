@@ -135,7 +135,7 @@ Jobs can use the whole computer. To keep it usable for other work meanwhile, set
 
 `priority` is `normal`, `low`, where other programs come first, or `lowest`. `cpuPercent` is the share of all processors together that a job may use at most. A change applies to the next job. Every program that a job starts follows both, but not containers, WSL or services, which run elsewhere. The part of the runner that talks to GitHub keeps its normal priority.
 
-A limit needs Windows, or Linux with systemd; there, `low` also counts against programs of other sessions. macOS can only lower the priority. When a limit is not possible, the output of the job says so, and so does `buildpane doctor`.
+A limit needs Windows, or Linux with systemd; there, `low` also counts against programs of other sessions. macOS can only lower the priority. When a limit could not be applied, the output of the job says so. `buildpane doctor` tells beforehand when the system has none.
 
 ### Quiet hours and battery
 

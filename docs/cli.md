@@ -36,7 +36,7 @@ Messages are for people and can change. Codes keep their meaning:
 | `invalid_configuration` | `config.json` cannot be read or is not valid |
 | `github` | `gh` is missing or signed out, or GitHub refused or did not answer |
 | `daemon` | The daemon cannot be reached or refused the command |
-| `partial` | Some of several runners were added; standard output says which |
+| `partial` | Some of several runners were added, paused or resumed; standard output says which |
 | `canceled` | Canceled with Ctrl+C or a signal |
 | `unexpected` | A fault in BuildPane or the system |
 
@@ -58,8 +58,8 @@ Messages are for people and can change. Codes keep their meaning:
 | `runner list` | Yes | Nothing |
 | `runner remove` | Yes | Unregisters a runner and deletes its folder if BuildPane created it |
 | `runner update` | Yes | Replaces the runner's program files |
-| `runner pause` | Yes | Stops the runner after its job, until resumed |
-| `runner resume` | Yes | Starts a paused runner |
+| `runner pause` | Yes | Stops the runner, or with `--all` every one, after its job, until resumed |
+| `runner resume` | Yes | Starts a paused runner, or with `--all` every one |
 | `runner cancel` | Yes | Cancels the runner's job |
 | `clean` | Yes | Deletes old work folders and logs; `--dry-run` only lists them |
 | `builds` | Yes | Nothing |

@@ -16,6 +16,10 @@ internal sealed class BridgeClientSource : IDashboardSource
     private readonly Channel<LogEntry> logs = Channel.CreateUnbounded<LogEntry>(new UnboundedChannelOptions { SingleReader = true });
     private readonly ConcurrentDictionary<int, TaskCompletionSource<DashboardCommandResult>> commands = new();
     private readonly SemaphoreSlim writer = new(1, 1);
+
+    /// <summary>The daemon closes a connection that sends more than 10 commands in a second. Two are left for stopping it.</summary>
+    private readonly SemaphoreSlim rate = new(8, 8);
+    private static readonly TimeSpan RateWindow = TimeSpan.FromSeconds(1.2);
     private readonly int daemonRevision;
     private int nextId;
 
@@ -86,6 +90,8 @@ internal sealed class BridgeClientSource : IDashboardSource
             return new DashboardCommandResult(false, "The running daemon is too old to cancel one job. Restart the daemon and try again.");
         if (command.Kind is DashboardCommandKind.ListProcesses or DashboardCommandKind.EndProcess && daemonRevision < BridgeProtocol.ProcessRevision)
             return new DashboardCommandResult(false, "The running daemon is too old to show processes. Restart the daemon and try again.");
+        bool paced = command.Kind != DashboardCommandKind.Shutdown;
+        if (paced) await rate.WaitAsync(cancellationToken);
         int id = Interlocked.Increment(ref nextId);
         var result = new TaskCompletionSource<DashboardCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         commands[id] = result;
@@ -103,7 +109,18 @@ internal sealed class BridgeClientSource : IDashboardSource
         {
             return new DashboardCommandResult(false, "The daemon connection was lost.");
         }
-        finally { commands.TryRemove(id, out _); }
+        finally
+        {
+            commands.TryRemove(id, out _);
+            // Counted from the answer, because the daemon reads the next command only then, however long ago it was sent.
+            if (paced) _ = ReleaseAsync();
+        }
+    }
+
+    private async Task ReleaseAsync()
+    {
+        await Task.Delay(RateWindow, time);
+        rate.Release();
     }
 
     private async Task ReadAsync()

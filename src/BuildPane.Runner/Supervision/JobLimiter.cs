@@ -44,7 +44,7 @@ public sealed class JobLimiter(IProcessSampler processes, IProcessLimiter limite
             done[job] = done.GetValueOrDefault(job) + 1;
             string? problem;
             try { problem = await limiter.LimitAsync(job, below, limits, cancellationToken); }
-            catch (Exception error) when (error is not OutOfMemoryException and not OperationCanceledException) { problem = error.Message; }
+            catch (Exception error) when (error is not OutOfMemoryException && !(error is OperationCanceledException && cancellationToken.IsCancellationRequested)) { problem = error.Message; }
             if (problem is not null && told.Add(job)) log.Publish(runner.RunnerId, LogSource.BuildPane, LogSeverity.Warning, "This job runs without all of its limits: " + problem);
         }
     }

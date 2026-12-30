@@ -44,7 +44,7 @@ internal static class RunnerPauseControl
         if (!yes)
         {
             int jobs = pause ? source?.Current.Runners.Count(runner => ids.Contains(runner.RunnerId) && runner.CurrentJob is { CompletedAt: null }) ?? 0 : 0;
-            string question = (pause ? "Pause " : "Resume ") + Display.Count(ids.Length, "runner") + (jobs == 0 ? "?" : $"? {Display.Count(jobs, "job")} will finish first.");
+            string question = (pause ? "Pause " : "Resume ") + Display.Count(ids.Length, "runner") + (jobs > 0 ? $"? {Display.Count(jobs, "job")} will finish first." : pause && source is null && supervisorLock.IsHeld() ? "? Jobs that run now will finish first." : "?");
             if (!CommandHelpers.Interactive(output) || output.InputRedirected) throw new BuildPaneException("Pass --yes to answer: " + question) { Code = ErrorCodes.InputRequired };
             if (!await output.Console.ConfirmAsync(Markup.Escape(question), false, cancellationToken)) { output.Line("Nothing was changed."); return 0; }
         }
@@ -60,7 +60,7 @@ internal static class RunnerPauseControl
                 if (result.Accepted) hold ??= result.Message;
                 else problem = result.Message ?? "The daemon did not accept the command.";
             }
-            results.Add(problem is not null ? new(id, "failed", problem) : new(id, (pause, source is null && supervisorLock.IsHeld()) switch { (true, true) => "pause_saved", (true, _) => "paused", (_, true) => "resume_saved", _ => "resumed" }));
+            results.Add(problem is not null ? new(id, "failed", problem) : new(id, (pause, source is null && supervisorLock.IsHeld()) switch { (true, true) => "pause_saved", (true, _) => "paused", (_, true) => "resume_saved", _ => "resumed" }, hold));
         }
         int failed = results.Count(result => result.Status == "failed");
         string summary = (pause ? "Paused " : "Resumed ") + (failed == 0 ? Display.Count(ids.Length, "runner") + "." : $"{ids.Length - failed} of {ids.Length} runners.");

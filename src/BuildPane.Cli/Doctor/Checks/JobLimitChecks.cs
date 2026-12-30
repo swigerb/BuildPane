@@ -14,6 +14,6 @@ public sealed class JobLimitChecks(IConfigStore config, IProcessLimiter limiter)
         if (!limits.Any(limit => limit.HasPriority || limit.HasCpuLimit)) return new(Name, DoctorSeverity.Passed, "Off; jobs can use the whole computer.");
         return limits.Select(limiter.Check).FirstOrDefault(problem => problem is not null) is { } impossible
             ? new(Name, DoctorSeverity.Warning, "Jobs run without the processor limit: " + impossible)
-            : new(Name, DoctorSeverity.Passed, "On, and possible on this computer.");
+            : new(Name, DoctorSeverity.Passed, "On. The output of a job says when a limit could not be applied.");
     }
 }

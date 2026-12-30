@@ -106,7 +106,7 @@ public sealed class LocalDashboardSource : IDashboardSource
             do
             {
                 try { await limiter.UpdateAsync(fleet.States, async cancel => configStore is null ? config : config = await configStore.LoadAsync(cancel), token); BackgroundRecovered("limits"); }
-                catch (Exception e) when (e is not OutOfMemoryException && e is not OperationCanceledException) { BackgroundError("limits", "Job limits unavailable", e); }
+                catch (Exception e) when (e is not OutOfMemoryException && !(e is OperationCanceledException && token.IsCancellationRequested)) { BackgroundError("limits", "Job limits unavailable", e); }
             }
             while (await timer.WaitForNextTickAsync(token));
         }
