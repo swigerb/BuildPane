@@ -166,11 +166,11 @@ public sealed class ProcessLimiterTests
     [Fact]
     public void Scope_gets_the_share_of_all_processors()
     {
-        Assert.Equal("StartTransientUnit ssa(sv)a(sa(sv)) x.scope fail 5 PIDs au 1 42 Description s BuildPane job CollectMode s inactive-or-failed CPUQuotaPerSecUSec t 2000000 CPUWeight t 1 0",
+        Assert.Equal("StartTransientUnit ssa(sv)a(sa(sv)) x.scope fail 6 PIDs au 1 42 Description s BuildPane job CollectMode s inactive-or-failed Delegate b true CPUQuotaPerSecUSec t 2000000 CPUWeight t 1 0",
             string.Join(' ', ProcessLimiter.ScopeArguments("x.scope", 42, new() { CpuPercent = 25, Priority = JobPriority.Lowest }, 8)));
-        Assert.Equal("StartTransientUnit ssa(sv)a(sa(sv)) x.scope fail 4 PIDs au 1 42 Description s BuildPane job CollectMode s inactive-or-failed CPUWeight t 20 0",
+        Assert.Equal("StartTransientUnit ssa(sv)a(sa(sv)) x.scope fail 5 PIDs au 1 42 Description s BuildPane job CollectMode s inactive-or-failed Delegate b true CPUWeight t 20 0",
             string.Join(' ', ProcessLimiter.ScopeArguments("x.scope", 42, new() { CpuPercent = 100, Priority = JobPriority.Low }, 8)));
-        Assert.EndsWith(" 6 PIDs au 1 42 Description s BuildPane job CollectMode s inactive-or-failed CPUWeight t 20 BindsTo as 1 b.service Before as 1 b.service 0",
+        Assert.EndsWith(" 7 PIDs au 1 42 Description s BuildPane job CollectMode s inactive-or-failed Delegate b true CPUWeight t 20 BindsTo as 1 b.service Before as 1 b.service 0",
             string.Join(' ', ProcessLimiter.ScopeArguments("x.scope", 42, new() { Priority = JobPriority.Low }, 8, "b.service")));
     }
 

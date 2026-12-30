@@ -117,8 +117,10 @@ public sealed class ProcessLimiter(IProcessRunner processes) : IProcessLimiter, 
     /// <summary>Starts a scope around a process that already runs, which no command of systemd's does.</summary>
     internal static string[] ScopeArguments(string unit, int process, JobLimitSettings limits, int processors, string? service = null)
     {
-        List<string> properties = ["PIDs", "au", "1", process.ToString(CultureInfo.InvariantCulture), "Description", "s", "BuildPane job", "CollectMode", "s", "inactive-or-failed"];
-        int count = 3;
+        List<string> properties = ["PIDs", "au", "1", process.ToString(CultureInfo.InvariantCulture), "Description", "s", "BuildPane job", "CollectMode", "s", "inactive-or-failed",
+            // systemd moves more processes only into units like this.
+            "Delegate", "b", "true"];
+        int count = 4;
         if (limits.HasCpuLimit)
         {
             count++;
