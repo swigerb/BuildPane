@@ -62,6 +62,7 @@ public static class CommandConfiguration
             branch.AddCommand<StartupStatusCommand>("status").WithDescription("Show whether BuildPane starts automatically.");
         });
         config.AddCommand<DoctorCommand>("doctor").WithDescription("Check environment and registration health.");
+        config.AddCommand<VersionCommand>("version").WithDescription("Show the version, and whether there is a newer one.");
         config.AddCommand<StopCommand>("stop").WithDescription("Stop the daemon, draining jobs unless forced.");
     }
 }

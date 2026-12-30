@@ -12,10 +12,12 @@ internal static class HeaderPane
     private static bool HasUpdate(DashboardSnapshot snapshot) =>
         snapshot.Runners.Any(runner => RunnerVersion.IsOutdated(runner.RunnerVersion, snapshot.LatestRunnerVersion) == true);
 
-    public static IRenderable Render(DashboardSnapshot snapshot, DashboardMode mode, int width, string? notice = null, string? machine = null)
+    public static IRenderable Render(DashboardSnapshot snapshot, DashboardMode mode, int width, string? notice = null, string? machine = null, ReleaseVersion? newer = null)
     {
         int height = Height(snapshot, width, notice);
         bool update = HasUpdate(snapshot);
+        // Narrow terminals have only the notice, which goes away.
+        string updates = (update ? "[runner update]" : "") + (update && newer is not null ? " " : "") + (newer is null ? "" : $"[BuildPane {newer}]");
         int listening = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Listening);
         int building = snapshot.Runners.Count(runner => runner.Status is RunnerStatus.Busy or RunnerStatus.Draining);
         int recycling = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Recycling);
@@ -57,7 +59,7 @@ internal static class HeaderPane
         }
         string summary = $" Runners: {snapshot.Runners.Count}  |  ";
         string counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, false, width >= 100);
-        if (summary.Length + counts.Length + (width >= 100 && update ? " [runner update]".Length : 0) + 1 > width)
+        if (summary.Length + counts.Length + (width >= 100 && updates.Length > 0 ? updates.Length + 1 : 0) + 1 > width)
             counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, true, width >= 100);
         summary += counts;
         if (width < 100 && snapshot.Host is { } host)
@@ -81,7 +83,7 @@ internal static class HeaderPane
             summary += fleetCounts;
         }
         var fleet = new List<Fragment> { new(summary, Color.Grey) };
-        if (width >= 100 && update) fleet.Add(new Fragment("[runner update]", Color.Grey, Right: true));
+        if (width >= 100 && updates.Length > 0) fleet.Add(new Fragment(updates, Color.Grey, Right: true));
         var lines = new List<PaneLine> { new(branding.ToArray()), new(fleet.ToArray()) };
         if (height == 3)
         {

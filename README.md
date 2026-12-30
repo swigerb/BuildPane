@@ -77,6 +77,7 @@ Next to the overview above and [History](#history-and-stats), the dashboard has 
 | `buildpane mcp` | Serve AI assistants through the Model Context Protocol; see [AI assistants](#ai-assistants) | No |
 | `buildpane startup enable`, `buildpane startup disable` | Configure startup with the operating system | No |
 | `buildpane startup status` | Inspect startup registration and health | Yes |
+| `buildpane version` | Show the version; `--check` asks GitHub whether there is a [newer one](#new-versions) | Yes |
 | `buildpane doctor` | Check the runner, hooks, GitHub access, disk and startup | Yes |
 
 Use `buildpane watch --no-tui` for plain-text output when you don't want the dashboard, for example with a screen reader. Redirected output also uses plain text automatically. `--json` writes clean JSON to stdout; errors and other messages go to stderr as JSON, one object per line. `--no-input` makes any command fail instead of asking. [Command line for scripts](https://github.com/swigerb/BuildPane/blob/main/docs/cli.md) lists exit codes, error codes and what each command changes, and `buildpane --skill` prints a guide for AI agents.
@@ -89,7 +90,7 @@ BuildPane can notify you about jobs. All of it is off initially; turn it on unde
 { "notifications": { "onFailure": true, "onComplete": false, "onAlert": true, "onLowDisk": true } }
 ```
 
-`onFailure` is for jobs that failed or ended without a clear result, for example because the runner crashed, `onComplete` for every finished job `onAlert` for the [job alerts](#job-alerts) below, and `onLowDisk` when less than `settings.lowDiskThresholdGigabytes` (10) is free on a disk with a work folder. That one comes again only after the space was fine for half an hour. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it cannot show them, for example because Windows notifications are turned off, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
+`onFailure` is for jobs that failed or ended without a clear result, for example because the runner crashed, `onComplete` for every finished job, `onAlert` for the [job alerts](#job-alerts) below, and `onLowDisk` when less than `settings.lowDiskThresholdGigabytes` (10) is free on a disk with a work folder. That one comes again only after the space was fine for half an hour. The daemon sends desktop notifications on Windows, macOS and Linux (with `notify-send`), so no dashboard has to be open. Without a daemon, or when it cannot show them, for example because Windows notifications are turned off, an open dashboard sends terminal notifications instead. `buildpane watch --notify` turns those on for all finished jobs. They are never emitted in plain text, JSON or redirected output. `buildpane doctor` says whether desktop notifications can work, and `buildpane doctor --test-notification` sends one.
 
 `buildpane init` and `buildpane runner add` print a ready-to-copy workflow `runs-on` snippet with default and custom labels and the runner group when configured.
 
@@ -204,6 +205,14 @@ The dashboard and the charts of `buildpane stats` follow `settings.theme` in `co
 | `colorblind` | Blue for success and orange for failure instead of green and red, for the background that the terminal reports |
 
 Every status also has a sign or a word, so nothing depends on color. Set the environment variable `NO_COLOR` to turn colors off. A changed theme applies the next time you open the dashboard.
+
+### New versions
+
+An open dashboard asks GitHub at most once a day whether there is a newer BuildPane. It then says so for a few seconds with the way to upgrade, which depends on how you installed it, and a wide terminal keeps the new version in the first line. Prereleases are only mentioned if you use one. The request names neither you nor your version, and nothing happens without a connection. `buildpane version --check` asks at once. To turn the daily check off:
+
+```json
+{ "settings": { "checkForUpdates": false } }
+```
 
 ### Several runners at once
 

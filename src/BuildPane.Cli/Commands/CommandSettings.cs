@@ -45,6 +45,13 @@ public sealed class BuildsSettings : OutputSettings
     public int Limit { get; init; } = 50;
 }
 
+public sealed class VersionSettings : OutputSettings
+{
+    [CommandOption("--check")]
+    [Description("Ask GitHub whether there is a newer version.")]
+    public bool Check { get; init; }
+}
+
 public class WorkflowSettings : OutputSettings
 {
     [CommandOption("--repository")]

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using BuildPane.Cli.Commands;
+using BuildPane.Cli.Composition;
 using BuildPane.Cli.Machines;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
@@ -20,7 +21,7 @@ public sealed record MachinesAccess(MachinesMonitor? Monitor = null, string? Pro
 
 public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000,
     MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null, IRunHistoryStore? history = null, RerunService? rerun = null,
-    BuildsAccess? builds = null, Palette? palette = null, MachinesAccess? machines = null, IJobLogStore? jobLogs = null)
+    BuildsAccess? builds = null, Palette? palette = null, MachinesAccess? machines = null, IJobLogStore? jobLogs = null, IUpdateChecker? updates = null)
 {
     /// <summary>Elapsed times and other clocks count in seconds.</summary>
     internal static readonly TimeSpan RedrawInterval = TimeSpan.FromSeconds(1);
@@ -44,6 +45,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         CancellationTokenSource? buildLog = null;
         // Answers that change what is shown are applied between frames, not while keys are handled.
         var answers = new ConcurrentQueue<Action>();
+        Task update = updates is null ? Task.CompletedTask : FindUpdateAsync(updates, linked.Token);
         Task monitor = builds is null ? Task.CompletedTask : Task.Run(() => builds.Monitor.RunAsync(linked.Token), CancellationToken.None);
         Task others = machines?.Monitor is { } following ? Task.Run(() => following.RunAsync(linked.Token), CancellationToken.None) : Task.CompletedTask;
         bool quitSent = false;
@@ -244,6 +246,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         {
             await linked.CancelAsync();
             buildLog?.Dispose();
+            await update;
             try { await monitor; }
             catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
             catch (Exception) when (monitor.IsFaulted) { }
@@ -254,6 +257,25 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             catch (Exception) when (reader.IsFaulted) { }
         }
         return completion.IsCompleted ? await completion : null;
+
+        async Task FindUpdateAsync(IUpdateChecker checker, CancellationToken token)
+        {
+            try
+            {
+                string? told = null;
+                while (true)
+                {
+                    if (await Task.Run(() => checker.FindAsync(ApplicationVersion.Value, token), token) is { } version && version.Text != told)
+                    {
+                        told = version.Text;
+                        answers.Enqueue(() => { view.Update = version; view.SetNotice($"BuildPane {version} is available: {UpgradeAdvice.For(version)}"); });
+                    }
+                    // A dashboard can stay open for weeks. The checker asks GitHub once a day.
+                    await Task.Delay(TimeSpan.FromHours(1), time, token);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
 
         async Task LoadHistoryAsync(JobExecution selected, CancellationToken token)
         {

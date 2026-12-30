@@ -60,6 +60,7 @@ public static class ServiceRegistration
         services.AddSingleton<BuildsAccess>();
         services.AddSingleton<StatusReader>();
         services.AddSingleton<McpTools>();
+        services.AddSingleton<IUpdateChecker, UpdateChecker>();
         services.AddSingleton<IRunnerDownloader, RunnerDownloader>();
         services.AddSingleton<RunnerSupportReader>();
         services.AddSingleton<IRunnerRegistrar, RunnerRegistrar>();

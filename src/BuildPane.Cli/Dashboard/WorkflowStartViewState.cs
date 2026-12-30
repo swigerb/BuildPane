@@ -52,6 +52,7 @@ public sealed class WorkflowStartViewState
     private int seen;
     private int summaryRows;
     private int summaryRoom;
+    private int summaryWidth;
 
     /// <summary>Whether the terminal is too low for even one line of the summary.</summary>
     public bool NoRoom => Step == StartStep.Confirm && summaryRoom == 0;
@@ -63,11 +64,11 @@ public sealed class WorkflowStartViewState
     public bool Discarding { get; private set; }
 
     /// <summary>Called for each frame with the size of the summary and the rows that it has. Returns the first row to draw.</summary>
-    public int ShowSummary(int rows, int room)
+    public int ShowSummary(int rows, int room, int width)
     {
         // Another width breaks the lines differently.
-        if (rows != summaryRows) (seen, Top) = (0, 0);
-        (summaryRows, summaryRoom) = (rows, room);
+        if (rows != summaryRows || width != summaryWidth) (seen, Top) = (0, 0);
+        (summaryRows, summaryRoom, summaryWidth) = (rows, room, width);
         Top = Math.Clamp(Top, 0, Math.Max(0, rows - room));
         if (Top <= seen) seen = Math.Max(seen, Top + room);
         Seen = room > 0 && seen >= rows;
@@ -254,7 +255,7 @@ public sealed class WorkflowStartViewState
             {
                 Input = null;
                 Discarding = true;
-                Message = $"{request.Branch} has " + (place < 0 ? $"no input '{edited}'." : $"fixed values for '{edited}'.") + "  Enter go on";
+                Message = $"Enter goes on: {request.Branch} has " + (place < 0 ? $"no input '{edited}'." : $"fixed values for '{edited}'.");
             }
         }
         else Message = error ?? $"This workflow can't be started on {request.Branch}: the branch is missing, or has no manual trigger for it.";

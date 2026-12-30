@@ -121,6 +121,7 @@ internal static class JsonOutput
 [JsonSerializable(typeof(AddOutput))]
 [JsonSerializable(typeof(RunnerActionOutput))]
 [JsonSerializable(typeof(RerunOutput))]
+[JsonSerializable(typeof(VersionOutput))]
 [JsonSerializable(typeof(IReadOnlyList<WorkflowOutput>))]
 [JsonSerializable(typeof(StartedWorkflowOutput))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;

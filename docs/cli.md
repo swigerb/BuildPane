@@ -74,4 +74,5 @@ Messages are for people and can change. Codes keep their meaning:
 | `startup enable` | No | Starts BuildPane with the system |
 | `startup disable` | No | Undoes that |
 | `startup status` | Yes | Nothing |
+| `version` | Yes | Nothing; `--check` asks GitHub for a newer version |
 | `doctor` | Yes | Nothing; `--test-notification` shows a notification |

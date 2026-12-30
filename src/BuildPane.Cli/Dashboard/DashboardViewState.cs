@@ -23,6 +23,9 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     /// <summary>Covers the details of the selected run.</summary>
     public JobLogViewState JobLog { get; } = new();
 
+    /// <summary>A newer BuildPane, once one was found.</summary>
+    public Core.Models.ReleaseVersion? Update { get; set; }
+
     /// <summary>The full log that takes the place of the tab, if one is open there.</summary>
     public JobLogViewState? ShownLog => (HistoryOpen ? JobLog : Tab == DashboardTab.Builds && Processes.Target is null ? Builds.Log : null) is { Title: not null } log ? log : null;
     public int HistoryIndex { get; private set; }

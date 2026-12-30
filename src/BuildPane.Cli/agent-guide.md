@@ -29,6 +29,7 @@ buildpane logs <run-id> --search error --json  # matching lines of the full logs
 buildpane workflow list --repository <owner/repo> --json  # workflows that can be started by hand, with their inputs
 buildpane stats --json
 buildpane doctor --json              # what is wrong with the setup
+buildpane version --check --json     # is there a newer BuildPane, and how to upgrade
 buildpane runner discover --json     # repositories that want a self-hosted runner
 ```
 

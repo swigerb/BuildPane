@@ -94,6 +94,8 @@ public sealed record BuildPaneSettings
     public IReadOnlyList<string> Repositories { get; init; } = [];
 
     public AlertSettings Alerts { get; init; } = new();
+    /// <summary>Look for a newer BuildPane once a day while a dashboard is open.</summary>
+    public bool CheckForUpdates { get; init; } = true;
     public ColorTheme Theme { get; init; }
 }
 

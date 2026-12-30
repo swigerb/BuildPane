@@ -111,6 +111,26 @@ public sealed partial class BuildsTabTests
     }
 
     [Fact]
+    public async Task Dashboard_tells_about_a_newer_version()
+    {
+        var time = new FakeTimeProvider(Now);
+        var keys = new Keys();
+        var console = new LiveConsole(140, 30);
+        var app = new DashboardApp(console, new Source(), keys, time, updates: new Updates());
+        Task<string?> running = app.RunAsync(TestContext.Current.CancellationToken);
+        await Until(time, () => console.Output.Contains("[BuildPane 7.8.9]", StringComparison.Ordinal) && console.Output.Contains("BuildPane 7.8.9 is available: ", StringComparison.Ordinal));
+        keys.Add('q');
+        await Until(time, () => running.IsCompleted);
+        await running;
+    }
+
+    private sealed class Updates : IUpdateChecker
+    {
+        public Task<ReleaseVersion?> FindAsync(string current, CancellationToken cancellationToken = default) => Task.FromResult(ReleaseVersion.TryParse("7.8.9", out var version) ? version : null);
+        public Task<ReleaseVersion?> CheckAsync(string current, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    [Fact]
     public async Task Dashboard_loads_the_log_of_a_hosted_job_and_ends_the_download_with_the_view()
     {
         var client = new Builds { Jobs = [MixedJobs()[1] with { State = BuildState.Succeeded, CompletedAt = Now }] };
