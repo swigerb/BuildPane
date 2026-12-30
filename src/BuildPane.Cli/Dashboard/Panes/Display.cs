@@ -26,6 +26,8 @@ internal static class Display
             : elapsed.TotalMinutes >= 1 ? FormattableString.Invariant($"{(int)elapsed.TotalMinutes}m ago") : "now";
     }
 
+    public static string Count(int count, string noun) => count == 1 ? "1 " + noun : FormattableString.Invariant($"{count} {noun}s");
+
     public static string Number(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 
     /// <summary>US dollars; "--" when unknown.</summary>

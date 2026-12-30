@@ -20,6 +20,10 @@ public sealed class HotkeyController(IKeyReader keys)
     public IReadOnlyList<JobExecution> LogRequests => logRequests;
     /// <summary>Jobs on GitHub whose log was asked for.</summary>
     public IReadOnlyList<WorkflowJob> BuildLogRequests => buildLogRequests;
+    /// <summary>Confirmed changes to all runners: whether to pause or to resume them.</summary>
+    public IReadOnlyList<(bool Pause, IReadOnlyList<string> Runners)> AllRequests => allRequests;
+    public void ResetAllRequests() => allRequests.Clear();
+    private readonly List<(bool, IReadOnlyList<string>)> allRequests = [];
     private readonly List<WorkflowJob> buildLogRequests = [];
     private readonly List<JobExecution> logRequests = [];
     private readonly List<string> machineRetries = [];
@@ -51,6 +55,20 @@ public sealed class HotkeyController(IKeyReader keys)
                 if (!view.CancelVisible) return null;
                 view.SetNotice("Cancel requested.");
                 return new DashboardCommand(DashboardCommandKind.CancelJob, request.RunnerId, JobId: request.JobId);
+            }
+        }
+        if (view.AllRequest is { } all)
+        {
+            // Here, too, any other key withdraws the question.
+            view.ClearAll();
+            char answer = char.ToUpperInvariant(key.KeyChar);
+            if (key.Key == ConsoleKey.Escape || answer == 'N') return null;
+            if (answer == 'P' && all.Pause.Count > 0 || answer == 'R' && all.Resume.Count > 0)
+            {
+                if (!view.CancelVisible) return null;
+                view.SetNotice(answer == 'P' ? "Pause of all runners requested." : "Resume of all runners requested.");
+                allRequests.Add((answer == 'P', answer == 'P' ? all.Pause : all.Resume));
+                return null;
             }
         }
         bool closed = view.SyncProcesses(snapshot);
@@ -210,7 +228,7 @@ public sealed class HotkeyController(IKeyReader keys)
                     return null;
                 }
                 if (target is null) view.SetNotice("No runner selected.");
-                else if (target.Hold is null && (target.Status == RunnerStatus.Paused || target.Status == RunnerStatus.Draining))
+                else if (DashboardViewState.UserPaused(target))
                 {
                     view.SetNotice("Resume requested.");
                     return new DashboardCommand(DashboardCommandKind.ResumeRunner, target.RunnerId);
@@ -220,6 +238,11 @@ public sealed class HotkeyController(IKeyReader keys)
                     view.SetNotice("Pause requested.");
                     return new DashboardCommand(DashboardCommandKind.PauseRunner, target.RunnerId);
                 }
+                return null;
+            case 'A':
+                if (view.Machine is { } machine) { view.SetNotice(ViewOnlySource.Notice(machine)); return null; }
+                if (local.Runners.Count == 0) view.SetNotice("There are no runners.");
+                else if (view.CancelVisible) view.AskAll(local.Runners);
                 return null;
             case 'C':
                 RunnerState? busy = view.FocusedRunner(snapshot);

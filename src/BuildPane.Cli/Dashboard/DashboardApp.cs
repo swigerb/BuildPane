@@ -189,6 +189,8 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                     {
                         break;
                     }
+                    foreach ((bool pause, IReadOnlyList<string> runners) in hotkeys.AllRequests) _ = ChangeAllAsync(pause, runners, linked.Token);
+                    hotkeys.ResetAllRequests();
                     for (int index = commands.Count - 1; index >= 0; index--)
                     {
                         if (commands[index].Task.IsCompleted)
@@ -379,6 +381,27 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { view.Builds.SetMessage(run.Id, exception.Message); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        async Task ChangeAllAsync(bool pause, IReadOnlyList<string> runners, CancellationToken token)
+        {
+            var sent = runners.Select(id => (Id: id, Send(new(pause ? DashboardCommandKind.PauseRunner : DashboardCommandKind.ResumeRunner, id), token).Item2)).ToArray();
+            List<string> failed = [];
+            string? hold = null;
+            foreach ((string id, Task<DashboardCommandResult> task) in sent)
+            {
+                try
+                {
+                    DashboardCommandResult result = await task;
+                    if (result.Accepted) hold ??= result.Message;
+                    else failed.Add($"{id}: {result.Message ?? "not accepted"}");
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                catch (Exception exception) { failed.Add($"{id}: {exception.Message}"); }
+            }
+            string verb = pause ? "Pausing" : "Resumed";
+            answers.Enqueue(() => view.SetNotice(failed.Count > 0 ? $"{verb} {runners.Count - failed.Count} of {runners.Count} runners. {string.Join(" ", failed)}"
+                : $"{verb} {Panes.Display.Count(runners.Count, "runner")}.{(hold is null ? "" : " " + hold)}"));
         }
 
         (DashboardCommand, Task<DashboardCommandResult>) Send(DashboardCommand command, CancellationToken token)

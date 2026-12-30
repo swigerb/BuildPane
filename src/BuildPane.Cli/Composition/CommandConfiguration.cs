@@ -34,8 +34,8 @@ public static class CommandConfiguration
             branch.AddCommand<RunnerListCommand>("list").WithDescription("List configured runners and their registration targets.");
             branch.AddCommand<RunnerRemoveCommand>("remove").WithDescription("Unregister and remove a configured runner.");
             branch.AddCommand<RunnerUpdateCommand>("update").WithDescription("Update a configured runner to the latest release.");
-            branch.AddCommand<RunnerPauseCommand>("pause").WithDescription("Drain a runner and keep it paused until resumed.");
-            branch.AddCommand<RunnerResumeCommand>("resume").WithDescription("Resume a paused runner or cancel a pending pause.");
+            branch.AddCommand<RunnerPauseCommand>("pause").WithDescription("Drain a runner, or all, and keep it paused until resumed.");
+            branch.AddCommand<RunnerResumeCommand>("resume").WithDescription("Resume a paused runner, or all, or cancel a pending pause.");
             branch.AddCommand<RunnerCancelCommand>("cancel").WithDescription("Cancel the job a runner is working on and keep the runner in service.");
         });
         config.AddCommand<DaemonCommand>("daemon").WithDescription("Run the supervisor headlessly.");

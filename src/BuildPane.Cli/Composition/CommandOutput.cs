@@ -120,6 +120,7 @@ internal static class JsonOutput
 [JsonSerializable(typeof(IReadOnlyList<DiscoveredOutput>))]
 [JsonSerializable(typeof(AddOutput))]
 [JsonSerializable(typeof(RunnerActionOutput))]
+[JsonSerializable(typeof(RunnerActionsOutput))]
 [JsonSerializable(typeof(RerunOutput))]
 [JsonSerializable(typeof(VersionOutput))]
 [JsonSerializable(typeof(IReadOnlyList<WorkflowOutput>))]

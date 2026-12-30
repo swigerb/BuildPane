@@ -79,6 +79,8 @@ public sealed record BuildPaneSettings
     public BatterySettings Battery { get; init; } = new();
     public CleanupSettings Cleanup { get; init; } = new();
     public JobLogSettings JobLogs { get; init; } = new();
+    /// <summary>How much of the computer jobs may use. Everything unless set.</summary>
+    public JobLimitSettings Jobs { get; init; } = new();
     public int LogBufferLines { get; init; } = 2000;
 
     /// <summary>0 keeps history forever.</summary>

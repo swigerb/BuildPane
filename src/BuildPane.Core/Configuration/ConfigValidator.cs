@@ -35,6 +35,8 @@ public static class ConfigValidator
         if (config.Settings.Battery is not { PauseBelowPercent: >= 0 and <= 100 }) errors.Add("Battery must be an object with a percentage of 0 to 100.");
         if (config.Settings.Cleanup is not { BelowGigabytes: >= 0 and <= 1_000_000, OlderThanDays: >= 0 }) errors.Add("Cleanup must be an object, and its limits must not be negative.");
         if (config.Settings.JobLogs is not { Megabytes: >= 0 and <= 1_000_000, Days: >= 0 }) errors.Add("Job logs must be an object, and its limits must not be negative.");
+        if (config.Settings.Jobs is null) errors.Add("Jobs must be an object.");
+        else ValidateLimits(config.Settings.Jobs, errors);
         if (config.Settings.Repositories is null) errors.Add("Repositories must be a list.");
         else foreach (string repository in config.Settings.Repositories.Where(repository => !GitHubRepository.TryParse(repository, out _)))
             errors.Add($"Repository '{repository}' must be owner/repo or host/owner/repo.");
@@ -62,9 +64,16 @@ public static class ConfigValidator
             else if (HasWhitespace(runner.WorkDirectory) || runner.WorkDirectory.Any(char.IsControl)) errors.Add("Work directory must not contain whitespace or control characters.");
             if (!Uri.TryCreate(runner.GitHubUrl, UriKind.Absolute, out Uri? uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) || !string.IsNullOrEmpty(uri.UserInfo))
                 errors.Add("GitHub URL must be an HTTP(S) URL without credentials.");
+            if (runner.Jobs is not null) ValidateLimits(runner.Jobs, errors);
             if (runner.Labels is null || runner.Labels.Any(label => string.IsNullOrWhiteSpace(label) || label.Any(char.IsControl) || label.Contains(','))) errors.Add("Labels must be nonempty and contain no commas or control characters.");
         }
         return errors;
+    }
+
+    private static void ValidateLimits(JobLimitSettings limits, List<string> errors)
+    {
+        if (limits.Priority is { } priority && !Enum.IsDefined(priority)) errors.Add("Job priority must be normal, low or lowest.");
+        if (limits.CpuPercent is < 1 or > 100) errors.Add("Job cpuPercent must be 1 to 100.");
     }
 
     /// <summary>

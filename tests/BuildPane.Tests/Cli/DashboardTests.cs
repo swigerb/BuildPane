@@ -805,6 +805,37 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void A_asks_what_to_do_with_all_runners()
+    {
+        DashboardSnapshot snapshot = Snapshot("multi");
+        RunnerState busy = snapshot.Runners[0];
+        snapshot = snapshot with { Runners = [busy, busy with { RunnerId = "held", Status = RunnerStatus.Paused, CurrentJob = null, Hold = new("on battery") }, busy with { RunnerId = "paused", Status = RunnerStatus.Paused, CurrentJob = null }] };
+        var view = new DashboardViewState { Mode = DashboardMode.Attached };
+        HotkeyController Press(params char[] keys) { var hotkeys = new HotkeyController(new FakeKeys(keys)); Assert.Empty(hotkeys.Poll(snapshot, view)); return hotkeys; }
+
+        Assert.Empty(Press('a').AllRequests);
+        Assert.Contains("All runners? [P] Pause 2, 1 job will finish first [R] Resume 1 [N] No", Frame(snapshot, view, 80, 24));
+        Assert.Empty(Press('n').AllRequests);
+        Assert.Null(view.AllRequest);
+        (bool pause, IReadOnlyList<string> runners) = Assert.Single(Press('a', 'p').AllRequests);
+        Assert.True(pause);
+        Assert.Equal(["first", "held"], runners);
+        (pause, runners) = Assert.Single(Press('a', 'r').AllRequests);
+        Assert.False(pause);
+        Assert.Equal(["paused"], runners);
+        // Another key withdraws the question and then does its own work.
+        Assert.Empty(Press('a', '?').AllRequests);
+        Assert.True(view.HelpOpen);
+        Assert.Null(view.AllRequest);
+        snapshot = snapshot with { Runners = [busy] };
+        Press('a');
+        Assert.DoesNotContain("Resume", view.VisibleNotice);
+        snapshot = snapshot with { Runners = [] };
+        Press('n', 'a');
+        Assert.Null(view.AllRequest);
+    }
+
+    [Fact]
     public void C_asks_first_and_cancels_only_the_job_it_asked_about()
     {
         DashboardSnapshot snapshot = Snapshot("multi");

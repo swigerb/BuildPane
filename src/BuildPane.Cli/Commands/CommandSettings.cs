@@ -228,6 +228,21 @@ public class RunnerIdSettings : OutputSettings
     public required string Runner { get; init; }
 }
 
+public sealed class RunnerPauseSettings : OutputSettings
+{
+    [CommandArgument(0, "[runner]")]
+    [Description("Configured runner id.")]
+    public string? Runner { get; init; }
+
+    [CommandOption("--all")]
+    [Description("Every runner that is not disabled; asks first.")]
+    public bool All { get; init; }
+
+    [CommandOption("-y|--yes")]
+    [Description("With --all: do not ask; required when there is no interactive terminal.")]
+    public bool Yes { get; init; }
+}
+
 public sealed class RunnerCancelSettings : RunnerIdSettings
 {
     [CommandOption("-y|--yes")]

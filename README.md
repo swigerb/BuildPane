@@ -61,7 +61,7 @@ Next to the overview above and [History](#history-and-stats), the dashboard has 
 | `buildpane runner discover` | Find repositories whose workflows use self-hosted runners, and add runners for them | Yes |
 | `buildpane runner add`, `buildpane runner remove <runner>`, `buildpane runner update <runner>` | Register, remove or update a runner by configured ID | Yes |
 | `buildpane runner import <folder>` | Take over a runner that is already installed and registered | No |
-| `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it | Yes |
+| `buildpane runner pause <runner>`, `buildpane runner resume <runner>` | Drain and pause one runner, or resume it; `--all` instead of a runner does it for every one and asks first, or pass `--yes` | Yes |
 | `buildpane runner cancel <runner>` | Cancel the job a runner is working on and keep the runner in service; asks first, or pass `--yes` | Yes |
 | `buildpane runner list` | List configured runners | Yes |
 | `buildpane start` | Start the daemon; `--watch` opens the dashboard | Yes |
@@ -125,6 +125,18 @@ While a job runs, BuildPane keeps the computer from going to sleep by itself. Th
 
 Windows ends such requests about 5 minutes after the sleep timeout on laptops with Modern Standby that run on battery. On Linux this needs systemd, and a desktop with its own sleep timer may not follow it.
 
+### Lower priority and processor limit
+
+Jobs can use the whole computer. To keep it usable for other work meanwhile, set `jobs` under `settings`, or on one runner under `runners`, whose values then come first:
+
+```json
+{ "settings": { "jobs": { "priority": "low", "cpuPercent": 50 } } }
+```
+
+`priority` is `normal`, `low`, where other programs come first, or `lowest`. `cpuPercent` is the share of all processors together that a job may use at most. A change applies to the next job. Every program that a job starts follows both, but not containers, WSL or services, which run elsewhere. The part of the runner that talks to GitHub keeps its normal priority.
+
+A limit needs Windows, or Linux with systemd; there, `low` also counts against programs of other sessions. macOS can only lower the priority. When a limit is not possible, the output of the job says so, and so does `buildpane doctor`.
+
 ### Quiet hours and battery
 
 Runners can leave the computer alone at certain times, or while it runs on battery. Both are off until you set them under `settings` in `config.json`, and a change applies within a second:
@@ -171,7 +183,7 @@ GitHub gives jobs to a runner version only until 63 days after a newer version c
 
 ### Dashboard keys
 
-In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `L` for the full log, `Esc` to return, and `X` to confirm rerunning failed jobs.
+In the dashboard, `Q` quits (or detaches), `P` pauses log scrolling, `F` filters to warnings and errors, `N` cycles all runners and individual runners, `R` restarts an idle runner, `D` drains/pauses or resumes the focused runner, `A` pauses or resumes all of them after asking, `C` cancels the focused runner's job after asking, and `?` shows help. With multiple runners, select one with `N` before `R`, `D` or `C`. On Overview, while logs are paused, `↑`/`↓` scroll one line, `PgUp`/`PgDn` scroll one page, and `End` resumes at the live tail. The paused indicator shows lines back / matching lines. `H` opens the History tab; use `↑`/`↓` to select a run, `Enter` for details, `L` for the full log, `Esc` to return, and `X` to confirm rerunning failed jobs.
 
 Canceling one job stops it the way a runner shutdown does, because GitHub can only cancel whole runs. GitHub may show the job as failed, and its `if: always()` steps may not run. To cancel a whole run cleanly, use `C` on the Builds tab or cancel it on GitHub.
 

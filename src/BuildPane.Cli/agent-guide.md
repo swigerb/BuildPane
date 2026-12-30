@@ -39,7 +39,7 @@ buildpane runner discover --json     # repositories that want a self-hosted runn
 buildpane start --json                        # start the daemon in the background
 buildpane runner add --repo <owner/repo> --json --no-input
 buildpane runner pause <runner> --json        # finishes the current job first
-buildpane runner resume <runner> --json
+buildpane runner resume <runner> --json       # or --all --yes instead of <runner>, for both
 buildpane rerun <run-id> --json               # failed jobs only
 buildpane clean --dry-run --json              # then again without --dry-run
 ```
