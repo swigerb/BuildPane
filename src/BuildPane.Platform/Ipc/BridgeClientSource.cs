@@ -85,11 +85,11 @@ internal sealed class BridgeClientSource : IDashboardSource
     {
         if (completion.Task.IsCompleted) return new DashboardCommandResult(false, "The daemon connection is closed.");
         if (command.Kind is DashboardCommandKind.PauseRunner or DashboardCommandKind.ResumeRunner && daemonRevision < BridgeProtocol.PauseRevision)
-            return new DashboardCommandResult(false, "The running daemon is too old to pause or resume runners. Restart the daemon and try again.");
+            return new DashboardCommandResult(false, "The running daemon is too old to pause or resume runners. Update BuildPane if needed, restart the daemon, and try again.");
         if (command.Kind == DashboardCommandKind.CancelJob && daemonRevision < BridgeProtocol.CancelRevision)
-            return new DashboardCommandResult(false, "The running daemon is too old to cancel one job. Restart the daemon and try again.");
+            return new DashboardCommandResult(false, "The running daemon is too old to cancel one job. Update BuildPane if needed, restart the daemon, and try again.");
         if (command.Kind is DashboardCommandKind.ListProcesses or DashboardCommandKind.EndProcess && daemonRevision < BridgeProtocol.ProcessRevision)
-            return new DashboardCommandResult(false, "The running daemon is too old to show processes. Restart the daemon and try again.");
+            return new DashboardCommandResult(false, "The running daemon is too old to show processes. Update BuildPane if needed, restart the daemon, and try again.");
         bool paced = command.Kind != DashboardCommandKind.Shutdown;
         if (paced) await rate.WaitAsync(cancellationToken);
         int id = Interlocked.Increment(ref nextId);

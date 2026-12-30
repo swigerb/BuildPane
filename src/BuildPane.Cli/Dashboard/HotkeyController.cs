@@ -6,6 +6,8 @@ namespace BuildPane.Cli.Dashboard;
 
 public sealed class HotkeyController(IKeyReader keys)
 {
+    private const string RestartWaits = "Restart waits for an idle runner; the active job is still running.";
+
     public bool QuitRequested { get; private set; }
     public bool HistoryRequested => historyRequests.Count > 0;
     public bool RerunRequested => rerunRequests.Count > 0;
@@ -57,6 +59,25 @@ public sealed class HotkeyController(IKeyReader keys)
                 return new DashboardCommand(DashboardCommandKind.CancelJob, request.RunnerId, JobId: request.JobId);
             }
         }
+        if (view.MachineRequest is { } change)
+        {
+            view.ClearMachine();
+            char answer = char.ToUpperInvariant(key.KeyChar);
+            if (key.Key == ConsoleKey.Escape || answer == 'N') return null;
+            if (answer == 'Y')
+            {
+                RunnerState? changed = snapshot.Runners.FirstOrDefault(item => item.RunnerId == change.Command.RunnerId);
+                if (!view.CancelVisible) return null;
+                if (changed is null) view.SetNotice(view.Disconnected(change.Command.RunnerId) ?? "That runner was removed.");
+                else if (change.Command.Kind == DashboardCommandKind.RestartRunner && changed.Status is RunnerStatus.Busy or RunnerStatus.Draining) view.SetNotice(RestartWaits);
+                else
+                {
+                    view.SetNotice($"{change.Command.Kind switch { DashboardCommandKind.RestartRunner => "Restart", DashboardCommandKind.ResumeRunner => "Resume", _ => "Pause" }} requested on {change.Machine}.");
+                    return change.Command;
+                }
+                return null;
+            }
+        }
         if (view.AllRequest is { } all)
         {
             // Here, too, any other key withdraws the question.
@@ -84,8 +105,9 @@ public sealed class HotkeyController(IKeyReader keys)
         if (view.SelectedRunnerRemoved(snapshot) && char.ToUpperInvariant(key.KeyChar) is ('R' or 'D' or 'C'))
         {
             // Never act on another runner that the user has not seen selected yet.
+            string gone = view.Disconnected(view.FocusedRunnerId) ?? "The selected runner was removed.";
             view.SyncRunners(snapshot);
-            view.SetNotice("The selected runner was removed.");
+            view.SetNotice(gone);
             return null;
         }
         if (view.Tab == DashboardTab.Runners)
@@ -102,7 +124,11 @@ public sealed class HotkeyController(IKeyReader keys)
             }
         }
         if (view.Tab == DashboardTab.Builds && HandleBuilds(key, snapshot, view)) return null;
-        if (view.Tab == DashboardTab.Machines && HandleMachines(key, local, view)) return null;
+        if (view.Tab == DashboardTab.Machines)
+        {
+            if (ActsOnMachine(key, local, view)) return Handle(key, local, view);
+            if (HandleMachines(key, local, view)) return null;
+        }
         if (view.HistoryOpen)
         {
             view.SyncHistory(snapshot);
@@ -159,15 +185,17 @@ public sealed class HotkeyController(IKeyReader keys)
                 return null;
         }
         char letter = char.ToUpperInvariant(key.KeyChar);
+        // The machine that a runner key acts on, unless it is this computer.
+        string? on = view.Machine;
         if (letter is 'R' or 'D' or 'C' or 'T' && !view.HistoryOpen)
         {
-            string? other = view.Machines.Find(view.FocusedRunner(snapshot)?.RunnerId)?.Machine.Profile.Name;
-            // The processes can be looked at when the whole dashboard shows that machine.
-            if (other is not null || letter != 'T' && view.Machine is not null)
+            MachineProfile? other = view.Machines.Find(view.FocusedRunner(snapshot)?.RunnerId)?.Machine.Profile;
+            on = other?.Name ?? on;
+            if (letter == 'T')
             {
-                view.SetNotice(ViewOnlySource.Notice(other ?? view.Machine!));
-                return null;
+                if (other is not null) { view.SetNotice($"To see its processes run: buildpane watch --machine {on}"); return null; }
             }
+            else if (other?.ViewOnly ?? view.MachineViewOnly) { view.SetNotice(MachineSource.Notice(on!)); return null; }
         }
         switch (letter)
         {
@@ -196,7 +224,7 @@ public sealed class HotkeyController(IKeyReader keys)
                 else
                 {
                     if (view.HelpOpen) view.ToggleHelp();
-                    view.Processes.Open(running, active);
+                    view.Processes.Open(running, active, on);
                 }
                 return null;
             case 'R':
@@ -212,8 +240,9 @@ public sealed class HotkeyController(IKeyReader keys)
                 }
                 else if (runner.Status is RunnerStatus.Busy or RunnerStatus.Draining)
                 {
-                    view.SetNotice("Restart waits for an idle runner; the active job is still running.");
+                    view.SetNotice(RestartWaits);
                 }
+                else if (on is not null) view.AskMachine(new(DashboardCommandKind.RestartRunner, runner.RunnerId), on, "Restart a runner", runner);
                 else
                 {
                     view.SetNotice("Restart requested.");
@@ -228,6 +257,11 @@ public sealed class HotkeyController(IKeyReader keys)
                     return null;
                 }
                 if (target is null) view.SetNotice("No runner selected.");
+                else if (on is not null)
+                {
+                    bool resume = DashboardViewState.UserPaused(target);
+                    view.AskMachine(new(resume ? DashboardCommandKind.ResumeRunner : DashboardCommandKind.PauseRunner, target.RunnerId), on, resume ? "Resume a runner" : "Pause a runner", target);
+                }
                 else if (DashboardViewState.UserPaused(target))
                 {
                     view.SetNotice("Resume requested.");
@@ -240,9 +274,9 @@ public sealed class HotkeyController(IKeyReader keys)
                 }
                 return null;
             case 'A':
-                if (view.Machine is { } machine) { view.SetNotice(ViewOnlySource.Notice(machine)); return null; }
+                if (view.MachineViewOnly) { view.SetNotice(MachineSource.Notice(view.Machine!)); return null; }
                 if (local.Runners.Count == 0) view.SetNotice("There are no runners.");
-                else if (view.CancelVisible) view.AskAll(local.Runners);
+                else if (view.CancelVisible) view.AskAll(local.Runners, view.Machine);
                 return null;
             case 'C':
                 RunnerState? busy = view.FocusedRunner(snapshot);
@@ -250,7 +284,7 @@ public sealed class HotkeyController(IKeyReader keys)
                 if (view.HistoryOpen) view.SetNotice("Close history with H before canceling a job.");
                 else if (snapshot.Runners.Count > 1 && view.LogRunner(snapshot) is null) view.SetNotice("Select a runner with N before canceling its job.");
                 else if (busy is null) view.SetNotice("No runner selected.");
-                else if (busy.CurrentJob is { CompletedAt: null } job) view.AskCancel(busy, job);
+                else if (busy.CurrentJob is { CompletedAt: null } job) view.AskCancel(busy, job, on);
                 else view.SetNotice("The runner has no active job to cancel.");
                 return null;
             default:
@@ -380,7 +414,7 @@ public sealed class HotkeyController(IKeyReader keys)
         {
             case 'T': processes.Close(); return true;
             case 'K':
-                if (view.Machine is { } machine) view.SetNotice(ViewOnlySource.Notice(machine));
+                if (view.MachineViewOnly) view.SetNotice(MachineSource.Notice(view.Machine!));
                 else processes.Ask();
                 return true;
             default: return false;
@@ -440,6 +474,21 @@ public sealed class HotkeyController(IKeyReader keys)
         }
     }
 
+    /// <summary>Selects the only runner of the selected machine in the Runners tab, where the key then asks about it.</summary>
+    /// <returns>False when there is no such runner, after saying what to do instead.</returns>
+    private static bool ActsOnMachine(ConsoleKeyInfo key, DashboardSnapshot local, DashboardViewState view)
+    {
+        char letter = char.ToUpperInvariant(key.KeyChar);
+        if (letter is not ('R' or 'D' or 'C') || view.HelpOpen || view.Machines.Selected is not { } machine) return false;
+        string name = machine.Profile.Name;
+        if (machine.Snapshot is null) view.SetNotice($"{name} is not connected.");
+        else if (machine.Profile.ViewOnly) view.SetNotice(MachineSource.Notice(name));
+        else if (!view.ShowRunners(local, machine)) view.SetNotice("This machine has no runners.");
+        else if (machine.Snapshot.Runners.Count == 1) return true;
+        else view.SetNotice($"Select a runner of {name}, then press {letter} again.");
+        return false;
+    }
+
     private bool HandleMachines(ConsoleKeyInfo key, DashboardSnapshot local, DashboardViewState view)
     {
         MachinesViewState machines = view.Machines;
@@ -455,7 +504,7 @@ public sealed class HotkeyController(IKeyReader keys)
                 else if (!view.ShowRunners(local, machines.Selected)) view.SetNotice("This machine has no runners.");
                 return true;
         }
-        // These act on a runner or a build, and this tab selects neither.
+        // These act on a runner of this computer or on a build, and this tab selects neither.
         return char.ToUpperInvariant(key.KeyChar) is 'R' or 'D' or 'N' or 'C' or 'T' or 'X' or 'O';
     }
 

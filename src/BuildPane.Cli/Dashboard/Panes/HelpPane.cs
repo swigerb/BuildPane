@@ -21,7 +21,7 @@ internal static class HelpPane
         PaneLine.Text(" History: ↑/↓ select, Enter details, L full log (/ search), X rerun"),
         PaneLine.Text(" Runners: ↑/↓ PgUp/PgDn select, Enter show on Overview, Esc back"),
         PaneLine.Text(" Builds: Enter open or log, O browser, X rerun, C cancel, W start a workflow"),
-        PaneLine.Text(" Machines: ↑/↓ select, Enter its runners or try again, Esc back"),
+        PaneLine.Text(" Machines: ↑/↓ select, Enter its runners or try again, R D C its runner (asks first)"),
         PaneLine.Text(" R  Restart idle (select with N); D  Drain/Pause or Resume focused runner"),
         PaneLine.Text(" A  Pause or resume all runners (asks first)"),
         PaneLine.Text(" C  Cancel the focused runner's job; T  Its processes, K ends one (asks first)"),

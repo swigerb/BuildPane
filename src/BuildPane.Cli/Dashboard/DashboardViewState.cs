@@ -10,8 +10,9 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     public BuildsViewState Builds { get; } = new();
     public MachinesViewState Machines { get; } = new();
 
-    /// <summary>Set when the whole dashboard shows another machine, which can only be looked at.</summary>
+    /// <summary>Set when the whole dashboard shows another machine.</summary>
     public string? Machine { get; set; }
+    public bool MachineViewOnly { get; set; }
     public ProcessesViewState Processes { get; } = new();
     public DashboardTab Tab { get; private set; }
 
@@ -76,20 +77,34 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     /// <summary>False when the terminal has too few rows to show the question. Nothing is asked or confirmed then.</summary>
     public bool CancelVisible { get; set; } = true;
     private string? cancelQuestion;
-    public void AskCancel(RunnerState runner, JobExecution job)
+    /// <param name="machine">Set when the runner is on another machine.</param>
+    public void AskCancel(RunnerState runner, JobExecution job, string? machine = null)
     {
         CancelRequest = (runner.RunnerId, job.Id);
-        cancelQuestion = $"Cancel this job? [Y] Yes  [N] No: {job.JobName} on {runner.Name}";
+        cancelQuestion = $"Cancel this job{(machine is null ? "" : " on " + machine)}? [Y] Yes  [N] No: {job.JobName} on {runner.Name}";
     }
+    /// <summary>A change to a runner of another machine that waits for an answer.</summary>
+    public (DashboardCommand Command, string Machine)? MachineRequest { get; private set; }
+    private string? machineQuestion;
+    /// <param name="question">The change, such as "Restart a runner".</param>
+    public void AskMachine(DashboardCommand command, string machine, string question, RunnerState runner)
+    {
+        MachineRequest = (command, machine);
+        // The machine comes first, because a narrow terminal cuts the end off.
+        machineQuestion = $"{question} on {machine}? [Y] Yes  [N] No: {runner.Name}";
+    }
+    public void ClearMachine() { MachineRequest = null; machineQuestion = null; }
+    /// <summary>Why a runner is not in the list anymore.</summary>
+    internal string? Disconnected(string? runnerId) => Machines.Find(runnerId) is ({ Snapshot: null } machine, _) ? $"{machine.Profile.Name} is not connected anymore." : null;
     public void ClearCancel() { CancelRequest = null; cancelQuestion = null; }
     /// <summary>The runners that a pending question would pause, and those that it would resume.</summary>
     public (IReadOnlyList<string> Pause, IReadOnlyList<string> Resume)? AllRequest { get; private set; }
-    public void AskAll(IReadOnlyList<RunnerState> runners)
+    public void AskAll(IReadOnlyList<RunnerState> runners, string? machine = null)
     {
         RunnerState[] resume = [.. runners.Where(UserPaused)], pause = [.. runners.Where(runner => !UserPaused(runner))];
         int jobs = pause.Count(runner => runner.CurrentJob is { CompletedAt: null });
         AllRequest = ([.. pause.Select(runner => runner.RunnerId)], [.. resume.Select(runner => runner.RunnerId)]);
-        allQuestion = "All runners?" + (pause.Length == 0 ? "" : $" [P] Pause {pause.Length}" + (jobs == 0 ? "" : $", {Panes.Display.Count(jobs, "job")} will finish first"))
+        allQuestion = $"All runners{(machine is null ? "" : " on " + machine)}?" + (pause.Length == 0 ? "" : $" [P] Pause {pause.Length}" + (jobs == 0 ? "" : $", {Panes.Display.Count(jobs, "job")} will finish first"))
             + (resume.Length == 0 ? "" : $" [R] Resume {resume.Length}") + " [N] No";
     }
     public void ClearAll() { AllRequest = null; allQuestion = null; }
@@ -103,7 +118,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
     {
         if (CancelRequest is not { } request || snapshot.Runners.Any(runner => runner.RunnerId == request.RunnerId && runner.CurrentJob is { CompletedAt: null } job && job.Id == request.JobId)) return false;
         ClearCancel();
-        SetNotice("That job has already finished.");
+        SetNotice(Disconnected(request.RunnerId) ?? "That job has already finished.");
         return true;
     }
     /// <summary>Closes the processes when their job ends or their runner is no longer the focused one.</summary>
@@ -117,7 +132,7 @@ public sealed class DashboardViewState(int logBufferLines = 2000)
         if (runner?.RunnerId == target.RunnerId) SetNotice("That job has already finished.");
         return true;
     }
-    public string? VisibleNotice => cancelQuestion ?? allQuestion ?? Notice ?? PersistentNotice;
+    public string? VisibleNotice => cancelQuestion ?? machineQuestion ?? allQuestion ?? Notice ?? PersistentNotice;
     public void StampNotice(DateTimeOffset now) { if (noticeStarted is not null && noticeUntil is null) noticeUntil = now.AddSeconds(5); }
 
     public void TogglePause()

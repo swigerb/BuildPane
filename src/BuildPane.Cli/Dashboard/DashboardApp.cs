@@ -17,7 +17,8 @@ public sealed record BuildsAccess(BuildsMonitor Monitor, IBuildsClient Client, B
 /// <param name="Monitor">Runs for as long as the dashboard is open. Null when no machines are configured.</param>
 /// <param name="Problem">Why the configured machines could not be read.</param>
 /// <param name="Name">Set when the source itself is another machine.</param>
-public sealed record MachinesAccess(MachinesMonitor? Monitor = null, string? Problem = null, string? Name = null);
+/// <param name="ViewOnly">Whether that machine takes no changes from here.</param>
+public sealed record MachinesAccess(MachinesMonitor? Monitor = null, string? Problem = null, string? Name = null, bool ViewOnly = false);
 
 public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, IKeyReader keys, TimeProvider time, int logBufferLines = 2000,
     MinuteMultipliers? multipliers = null, NotificationSettings? notifications = null, IRunHistoryStore? history = null, RerunService? rerun = null,
@@ -28,7 +29,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
 
     public async Task<string?> RunAsync(CancellationToken cancellationToken = default)
     {
-        var view = new DashboardViewState(logBufferLines) { Mode = source.Mode, MinuteMultipliers = multipliers ?? new(), Machine = machines?.Name };
+        var view = new DashboardViewState(logBufferLines) { Mode = source.Mode, MinuteMultipliers = multipliers ?? new(), Machine = machines?.Name, MachineViewOnly = machines?.ViewOnly == true };
         view.Machines.Problem = machines?.Problem;
         var notifier = new JobNotifier(source.Current, time.GetUtcNow(), notifications ?? new());
         var hotkeys = new HotkeyController(keys);
@@ -407,7 +408,13 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         (DashboardCommand, Task<DashboardCommandResult>) Send(DashboardCommand command, CancellationToken token)
         {
             Task<DashboardCommandResult> task;
-            try { task = source.SendAsync(command, token); }
+            try
+            {
+                // Only a runner of another machine has a slash in its ID, and it must never reach the daemon here.
+                task = command.RunnerId?.Split('/', 2) is [var machine, var runner]
+                    ? machines?.Monitor?.SendAsync(machine, command with { RunnerId = runner }, token) ?? Task.FromResult(new DashboardCommandResult(false, $"{machine} is not connected."))
+                    : source.SendAsync(command, token);
+            }
             catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
             { task = Task.FromException<DashboardCommandResult>(exception); }
             return (command, task);

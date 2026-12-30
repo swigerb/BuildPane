@@ -83,7 +83,7 @@ internal static class MachinesPane
         if (view.Machines.Selected is { } machine)
         {
             Add($"{machine.Profile.Name}  |  {(machine.Profile.Wsl is { } wsl ? "WSL " + wsl : "SSH " + machine.Profile.Ssh)}"
-                + (machine.Snapshot is { } remote ? $"  |  BuildPane {remote.Version}  |  view only" : ""), Color.White, true);
+                + (machine.Snapshot is { } remote ? $"  |  BuildPane {remote.Version}{(machine.Profile.ViewOnly ? "  |  view only" : "")}" : ""), Color.White, true);
             foreach (string line in Wrap(machine.Message, Math.Max(1, width - 1)).Take(3)) Add(line, Color.Yellow);
             if (machine.Snapshot is null)
             {

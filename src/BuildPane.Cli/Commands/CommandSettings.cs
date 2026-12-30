@@ -96,7 +96,7 @@ public sealed class DashboardSettings : WatchSettings
     public bool Skill { get; init; }
 
     [CommandOption("--machine")]
-    [Description("Show another machine that is listed under \"machines\" in config.json. View only.")]
+    [Description("Show another machine that is listed under \"machines\" in config.json.")]
     public string? Machine { get; init; }
 }
 

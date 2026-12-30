@@ -297,7 +297,7 @@ public sealed class RunnerBridgeTests
 
         DashboardCommandResult refused = await client.SendAsync(new(kind, "r"), deadline.Token);
         Assert.False(refused.Accepted);
-        Assert.Contains("Restart the daemon", refused.Message);
+        Assert.Contains("Update BuildPane if needed, restart the daemon", refused.Message);
 
         // The next frame is the shutdown, so nothing was sent before it and an old daemon can still be stopped.
         Task<DashboardCommandResult> stopping = client.SendAsync(new(DashboardCommandKind.Shutdown), deadline.Token);

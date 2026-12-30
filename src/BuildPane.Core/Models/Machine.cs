@@ -14,6 +14,9 @@ public sealed record MachineProfile
 
     /// <summary>Path of BuildPane on that machine, for when it is not on the <c>PATH</c> there.</summary>
     public string? Command { get; init; }
+
+    /// <summary>Whether its runners can only be looked at from here. This prevents mistakes and is no protection against somebody who can use <c>ssh</c>.</summary>
+    public bool ViewOnly { get; init; }
 }
 
 public enum MachineStatus

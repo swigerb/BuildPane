@@ -68,7 +68,7 @@ internal static class RunnersPane
         DashboardSnapshot source = other is var (machine, _) ? machine.Snapshot! with { CapturedAt = snapshot.CapturedAt } : snapshot;
         foreach ((_, string warning) in source.SupportWarnings().Where(warning => warning.RunnerId == (other?.Id ?? runner.RunnerId)))
             lines.Add(PaneLine.Text(PaneContent.Shorten(" ! " + (other is null ? "" : $"On {other.Value.Machine.Profile.Name}: ") + warning, width), Color.Yellow));
-        if (other is not null) lines.Add(PaneLine.Text(PaneContent.Shorten($" View only. Live output: buildpane watch --machine {other.Value.Machine.Profile.Name}", width), Color.Grey));
+        if (other is not null) lines.Add(PaneLine.Text(PaneContent.Shorten($" {(other.Value.Machine.Profile.ViewOnly ? "View only. " : "")}Live output: buildpane watch --machine {other.Value.Machine.Profile.Name}", width), Color.Grey));
         return lines;
     }
 

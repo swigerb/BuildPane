@@ -38,7 +38,7 @@ public static class DashboardView
         view.Builds.Visible = mainHeight > 0;
         view.Processes.Visible = mainHeight >= 2 && !view.HelpOpen && view.Processes.Target is not null;
         var root = new Layout("root");
-        var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width, view.VisibleNotice, view.Machine, view.Update)).Size(headerHeight) };
+        var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width, view.VisibleNotice, view.MachineViewOnly ? view.Machine + " (view only)" : view.Machine, view.Update)).Size(headerHeight) };
         if (tabHeight > 0) rows.Add(new Layout("tabs", TabBar.Render(snapshot, view.Tab, width, view.Machines)).Size(tabHeight));
         if (mainHeight > 0)
         {
@@ -90,7 +90,7 @@ public static class DashboardView
         }
         if (footerHeight > 0)
         {
-            rows.Add(new Layout("footer", FooterPane.Render(view.Mode, width, view.Machine is not null)).Size(footerHeight));
+            rows.Add(new Layout("footer", FooterPane.Render(view.Mode, width, view.MachineViewOnly)).Size(footerHeight));
         }
         root.SplitRows(rows.ToArray());
         return new DashboardFrame(root, width, height);

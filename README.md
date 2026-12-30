@@ -259,7 +259,9 @@ BuildPane never asks for a password. Set up a key for SSH and connect once with 
 
 Machines that answer add their runners to the Runners tab as `linux/api-1`. A machine that doesn't is shown with the reason and tried again after 5 seconds, then less and less often up to every 5 minutes; `Enter` on the Machines tab tries at once. For the whole dashboard of one machine with live output, run `buildpane watch --machine linux`, which also works with `--no-tui` and `--json`.
 
-Other machines are view only: pausing, restarting and canceling work only on the machine itself. The Builds tab, the notifications and the totals are those of this computer. Changes to `machines` apply the next time you open the dashboard.
+`R`, `D` and `C` also work on the runners of other machines: select one in the Runners tab, or press the key on the Machines tab. They restart it, pause or resume it, or cancel its job, after a question that names the machine. If the connection is lost before the answer arrives, BuildPane says that it does not know whether the change was made. A daemon that is too old for a change says so. To only look at a machine, add `"viewOnly": true` to its entry. That prevents mistakes, but whoever can sign in there can still run `buildpane` there.
+
+The Builds tab, the notifications and the totals are those of this computer. Changes to `machines` apply the next time you open the dashboard.
 
 ### Take over an existing runner
 

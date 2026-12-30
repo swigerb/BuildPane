@@ -135,20 +135,21 @@ public sealed class MachinesTests
     }
 
     [Fact]
-    public void Runners_of_other_machines_take_no_commands()
+    public void Runners_of_a_view_only_machine_take_no_commands()
     {
         DashboardSnapshot local = Snapshot("runner"), remote = Snapshot("runner");
         var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "runner", JobName = "build", StartedAt = Now };
         remote = remote with { Runners = [remote.Runners[0] with { Status = RunnerStatus.Busy, CurrentJob = job }] };
-        DashboardViewState view = View(new MachineState(Linux, MachineStatus.Connected, remote));
+        DashboardViewState view = View(new MachineState(Linux with { ViewOnly = true }, MachineStatus.Connected, remote));
         view.SelectTab(DashboardTab.Runners);
         Press(view, local, ConsoleKey.DownArrow, 1);
         foreach (char key in "rdct")
         {
             view.SetNotice(null);
             Assert.Null(Press(view, local, key));
-            Assert.StartsWith("linux is view only", view.Notice);
+            Assert.StartsWith(key == 't' ? "To see its processes run: buildpane watch --machine linux" : "linux is view only", view.Notice);
             Assert.Null(view.CancelRequest);
+            Assert.Null(view.MachineRequest);
             Assert.Null(view.Processes.Target);
         }
         Press(view, local, ConsoleKey.Enter, 1);
@@ -161,19 +162,19 @@ public sealed class MachinesTests
     }
 
     [Fact]
-    public async Task A_dashboard_of_another_machine_shows_processes_and_refuses_the_rest()
+    public async Task A_dashboard_of_a_view_only_machine_shows_processes_and_refuses_the_rest()
     {
         DashboardSnapshot snapshot = Snapshot("runner");
         var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "runner", JobName = "build", StartedAt = Now };
         snapshot = snapshot with { Runners = [snapshot.Runners[0] with { Status = RunnerStatus.Busy, CurrentJob = job }] };
-        var view = new DashboardViewState { Mode = DashboardMode.Attached, Machine = "linux" };
+        var view = new DashboardViewState { Mode = DashboardMode.Attached, Machine = "linux", MachineViewOnly = true };
         string frame = Frame(snapshot, view, 160, 45);
         Assert.Contains("linux (view only)", frame);
         Assert.DoesNotContain("[R]", frame);
         Assert.DoesNotContain("[D]", frame);
         Assert.DoesNotContain("[C]", frame);
         Assert.Contains("[Q] Detach  [P] Pause  [F] Filter  [H] History  [N] Next  [T] Processes  [?] Help", frame);
-        foreach (char key in "rdc")
+        foreach (char key in "rdca")
         {
             Assert.Null(Press(view, snapshot, key));
             Assert.StartsWith("linux is view only", view.Notice);
@@ -187,10 +188,150 @@ public sealed class MachinesTests
         Assert.Null(view.Processes.Confirming);
 
         var source = new Source(snapshot);
-        var viewOnly = new ViewOnlySource(source, "linux");
+        var viewOnly = new MachineSource(source, Linux with { ViewOnly = true });
         foreach (DashboardCommandKind kind in Enum.GetValues<DashboardCommandKind>())
             Assert.Equal(kind == DashboardCommandKind.ListProcesses, (await viewOnly.SendAsync(new(kind, "runner"), Token)).Accepted);
         Assert.Equal(DashboardCommandKind.ListProcesses, Assert.Single(source.Commands).Kind);
+    }
+
+    [Fact]
+    public void Changes_on_another_machine_are_asked_first_with_its_name()
+    {
+        DashboardSnapshot local = Snapshot("runner"), remote = Snapshot("runner");
+        DashboardViewState view = View(new MachineState(Linux, MachineStatus.Connected, remote));
+        void Show(RunnerStatus status, JobExecution? job = null) =>
+            view.Machines.Items = [new(Linux, MachineStatus.Connected, remote with { Runners = [remote.Runners[0] with { Status = status, CurrentJob = job }] })];
+        view.SelectTab(DashboardTab.Runners);
+        Press(view, local, ConsoleKey.DownArrow, 1);
+        foreach ((char key, RunnerStatus status, DashboardCommandKind kind, string question) in new[]
+        {
+            ('r', RunnerStatus.Listening, DashboardCommandKind.RestartRunner, "Restart a runner on linux?"),
+            ('d', RunnerStatus.Listening, DashboardCommandKind.PauseRunner, "Pause a runner on linux?"),
+            ('d', RunnerStatus.Paused, DashboardCommandKind.ResumeRunner, "Resume a runner on linux?"),
+        })
+        {
+            Show(status);
+            Assert.Null(Press(view, local, key));
+            Assert.Contains(question, Frame(local, view, 80, 24));
+            Assert.Null(Press(view, local, 'n'));
+            Assert.Null(Press(view, local, 'y'));
+            Press(view, local, key);
+            Assert.Equal(new(kind, "linux/runner"), Press(view, local, 'y'));
+            Assert.EndsWith("requested on linux.", view.Notice);
+            Assert.Null(Press(view, local, 'y'));
+        }
+
+        var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "runner", JobName = "build", StartedAt = Now };
+        Show(RunnerStatus.Listening);
+        Press(view, local, 'r');
+        Show(RunnerStatus.Busy, job);
+        Assert.Null(Press(view, local, 'y'));
+        Assert.StartsWith("Restart waits", view.Notice);
+        Press(view, local, 'c');
+        Assert.Contains("Cancel this job on linux?", Frame(local, view, 80, 24));
+        Assert.Equal(new(DashboardCommandKind.CancelJob, "linux/runner", JobId: job.Id), Press(view, local, 'y'));
+
+        foreach (char key in "dc")
+        {
+            Show(RunnerStatus.Busy, job);
+            view.MoveRunner(view.Visible(local), 1);
+            Press(view, local, key);
+            view.Machines.Items = [new(Linux, MachineStatus.Unreachable)];
+            Assert.Null(Press(view, local, 'y'));
+            Assert.Equal("linux is not connected anymore.", view.Notice);
+            Assert.Null(view.CancelRequest);
+            Assert.Null(view.MachineRequest);
+        }
+    }
+
+    [Fact]
+    public void Keys_on_the_machines_tab_ask_about_its_only_runner_or_let_one_be_selected()
+    {
+        DashboardSnapshot local = Snapshot("near");
+        DashboardViewState view = View(new(Linux, MachineStatus.Connected, Snapshot("far")), new(Vm, MachineStatus.Connected, Snapshot("a", "b")),
+            new(Vm with { Name = "look", ViewOnly = true }, MachineStatus.Connected, Snapshot("x")), new(Vm with { Name = "gone" }, MachineStatus.Unreachable));
+        view.SelectTab(DashboardTab.Machines);
+        Assert.Null(Press(view, local, 'r'));
+        Assert.Equal((DashboardTab.Machines, null), (view.Tab, view.Notice));
+        Press(view, local, ConsoleKey.DownArrow, 1);
+        Assert.Null(Press(view, local, 'd'));
+        Assert.Equal((DashboardTab.Runners, "linux/far"), (view.Tab, view.FocusedRunnerId));
+        Assert.Contains("Pause a runner on linux?", Frame(local, view, 120, 30));
+        Assert.Equal(new(DashboardCommandKind.PauseRunner, "linux/far"), Press(view, local, 'y'));
+
+        view.SelectTab(DashboardTab.Machines);
+        Press(view, local, ConsoleKey.DownArrow, 1);
+        Assert.Null(Press(view, local, 'r'));
+        Assert.Equal((DashboardTab.Runners, "build-vm/a", "Select a runner of build-vm, then press R again."), (view.Tab, view.FocusedRunnerId, view.Notice));
+        Assert.Null(view.MachineRequest);
+
+        view.SelectTab(DashboardTab.Machines);
+        Press(view, local, ConsoleKey.DownArrow, 1);
+        Press(view, local, 'c');
+        Assert.StartsWith("look is view only", view.Notice);
+        Press(view, local, ConsoleKey.DownArrow, 1);
+        Press(view, local, 'c');
+        Assert.Equal((DashboardTab.Machines, "gone is not connected."), (view.Tab, view.Notice));
+    }
+
+    [Fact]
+    public void A_dashboard_of_another_machine_names_it_in_every_question()
+    {
+        DashboardSnapshot snapshot = Snapshot("runner");
+        var job = new JobExecution { Id = Guid.NewGuid(), RunnerId = "runner", JobName = "build", StartedAt = Now };
+        DashboardSnapshot busy = snapshot with { Runners = [snapshot.Runners[0] with { Status = RunnerStatus.Busy, CurrentJob = job }] };
+        var view = new DashboardViewState { Mode = DashboardMode.Attached, Machine = "linux" };
+        Assert.Contains("[R] Restart", Frame(snapshot, view, 160, 45));
+        Press(view, snapshot, 'r');
+        Assert.Contains("Restart a runner on linux?", Frame(snapshot, view, 160, 45));
+        Assert.Equal(new(DashboardCommandKind.RestartRunner, "runner"), Press(view, snapshot, 'y'));
+        Press(view, snapshot, 'a');
+        Assert.Contains("All runners on linux?", Frame(snapshot, view, 160, 45));
+        Press(view, snapshot, 'n');
+        Press(view, busy, 't');
+        view.Processes.Update(view.Processes.Target!.Value, new(true) { Processes = [new(new(7, 1), 0, "node", null, 1, 1, Now)] });
+        Frame(busy, view, 160, 45);
+        Press(view, busy, 'k');
+        Assert.Contains("End node (7) on linux and everything", Frame(busy, view, 160, 45));
+    }
+
+    [Fact]
+    public async Task The_dashboard_sends_a_change_to_the_right_machine_and_tells_what_came_of_it()
+    {
+        var connector = new Connector();
+        var remote = new Source(Snapshot("runner")) { Answer = new(false, "The running daemon is too old to pause or resume runners.") };
+        connector.Answers["linux"] = () => Task.FromResult(new MachineConnection(MachineStatus.Connected, remote));
+        var near = new Source(Snapshot("runner"));
+        var console = new LiveConsole(160, 30);
+        var keys = new Keys('5');
+        Task<string?> running = new DashboardApp(console, near, keys, TimeProvider.System, machines: new(new([Linux], connector, TimeProvider.System))).RunAsync(Token);
+        await UntilAsync(() => console.Output.Contains("Connected", StringComparison.Ordinal));
+        // The arrow for the selection.
+        keys.Add('\0');
+        keys.Add('d');
+        await UntilAsync(() => console.Output.Contains("Pause a runner on linux?", StringComparison.Ordinal));
+        keys.Add('y');
+        await UntilAsync(() => console.Output.Contains("linux: The running daemon is too old to pause", StringComparison.Ordinal));
+        Assert.Equal(new(DashboardCommandKind.PauseRunner, "runner"), Assert.Single(remote.Commands));
+        Assert.Empty(near.Commands);
+        keys.Add('q');
+        await running.WaitAsync(TimeSpan.FromSeconds(10), Token);
+    }
+
+    [Fact]
+    public async Task A_connection_lost_during_a_change_leaves_its_outcome_open()
+    {
+        var source = new Source(Snapshot("runner")) { Answer = new(false, "The daemon connection was lost.") };
+        await using var machine = new MachineSource(source, Linux);
+        Assert.Equal("linux: The daemon connection was lost.", (await machine.SendAsync(new(DashboardCommandKind.RestartRunner, "runner"), Token)).Message);
+        source.Complete("gone");
+        DashboardCommandResult result = await machine.SendAsync(new(DashboardCommandKind.RestartRunner, "runner"), Token);
+        Assert.Equal((false, "The connection to linux was lost, so it is not known whether this was done."), (result.Accepted, result.Message));
+        Assert.False((await machine.SendAsync(new(DashboardCommandKind.Shutdown), Token)).Accepted);
+        Assert.Equal(2, source.Commands.Count);
+
+        var monitor = new MachinesMonitor([Linux], new Connector(), new FakeTimeProvider(Now));
+        Assert.Equal(new(false, "linux is not connected."), await monitor.SendAsync("linux", new(DashboardCommandKind.RestartRunner, "runner"), Token));
     }
 
     [Fact]
@@ -212,9 +353,10 @@ public sealed class MachinesTests
 
         Press(view, local, ConsoleKey.DownArrow, 1);
         frame = Frame(local, view, 120, 40);
-        Assert.Contains("linux  |  WSL Ubuntu  |  BuildPane 9.8.7  |  view only", frame);
+        Assert.Contains("linux  |  WSL Ubuntu  |  BuildPane 9.8.7", frame);
+        Assert.DoesNotContain("view only", frame);
         Assert.Contains("● b  Listening", frame);
-        foreach (char key in "rdnctxo") Assert.Null(Press(view, local, key));
+        foreach (char key in "ntxo") Assert.Null(Press(view, local, key));
         Assert.Null(view.Notice);
 
         Press(view, local, ConsoleKey.DownArrow, 1);
@@ -376,7 +518,8 @@ public sealed class MachinesTests
         public bool TryReadKey(out ConsoleKeyInfo key)
         {
             bool found = queue.TryDequeue(out char next);
-            key = new(next, 0, false, false, false);
+            // A zero is the down arrow.
+            key = new(next, found && next == '\0' ? ConsoleKey.DownArrow : 0, false, false, false);
             return found;
         }
     }
@@ -406,6 +549,7 @@ public sealed class MachinesTests
         private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal DashboardSnapshot Snapshot { get; set; } = snapshot;
         internal List<DashboardCommand> Commands { get; } = [];
+        internal DashboardCommandResult Answer { get; init; } = new(true);
         internal bool Disposed { get; private set; }
         internal int Unread => logs.Reader.Count;
         public DashboardMode Mode => DashboardMode.Attached;
@@ -414,7 +558,7 @@ public sealed class MachinesTests
         internal void Log(LogEntry entry) => logs.Writer.TryWrite(entry);
         internal void Complete(string? reason) { completion.TrySetResult(reason); logs.Writer.TryComplete(); }
         public IAsyncEnumerable<LogEntry> ReadLogsAsync(CancellationToken cancellationToken = default) => logs.Reader.ReadAllAsync(cancellationToken);
-        public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default) { Commands.Add(command); return Task.FromResult(new DashboardCommandResult(true)); }
+        public Task<DashboardCommandResult> SendAsync(DashboardCommand command, CancellationToken cancellationToken = default) { Commands.Add(command); return Task.FromResult(Answer); }
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     }
 }
