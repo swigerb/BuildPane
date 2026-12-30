@@ -4,6 +4,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="YamlDotNet" />
     <ProjectReference Include="..\BuildPane.Core\BuildPane.Core.csproj" />
   </ItemGroup>
 </Project>

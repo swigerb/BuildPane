@@ -14,6 +14,9 @@ public sealed class ProcessRunner : IProcessRunner
         process.StartInfo.RedirectStandardOutput = true;
         process.StartInfo.RedirectStandardError = true;
         process.StartInfo.RedirectStandardInput = true;
+        // Windows would read it with the code page of the console, but gh always writes UTF-8.
+        if (Path.GetFileNameWithoutExtension(spec.FileName).Equals("gh", StringComparison.OrdinalIgnoreCase))
+            process.StartInfo.StandardOutputEncoding = process.StartInfo.StandardErrorEncoding = new System.Text.UTF8Encoding(false);
         process.Start();
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);

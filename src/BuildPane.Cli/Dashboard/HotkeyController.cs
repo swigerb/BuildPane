@@ -1,3 +1,4 @@
+using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Cli.Machines;
 using BuildPane.Core.Models;
 
@@ -17,6 +18,9 @@ public sealed class HotkeyController(IKeyReader keys)
     public IReadOnlyList<string> MachineRetries => machineRetries;
     /// <summary>Jobs whose full log was asked for.</summary>
     public IReadOnlyList<JobExecution> LogRequests => logRequests;
+    /// <summary>Jobs on GitHub whose log was asked for.</summary>
+    public IReadOnlyList<WorkflowJob> BuildLogRequests => buildLogRequests;
+    private readonly List<WorkflowJob> buildLogRequests = [];
     private readonly List<JobExecution> logRequests = [];
     private readonly List<string> machineRetries = [];
     private readonly List<(WorkflowRun, BuildAction)> buildRequests = [];
@@ -26,14 +30,15 @@ public sealed class HotkeyController(IKeyReader keys)
     /// <summary>Whether the last <see cref="Poll"/> read a key, which can change what is shown.</summary>
     public bool KeysRead { get; private set; }
     public void ResetQuit() { QuitRequested = false; }
-    public void ResetBuildRequests() { buildRequests.Clear(); browserRequests.Clear(); }
+    public void ResetBuildRequests() { buildRequests.Clear(); browserRequests.Clear(); buildLogRequests.Clear(); }
     public void ResetMachineRetries() => machineRetries.Clear();
     public void ResetHistoryRequests() { historyRequests.Clear(); rerunRequests.Clear(); logRequests.Clear(); }
 
     public DashboardCommand? Handle(ConsoleKeyInfo key, DashboardSnapshot local, DashboardViewState view)
     {
         DashboardSnapshot snapshot = view.Visible(local);
-        if (view.HistoryOpen && view.JobLog.Job is not null && HandleJobLog(key, view)) return null;
+        if (view.ShownLog is { } log && HandleJobLog(key, log, view)) return null;
+        if (view.Tab == DashboardTab.Builds && view.Builds.Start.IsOpen && HandleStart(key, view)) return null;
         // An answer that arrives just after the job ended must not act as an ordinary key.
         if (view.SyncCancel(snapshot) && (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) is 'Y' or 'N')) return null;
         if (view.CancelRequest is { } request)
@@ -230,12 +235,11 @@ public sealed class HotkeyController(IKeyReader keys)
         }
     }
 
-    private static bool HandleJobLog(ConsoleKeyInfo key, DashboardViewState view)
+    private bool HandleJobLog(ConsoleKeyInfo key, JobLogViewState log, DashboardViewState view)
     {
-        JobLogViewState log = view.JobLog;
         if (view.HelpOpen && key.Key == ConsoleKey.Escape) { view.ToggleHelp(); return true; }
         // Help covers the log, so only the keys that lead elsewhere work.
-        if (view.HelpOpen) return !LeavesLog(key);
+        if (view.HelpOpen) return !LeavesPane(key);
         if (log.Input is not null)
         {
             // Letters are text here, not keys of the dashboard.
@@ -262,13 +266,61 @@ public sealed class HotkeyController(IKeyReader keys)
             case '/': log.StartInput(); return true;
             case 'n': log.Find(1); return true;
             case 'N': log.Find(-1); return true;
+            case 'e': log.FindError(1); return true;
+            case 'E': log.FindError(-1); return true;
             case 'l' or 'L': log.Close(); return true;
+            case 'o' or 'O': if (log.Page is { } page) browserRequests.Add(page); return true;
         }
         // The rest acts on runners or on the live output, which are not shown.
-        return !LeavesLog(key);
+        return !LeavesPane(key);
     }
 
-    private static bool LeavesLog(ConsoleKeyInfo key)
+    private static bool HandleStart(ConsoleKeyInfo key, DashboardViewState view)
+    {
+        WorkflowStartViewState start = view.Builds.Start;
+        if (view.HelpOpen && key.Key == ConsoleKey.Escape) { view.ToggleHelp(); return true; }
+        if (view.HelpOpen) return !LeavesPane(key);
+        if (start.Discarding)
+        {
+            if (key.Key is ConsoleKey.Enter or ConsoleKey.Escape) start.Escape();
+            return true;
+        }
+        if (start.Input is not null)
+        {
+            // Letters are text here, not keys of the dashboard.
+            if (key.Key == ConsoleKey.Escape) start.Escape();
+            else if (key.Key == ConsoleKey.Enter) start.Enter();
+            else if (key.Key == ConsoleKey.Backspace) start.Erase();
+            else if (!char.IsControl(key.KeyChar)) start.Type(key.KeyChar);
+            return true;
+        }
+        if (start.Step == StartStep.Confirm)
+        {
+            // Only Y starts it, so a stray Enter does nothing.
+            if (char.ToUpperInvariant(key.KeyChar) == 'Y') { if (view.Builds.Visible) start.Confirm(); }
+            else if (key.Key is ConsoleKey.UpArrow or ConsoleKey.PageUp) start.Move(key.Key == ConsoleKey.UpArrow ? -1 : -8);
+            else if (key.Key is ConsoleKey.DownArrow or ConsoleKey.PageDown) start.Move(key.Key == ConsoleKey.DownArrow ? 1 : 8);
+            else if (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) == 'N') start.Escape();
+            else return !LeavesPane(key);
+            return true;
+        }
+        switch (key.Key)
+        {
+            case ConsoleKey.Escape: start.Escape(); return true;
+            case ConsoleKey.UpArrow: start.Move(-1); return true;
+            case ConsoleKey.DownArrow: start.Move(1); return true;
+            case ConsoleKey.PageUp: start.Move(-8); return true;
+            case ConsoleKey.PageDown: start.Move(8); return true;
+            case ConsoleKey.LeftArrow: start.Change(-1); return true;
+            case ConsoleKey.RightArrow or ConsoleKey.Spacebar: start.Change(1); return true;
+            case ConsoleKey.Enter: start.Enter(); return true;
+        }
+        if (key.KeyChar == ' ') { start.Change(1); return true; }
+        return !LeavesPane(key);
+    }
+
+    /// <summary>Keys that show something else, and so still work over a log or a form.</summary>
+    private static bool LeavesPane(ConsoleKeyInfo key)
     {
         return key.Key == ConsoleKey.Tab || key.KeyChar is '\t' or '?' || char.ToUpperInvariant(key.KeyChar) is 'Q' or 'H' || DashboardTabs.ForKey(key.KeyChar) is not null;
     }
@@ -339,7 +391,14 @@ public sealed class HotkeyController(IKeyReader keys)
             case ConsoleKey.PageDown: builds.Move(8); return true;
             case ConsoleKey.Enter:
                 if (builds.Opened is null) builds.Open();
-                else if (builds.SelectedJob is { } job && !(job is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } && view.ShowRunner(snapshot, job.RunnerId!)))
+                else if (builds.SelectedJob is not { } job) return true;
+                else if (BuildsPane.HasLog(job))
+                {
+                    builds.Log.Open(job);
+                    buildLogRequests.Add(job);
+                }
+                // Only the browser shows the output of a job that runs elsewhere.
+                else if (!(job is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } && view.ShowRunner(snapshot, job.RunnerId!)))
                     browserRequests.Add((job.RunId, job.Url));
                 return true;
         }
@@ -348,6 +407,10 @@ public sealed class HotkeyController(IKeyReader keys)
             case 'O': if (builds.SelectedRun is { } run) browserRequests.Add((run.Id, run.Url)); return true;
             case 'X': if (builds.Visible) builds.Ask(BuildAction.RerunFailedJobs); return true;
             case 'C': if (builds.Visible) builds.Ask(BuildAction.CancelRun); return true;
+            case 'W':
+                if (builds.Snapshot is not { Repositories.Count: > 0 } known) view.SetNotice("No repositories to start a workflow in.");
+                else builds.Start.Open(known.Repositories, builds.SelectedRun?.Repository);
+                return true;
             // These act on a runner, and this tab shows none.
             case 'R' or 'D' or 'N': return true;
             default: return false;

@@ -22,6 +22,9 @@ public interface IBuildsClient
     /// <summary>The jobs of the latest attempt, with their steps.</summary>
     Task<IReadOnlyList<WorkflowJob>> GetJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default);
 
+    /// <summary>The masked log of a finished job, from whichever runner. Null when GitHub has none, or not anymore.</summary>
+    Task<IReadOnlyList<JobLogLine>?> GetJobLogAsync(GitHubRepository repository, long jobId, CancellationToken cancellationToken = default);
+
     Task RerunFailedJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default);
     Task CancelRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default);
 

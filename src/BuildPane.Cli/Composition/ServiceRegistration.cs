@@ -49,7 +49,9 @@ public static class ServiceRegistration
         services.AddSingleton<HttpClient>(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
         services.AddSingleton<IGitHubClient, GitHubClient>();
         services.AddSingleton<RerunService>();
-        services.AddSingleton<IBuildsClient, GitHubBuildsClient>();
+        services.AddSingleton<GitHubBuildsClient>();
+        services.AddSingleton<IBuildsClient>(sp => sp.GetRequiredService<GitHubBuildsClient>());
+        services.AddSingleton<IWorkflowsClient>(sp => sp.GetRequiredService<GitHubBuildsClient>());
         services.AddSingleton<IRepositoryDiscovery, RepositoryDiscovery>();
         services.AddSingleton<RunnerBatch>();
         services.AddSingleton<BuildsMonitor>(sp => new(sp.GetRequiredService<IBuildsClient>(), BuildTargets.Loader(

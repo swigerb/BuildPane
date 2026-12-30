@@ -69,6 +69,7 @@ Next to the overview above and [History](#history-and-stats), the dashboard has 
 | `buildpane daemon` | Supervise runners in the background | Yes (streams log entries) |
 | `buildpane status` | Show runners, daemon status, active jobs, job alerts and disk health | Yes |
 | `buildpane clean` | Reclaim stale runner work folders and diagnostic logs | Yes |
+| `buildpane workflow list`, `workflow run <workflow>` | List the workflows of a repository that can be started by hand, or start one; `--branch`, `--input name=value` and `--yes` answer its questions | Yes |
 | `buildpane builds` | List recent GitHub Actions runs on any runner; `--active` shows only unfinished ones, `--repository` another repository | Yes |
 | `buildpane history`, `buildpane stats` | Show the latest 50 runs or statistics for all matching history; use `--limit` to change how many | Yes |
 | `buildpane logs <run-id>`, `buildpane logs --last-failed` | Show failed steps and redacted log excerpts focused on the failure; a run ID shows all matching jobs. `--full` prints the [whole log](#full-job-logs), `--search <text>` the lines that contain a text | Yes |
@@ -96,7 +97,7 @@ A running daemon or dashboard picks up runners that you add or remove within a f
 
 The dashboard has four tabs: **Overview**, **Runners**, **Builds** and **History**. `Tab` and `Shift+Tab` move between them, and `1` to `4` jump to one. **Runners** lists every runner: `↑`/`↓` and `PgUp`/`PgDn` select one, the output, `R`, `D` and `C` follow the selection, and `Enter` shows it on Overview. A yellow `!` and a number mark a tab with runners or jobs that need attention. Each tab keeps its selection and scroll position.
 
-**Builds** lists recent, queued and running GitHub Actions runs for the repositories of your runners, including jobs on GitHub-hosted runners. `Enter` opens a run with its jobs, steps and runners; on a job, `Enter` shows the live output when a local runner has it, and otherwise opens its log in the browser. `O` opens the run in the browser, `X` reruns failed jobs and `C` cancels the run; both ask first. To add repositories, list them in `config.json`, as `owner/repo` or `host/owner/repo`:
+**Builds** lists recent, queued and running GitHub Actions runs for the repositories of your runners, including jobs on GitHub-hosted runners. `Enter` opens a run with its jobs, steps and runners; on a job, `Enter` shows its log, whichever runner ran it. The log of a failed job opens at the first error; `E` goes to the next one, `/` searches, and `O` opens the job in the browser. For a running job, `Enter` shows the live output when a local runner has it, and otherwise opens the browser, because GitHub has the log only after the job. GitHub deletes logs after a while, 90 days unless the repository says otherwise. In the lists, `O` opens the run in the browser, `X` reruns failed jobs and `C` cancels the run; both ask first. `W` starts a workflow by hand: choose it, fill in the branch and its inputs, and confirm. It offers the workflows that have a `workflow_dispatch` trigger, and needs write access to the repository. `buildpane workflow list` and `buildpane workflow run <file> --input name=value` do the same from the command line. To add repositories, list them in `config.json`, as `owner/repo` or `host/owner/repo`:
 
 ```json
 { "settings": { "repositories": ["octo/website"] } }

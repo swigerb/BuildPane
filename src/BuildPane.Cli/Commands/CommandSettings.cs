@@ -45,6 +45,32 @@ public sealed class BuildsSettings : OutputSettings
     public int Limit { get; init; } = 50;
 }
 
+public class WorkflowSettings : OutputSettings
+{
+    [CommandOption("--repository")]
+    [Description("The repository (owner/repo). Not needed when BuildPane knows only one.")]
+    public string? Repository { get; init; }
+}
+
+public sealed class WorkflowRunSettings : WorkflowSettings
+{
+    [CommandArgument(0, "<workflow>")]
+    [Description("File name, name or ID of the workflow.")]
+    public string Workflow { get; init; } = "";
+
+    [CommandOption("--branch")]
+    [Description("Branch or tag to run it on (default: the repository's default branch).")]
+    public string? Branch { get; init; }
+
+    [CommandOption("--input <NAME=VALUE>")]
+    [Description("Value of an input. Repeat it for each one.")]
+    public string[] Inputs { get; init; } = [];
+
+    [CommandOption("--yes")]
+    [Description("Start it without asking.")]
+    public bool Yes { get; init; }
+}
+
 public class WatchSettings : OutputSettings
 {
     [CommandOption("--no-tui")]

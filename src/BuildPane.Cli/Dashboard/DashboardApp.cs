@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 using BuildPane.Cli.Commands;
 using BuildPane.Cli.Machines;
@@ -10,7 +11,7 @@ using Spectre.Console.Rendering;
 namespace BuildPane.Cli.Dashboard;
 
 /// <summary>What the Builds tab needs. The monitor runs for as long as the dashboard is open.</summary>
-public sealed record BuildsAccess(BuildsMonitor Monitor, IBuildsClient Client, BrowserLauncher Browser);
+public sealed record BuildsAccess(BuildsMonitor Monitor, IBuildsClient Client, BrowserLauncher Browser, IWorkflowsClient? Workflows = null);
 
 /// <param name="Monitor">Runs for as long as the dashboard is open. Null when no machines are configured.</param>
 /// <param name="Problem">Why the configured machines could not be read.</param>
@@ -40,6 +41,9 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         var logTasks = new List<Task>();
         Task<((string, Guid) Target, DashboardCommandResult Result)?>? processTask = null;
         var buildTasks = new List<Task>();
+        CancellationTokenSource? buildLog = null;
+        // Answers that change what is shown are applied between frames, not while keys are handled.
+        var answers = new ConcurrentQueue<Action>();
         Task monitor = builds is null ? Task.CompletedTask : Task.Run(() => builds.Monitor.RunAsync(linked.Token), CancellationToken.None);
         Task others = machines?.Monitor is { } following ? Task.Run(() => following.RunAsync(linked.Token), CancellationToken.None) : Task.CompletedTask;
         bool quitSent = false;
@@ -142,13 +146,22 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
                         view.Builds.SetMessage(run.Id, action == BuildAction.CancelRun ? "Requesting cancellation..." : "Requesting rerun of failed jobs...");
                         buildTasks.Add(ActAsync(run, action, linked.Token));
                     }
+                    // Leaving a log ends its download.
+                    if (buildLog is not null && (view.Builds.Log.Title is null || hotkeys.BuildLogRequests.Count > 0)) { await buildLog.CancelAsync(); buildLog.Dispose(); buildLog = null; }
+                    if (hotkeys.BuildLogRequests is [.., { } wanted])
+                    {
+                        buildLog = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+                        buildTasks.Add(LoadBuildLogAsync(wanted, buildLog.Token));
+                    }
                     hotkeys.ResetBuildRequests();
+                    foreach (StartRequest request in view.Builds.Start.TakeRequests()) buildTasks.Add(StartWorkflowAsync(request, linked.Token));
                     foreach (string name in hotkeys.MachineRetries) machines?.Monitor?.Retry(name);
                     hotkeys.ResetMachineRetries();
                     foreach (Task done in buildTasks.Where(task => task.IsCompleted).ToArray()) { buildTasks.Remove(done); await done; }
                     if (monitor.IsFaulted) { view.SetNotice("Builds stopped updating: " + monitor.Exception.GetBaseException().Message); monitor = Task.CompletedTask; }
                     if (historyTask is { IsCompleted: true }) { await historyTask; historyTask = null; }
                     if (rerunTask is { IsCompleted: true }) { await rerunTask; rerunTask = null; }
+                    while (answers.TryDequeue(out Action? answer)) { answer(); changed = true; }
                     while (logs.Reader.TryRead(out LogEntry? entry))
                     {
                         view.Logs.Add(entry);
@@ -230,6 +243,7 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         finally
         {
             await linked.CancelAsync();
+            buildLog?.Dispose();
             try { await monitor; }
             catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
             catch (Exception) when (monitor.IsFaulted) { }
@@ -259,11 +273,49 @@ public sealed class DashboardApp(IAnsiConsole console, IDashboardSource source, 
         {
             try
             {
-                if (jobLogs is null) { view.JobLog.Set(job.Id, null, machines?.Name is { } name ? $"The log is on {name}. Run 'buildpane logs' there." : "Logs are unavailable."); return; }
+                if (jobLogs is null) { answers.Enqueue(() => view.JobLog.Set(job.Id, null, machines?.Name is { } name ? $"The log is on {name}. Run 'buildpane logs' there." : "Logs are unavailable.")); return; }
                 IReadOnlyList<JobLogLine>? lines = await Task.Run(() => jobLogs.ReadAsync(job, token), token);
-                view.JobLog.Set(job.Id, lines, lines is null ? "No full log was kept for this job." : lines.Count == 0 ? "The log is empty." : null);
+                answers.Enqueue(() => view.JobLog.Set(job.Id, lines, lines is null ? "No full log was kept for this job." : lines.Count == 0 ? "The log is empty." : null));
             }
-            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { view.JobLog.Set(job.Id, null, "Could not read the log: " + exception.Message); }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { answers.Enqueue(() => view.JobLog.Set(job.Id, null, "Could not read the log: " + exception.Message)); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        async Task StartWorkflowAsync(StartRequest request, CancellationToken token)
+        {
+            StartableWorkflows? available = null;
+            ManualWorkflow? workflow = null;
+            string? error = null;
+            try
+            {
+                IWorkflowsClient client = builds?.Workflows ?? throw new BuildPaneException("Workflows can't be started here.");
+                if (request.Workflow is null) available = await Task.Run(() => client.GetStartableAsync(request.Repository, token), token);
+                else if (request.Inputs is null) workflow = await Task.Run(() => client.GetOnBranchAsync(request.Repository, request.Workflow, request.Branch!, token), token);
+                else await Task.Run(() => client.StartAsync(request.Repository, request.Workflow, request.Branch!, request.Inputs, token), token);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { error = exception.Message; }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            answers.Enqueue(() => view.Builds.Start.Accept(request, available, workflow, error));
+            if (request.Inputs is null) return;
+            view.SetNotice(error ?? $"Started {request.Workflow!.Name} on {request.Branch}.");
+            if (error is not null) return;
+            // GitHub lists the new run a moment later.
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try { await Task.Delay(TimeSpan.FromSeconds(3), time, token); }
+                catch (OperationCanceledException) { return; }
+                builds!.Monitor.Refresh();
+            }
+        }
+
+        async Task LoadBuildLogAsync(WorkflowJob job, CancellationToken token)
+        {
+            try
+            {
+                IReadOnlyList<JobLogLine>? lines = await Task.Run(() => builds!.Client.GetJobLogAsync(job.Repository, job.Id, token), token);
+                answers.Enqueue(() => view.Builds.Log.Set(job.Id, lines, lines is null ? "GitHub has no log for this job, or not anymore." : lines.Count == 0 ? "The log is empty." : null));
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested) { answers.Enqueue(() => view.Builds.Log.Set(job.Id, null, "Could not get the log: " + exception.Message)); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         }
 

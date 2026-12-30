@@ -33,13 +33,16 @@ internal sealed class JobLogCapture
     internal JobExecution? Job { get; set; }
     internal Task? PendingSave { get; set; }
 
+    /// <summary>Without colors and other control characters.</summary>
+    internal static string Clean(string line) => line.Any(c => char.IsControl(c) && c != '\t') ? new(Escapes.Replace(line, "").Where(c => !char.IsControl(c) || c == '\t').ToArray()) : line;
+
     /// <returns>The masked lines.</returns>
     internal IReadOnlyList<string> Add(string text, LogSeverity severity, ISecretRedactor redactor)
     {
         List<string> lines = [];
         foreach (string raw in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            string line = new(Escapes.Replace(raw, "").Where(c => !char.IsControl(c) || c == '\t').ToArray());
+            string line = Clean(raw);
             if (line.Length == 0) continue;
             LogSeverity level = severity;
             line = redactor.Redact(masks.Redact(key.Mask(line)));

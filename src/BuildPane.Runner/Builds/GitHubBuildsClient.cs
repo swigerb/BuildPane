@@ -4,6 +4,9 @@ using System.Globalization;
 using System.Text.Json;
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Core.Redaction;
+using BuildPane.Runner.Diagnostics;
+using BuildPane.Runner.Supervision;
 
 namespace BuildPane.Runner.Builds;
 
@@ -11,7 +14,7 @@ namespace BuildPane.Runner.Builds;
 /// Uses <c>gh api --include</c>, because the headers carry the rate limit and the ETag. An unchanged answer (304) does
 /// not count against the rate limit.
 /// </summary>
-public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor redactor, TimeProvider time) : IBuildsClient
+public sealed partial class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor redactor, TimeProvider time) : IBuildsClient, IWorkflowsClient
 {
     private const int JobsPerPage = 100;
     private const int MaxJobPages = 3;
@@ -19,6 +22,9 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
     internal static readonly string[] ActiveStatuses = ["requested", "pending", "waiting", "queued", "in_progress"];
     private const int MaxCachedAnswers = 200;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    /// <summary>A log can have many megabytes.</summary>
+    private static readonly TimeSpan LogTimeout = TimeSpan.FromMinutes(3);
+    private const int MaxLogLine = 64 * 1024;
 
     private readonly ConcurrentDictionary<string, (string ETag, string Body)> cache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, GitHubRateLimit> limits = new(StringComparer.Ordinal);
@@ -63,17 +69,36 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
         return jobs;
     }
 
+    public async Task<IReadOnlyList<JobLogLine>?> GetJobLogAsync(GitHubRepository repository, long jobId, CancellationToken cancellationToken = default)
+    {
+        Answer answer;
+        // GitHub redirects to a file. It answers 410 for a log that was deleted, and the file is missing (404) for a job that never had one.
+        try { answer = await SendAsync(repository, FormattableString.Invariant($"actions/jobs/{jobId}/logs"), [], cancellationToken, LogTimeout); }
+        catch (BuildsException error) when (error.Status is 404 or 410) { return null; }
+        var key = new PrivateKeyLines();
+        List<JobLogLine> lines = [];
+        foreach (ReadOnlySpan<char> raw in answer.Body.AsSpan().TrimEnd("\r\n").EnumerateLines())
+        {
+            var (at, text) = DiagnosticsParser.StepOutput(raw.ToString());
+            text = redactor.Redact(key.Mask(JobLogCapture.Clean(text)));
+            if (text.Length > MaxLogLine) text = text[..(char.IsHighSurrogate(text[MaxLogLine - 1]) ? MaxLogLine - 1 : MaxLogLine)] + "...";
+            // Lines without a time belong to the one before.
+            lines.Add(new(lines.Count + 1, at ?? (lines.Count > 0 ? lines[^1].Time : null), text));
+        }
+        return lines is [{ Text: "" }] ? [] : lines;
+    }
+
     public Task RerunFailedJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) =>
         SendAsync(repository, FormattableString.Invariant($"actions/runs/{runId}/rerun-failed-jobs"), ["-X", "POST"], cancellationToken);
 
     public Task CancelRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) =>
         SendAsync(repository, FormattableString.Invariant($"actions/runs/{runId}/cancel"), ["-X", "POST"], cancellationToken);
 
-    private async Task<string> GetAsync(GitHubRepository repository, string path, CancellationToken cancellationToken)
+    private async Task<string> GetAsync(GitHubRepository repository, string path, CancellationToken cancellationToken, params string[] options)
     {
         string key = $"{repository.Host}/{repository.Name.ToLowerInvariant()}/{path}";
         bool cached = cache.TryGetValue(key, out (string ETag, string Body) known);
-        Answer answer = await SendAsync(repository, path, cached ? ["-H", "If-None-Match: " + known.ETag] : [], cancellationToken);
+        Answer answer = await SendAsync(repository, path, cached ? [.. options, "-H", "If-None-Match: " + known.ETag] : options, cancellationToken);
         if (answer.Status == 304 && cached) return known.Body;
         if (answer.Headers.TryGetValue("etag", out string? etag))
         {
@@ -83,17 +108,18 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
         return answer.Body;
     }
 
-    private async Task<Answer> SendAsync(GitHubRepository repository, string path, string[] options, CancellationToken cancellationToken)
+    private async Task<Answer> SendAsync(GitHubRepository repository, string path, string[] options, CancellationToken cancellationToken, TimeSpan? timeout = null, string? input = null)
     {
         ProcessResult result;
+        Answer? answer = null;
         try
         {
-            result = await processes.RunAsync(new("gh", ["api", "--include", "--hostname", repository.Host, .. options, $"repos/{repository.Name}/{path}"]), Timeout, cancellationToken);
+            result = await processes.RunAsync(new("gh", ["api", "--include", "--hostname", repository.Host, .. options, $"repos/{repository.Name}{(path.Length == 0 ? "" : "/")}{path}"]) { StandardInput = input }, timeout ?? Timeout, cancellationToken);
         }
         catch (Win32Exception) { throw Error(BuildsErrorKind.NotInstalled, "GitHub CLI (gh) is not installed; get it from https://cli.github.com."); }
         catch (TimeoutException) { throw Error(BuildsErrorKind.Unreachable, "GitHub did not answer in time."); }
 
-        Answer answer = Answer.Parse(result.StandardOutput);
+        answer = Answer.Parse(result.StandardOutput);
         RememberLimit(repository.Host, answer);
         if (answer.Status is >= 200 and < 300 or 304) return answer;
 
@@ -117,7 +143,7 @@ public sealed class GitHubBuildsClient(IProcessRunner processes, ISecretRedactor
             throw Error(BuildsErrorKind.Unreachable, "Could not reach GitHub" + (detail.Length == 0 ? "." : $": {detail}"));
         throw Error(BuildsErrorKind.Other, detail.Length == 0 ? $"GitHub answered with HTTP {answer.Status}." : detail);
 
-        BuildsException Error(BuildsErrorKind kind, string message, DateTimeOffset? retry = null) => new(new(kind, message, repository, retry));
+        BuildsException Error(BuildsErrorKind kind, string message, DateTimeOffset? retry = null) => new(new(kind, message, repository, retry)) { Status = answer?.Status };
     }
 
     private void RememberLimit(string host, Answer answer)

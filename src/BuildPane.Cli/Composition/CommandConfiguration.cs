@@ -42,6 +42,12 @@ public static class CommandConfiguration
         config.AddCommand<StatusCommand>("status").WithDescription("Show daemon, runner and disk status.");
         config.AddCommand<CleanCommand>("clean").WithDescription("Remove stale runner work and diagnostics; tool caches are preserved and supervised runners are skipped.");
         config.AddCommand<BuildsCommand>("builds").WithDescription("List recent and active GitHub Actions runs, on any runner.");
+        config.AddBranch("workflow", branch =>
+        {
+            branch.SetDescription("List and start workflows on GitHub.");
+            branch.AddCommand<WorkflowListCommand>("list").WithDescription("List the workflows of a repository that can be started by hand, with their inputs.");
+            branch.AddCommand<WorkflowRunCommand>("run").WithDescription("Start a workflow by hand.");
+        });
         config.AddCommand<HistoryCommand>("history").WithDescription("Show recent runs.");
         config.AddCommand<LogsCommand>("logs").WithDescription("Show the failed step and redacted logs for a GitHub workflow run.");
         config.AddCommand<RerunCommand>("rerun").WithDescription("Rerun failed jobs in a GitHub workflow run.");

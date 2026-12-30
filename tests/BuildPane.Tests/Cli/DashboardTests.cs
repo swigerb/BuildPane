@@ -927,7 +927,7 @@ public sealed class DashboardTests
         var history = new History { Jobs = [selected], Hold = true };
         var processes = new RerunProcesses();
         var rerun = new RerunService(history, new Config(new()), new RerunGitHub(), processes, new SecretRedactor());
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys();
         var time = new FakeTimeProvider(Now);
         Task<string?> running = new DashboardApp(console, source, keys, time, history: history, rerun: rerun).RunAsync(TestContext.Current.CancellationToken);
@@ -994,7 +994,7 @@ public sealed class DashboardTests
         var history = new History { Jobs = [first, second] };
         var processes = new RerunProcesses { Failure = "first failure" };
         var rerun = new RerunService(history, new Config(new()), new RerunGitHub(), processes, new SecretRedactor());
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys();
         var time = new FakeTimeProvider(Now);
         Task<string?> running = new DashboardApp(console, source, keys, time, history: history, rerun: rerun).RunAsync(TestContext.Current.CancellationToken);
@@ -1202,7 +1202,7 @@ public sealed class DashboardTests
     public async Task Watch_dashboard_uses_configured_log_capacity()
     {
         var source = new FakeSource(DashboardMode.Attached);
-        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var console = new LiveConsole(80, 24).Interactive();
         var time = new FakeTimeProvider(Now);
         var keys = new FakeKeys();
         int sequence = 0;
@@ -1224,7 +1224,7 @@ public sealed class DashboardTests
         var source = new FakeSource(DashboardMode.Attached);
         JobExecution job = Snapshot("building").Runners[0].CurrentJob!;
         source.Snapshot = Snapshot("building");
-        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var console = new LiveConsole(80, 24).Interactive();
         var time = new FakeTimeProvider(Now);
         Task display = WatchCommand.DisplayAsync(new CommandOutput(console, outputRedirected: false), source, new() { Notify = true }, new FakeKeys(), time, TestContext.Current.CancellationToken);
         await WaitForAsync(() => { time.Advance(TimeSpan.FromMilliseconds(200)); return console.Output.Contains("BuildPane", StringComparison.Ordinal); });
@@ -1238,13 +1238,13 @@ public sealed class DashboardTests
         foreach (WatchSettings settings in new[] { new WatchSettings { NoTui = true, Notify = true }, new WatchSettings { Json = true, Notify = true } })
         {
             var plain = new FakeSource(DashboardMode.Attached);
-            var output = new TestConsole().Width(80).Height(24);
+            var output = new LiveConsole(80, 24);
             plain.Complete(null, false);
             await WatchCommand.DisplayAsync(new CommandOutput(output), plain, settings, new FakeKeys(), time, TestContext.Current.CancellationToken);
             Assert.DoesNotContain("\e]9;", output.Output);
         }
         var redirected = new FakeSource(DashboardMode.Attached);
-        var redirectedConsole = new TestConsole().Width(80).Height(24).Interactive();
+        var redirectedConsole = new LiveConsole(80, 24).Interactive();
         var redirectedTime = new FakeTimeProvider(Now);
         redirected.Snapshot = Snapshot("building");
         Task redirectedDisplay = WatchCommand.DisplayAsync(new CommandOutput(redirectedConsole, outputRedirected: true), redirected,
@@ -1262,7 +1262,7 @@ public sealed class DashboardTests
     {
         var source = new FakeSource(DashboardMode.Attached) { Snapshot = Snapshot("building") };
         JobExecution job = source.Snapshot.Runners[0].CurrentJob!;
-        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var console = new LiveConsole(80, 24).Interactive();
         var time = new FakeTimeProvider(Now);
         Task display = WatchCommand.DisplayAsync(new CommandOutput(console, outputRedirected: false), source, new() { Notify = true },
             new FakeKeys(), time, TestContext.Current.CancellationToken);
@@ -1281,7 +1281,7 @@ public sealed class DashboardTests
     public async Task Watch_attaches_with_invalid_config_but_local_watch_reports_it()
     {
         var source = new FakeSource(DashboardMode.Attached);
-        var console = new TestConsole().Width(80).Height(24).Interactive();
+        var console = new LiveConsole(80, 24).Interactive();
         var time = new FakeTimeProvider(Now);
         var config = new Config(new(), true);
         Task display = WatchCommand.DisplayAsync(new CommandOutput(console), source, new(), new FakeKeys(), time, TestContext.Current.CancellationToken, config);
@@ -1298,7 +1298,7 @@ public sealed class DashboardTests
     public async Task Dashboard_quits_attached_without_sending_shutdown_and_streams_plain_text()
     {
         var source = new FakeSource(DashboardMode.Attached);
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys('q');
         Assert.Null(await new DashboardApp(console, source, keys, TimeProvider.System).RunAsync(TestContext.Current.CancellationToken));
         Assert.Empty(source.Commands);
@@ -1323,7 +1323,7 @@ public sealed class DashboardTests
     public async Task Dashboard_polls_keys_on_the_injected_timer()
     {
         var source = new FakeSource(DashboardMode.Attached);
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys();
         var time = new FakeTimeProvider(Now);
         Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
@@ -1340,7 +1340,7 @@ public sealed class DashboardTests
     public async Task Dashboard_without_changes_is_drawn_once_a_second_and_at_once_after_a_key()
     {
         var source = new FakeSource(DashboardMode.Attached);
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys();
         var time = new FakeTimeProvider(Now);
         Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
@@ -1383,7 +1383,7 @@ public sealed class DashboardTests
         var source = new FakeSource(DashboardMode.Attached);
         source.LogFailure = new IOException("log failed");
         source.CommandFailure = new BuildPaneException("connection lost");
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys('r');
         var time = new FakeTimeProvider(Now);
         Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
@@ -1393,7 +1393,7 @@ public sealed class DashboardTests
         Assert.Equal("daemon stopped", await running.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         Assert.Contains("log failed", console.Output);
         var commandSource = new FakeSource(DashboardMode.Attached) { CommandFailure = new BuildPaneException("connection lost") };
-        var commandConsole = new TestConsole().Width(80).Height(24);
+        var commandConsole = new LiveConsole(80, 24);
         var commandKeys = new FakeKeys('r');
         var commandTime = new FakeTimeProvider(Now);
         Task<string?> commandRunning = new DashboardApp(commandConsole, commandSource, commandKeys, commandTime).RunAsync(TestContext.Current.CancellationToken);
@@ -1409,7 +1409,7 @@ public sealed class DashboardTests
     {
         var source = new FakeSource(DashboardMode.Local);
         source.RejectShutdown = true;
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys('q');
         var time = new FakeTimeProvider(Now);
         Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
@@ -1432,7 +1432,7 @@ public sealed class DashboardTests
     public async Task Repeated_local_quit_only_drains_even_across_polls()
     {
         var source = new FakeSource(DashboardMode.Local);
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys('q', 'q');
         var time = new FakeTimeProvider(Now);
         Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
@@ -1451,7 +1451,7 @@ public sealed class DashboardTests
     public async Task Rejected_force_cannot_erase_an_accepted_drain_or_trigger_later_force()
     {
         var source = new FakeSource(DashboardMode.Local) { RejectForceShutdown = true };
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys('q');
         var time = new FakeTimeProvider(Now);
         Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
@@ -1477,7 +1477,7 @@ public sealed class DashboardTests
     public async Task Failing_restart_is_visible_during_drain_and_drain_notice_returns()
     {
         var source = new FakeSource(DashboardMode.Local);
-        var console = new TestConsole().Width(80).Height(24);
+        var console = new LiveConsole(80, 24);
         var keys = new FakeKeys('q');
         var time = new FakeTimeProvider(Now);
         Task<string?> running = new DashboardApp(console, source, keys, time).RunAsync(TestContext.Current.CancellationToken);
