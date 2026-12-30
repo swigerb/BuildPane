@@ -6,6 +6,7 @@ namespace BuildPane.Cli.Dashboard;
 
 public sealed class HotkeyController(IKeyReader keys)
 {
+    private const string TooSmall = "Enlarge the terminal to answer.";
     private const string RestartWaits = "Restart waits for an idle runner; the active job is still running.";
 
     public bool QuitRequested { get; private set; }
@@ -54,7 +55,7 @@ public sealed class HotkeyController(IKeyReader keys)
             if (key.Key == ConsoleKey.Escape || char.ToUpperInvariant(key.KeyChar) == 'N') return null;
             if (char.ToUpperInvariant(key.KeyChar) == 'Y')
             {
-                if (!view.CancelVisible) return null;
+                if (!view.CancelVisible) { view.SetNotice(TooSmall); return null; }
                 view.SetNotice("Cancel requested.");
                 return new DashboardCommand(DashboardCommandKind.CancelJob, request.RunnerId, JobId: request.JobId);
             }
@@ -66,9 +67,8 @@ public sealed class HotkeyController(IKeyReader keys)
             if (key.Key == ConsoleKey.Escape || answer == 'N') return null;
             if (answer == 'Y')
             {
-                RunnerState? changed = snapshot.Runners.FirstOrDefault(item => item.RunnerId == change.Command.RunnerId);
-                if (!view.CancelVisible) return null;
-                if (changed is null) view.SetNotice(view.Disconnected(change.Command.RunnerId) ?? "That runner was removed.");
+                RunnerState changed = snapshot.Runners.First(item => item.RunnerId == change.Command.RunnerId);
+                if (!view.CancelVisible) view.SetNotice(TooSmall);
                 else if (change.Command.Kind == DashboardCommandKind.RestartRunner && changed.Status is RunnerStatus.Busy or RunnerStatus.Draining) view.SetNotice(RestartWaits);
                 else
                 {
@@ -102,11 +102,12 @@ public sealed class HotkeyController(IKeyReader keys)
             return null;
         }
         if (DashboardTabs.ForKey(key.KeyChar) is { } tab) { view.SelectTab(tab); return null; }
-        if (view.SelectedRunnerRemoved(snapshot) && char.ToUpperInvariant(key.KeyChar) is ('R' or 'D' or 'C'))
+        if ((view.LostRunner is not null || view.SelectedRunnerRemoved(snapshot)) && char.ToUpperInvariant(key.KeyChar) is ('R' or 'D' or 'C' or 'T'))
         {
             // Never act on another runner that the user has not seen selected yet.
-            string gone = view.Disconnected(view.FocusedRunnerId) ?? "The selected runner was removed.";
+            string gone = view.Disconnected(view.LostRunner ?? view.FocusedRunnerId) ?? "The selected runner was removed.";
             view.SyncRunners(snapshot);
+            view.AcceptSelection();
             view.SetNotice(gone);
             return null;
         }
@@ -187,7 +188,7 @@ public sealed class HotkeyController(IKeyReader keys)
         char letter = char.ToUpperInvariant(key.KeyChar);
         // The machine that a runner key acts on, unless it is this computer.
         string? on = view.Machine;
-        if (letter is 'R' or 'D' or 'C' or 'T' && !view.HistoryOpen)
+        if (letter is 'R' or 'D' or 'C' || letter == 'T' && !view.HistoryOpen)
         {
             MachineProfile? other = view.Machines.Find(view.FocusedRunner(snapshot)?.RunnerId)?.Machine.Profile;
             on = other?.Name ?? on;

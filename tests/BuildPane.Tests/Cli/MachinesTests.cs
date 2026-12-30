@@ -237,11 +237,82 @@ public sealed class MachinesTests
             view.MoveRunner(view.Visible(local), 1);
             Press(view, local, key);
             view.Machines.Items = [new(Linux, MachineStatus.Unreachable)];
-            Assert.Null(Press(view, local, 'y'));
+            Frame(local, view, 80, 24);
             Assert.Equal("linux is not connected anymore.", view.Notice);
             Assert.Null(view.CancelRequest);
             Assert.Null(view.MachineRequest);
+            Assert.Null(Press(view, local, 'y'));
         }
+    }
+
+    [Theory]
+    [InlineData('r')]
+    [InlineData('d')]
+    public void A_key_for_a_machine_that_disconnects_does_not_hit_a_runner_here(char key)
+    {
+        DashboardSnapshot local = Snapshot("near");
+        MachineState far = new(Linux, MachineStatus.Connected, Snapshot("far"));
+        foreach (bool asked in new[] { false, true })
+        {
+            DashboardViewState view = View(far);
+            view.SelectTab(DashboardTab.Runners);
+            Press(view, local, ConsoleKey.DownArrow, 1);
+            if (asked) Press(view, local, key);
+            view.Machines.Items = [new(Linux, MachineStatus.Unreachable)];
+            Frame(local, view, 80, 24);
+            Assert.Equal("near", view.FocusedRunnerId);
+            // After a short interruption the same runner is selected again.
+            view.Machines.Items = [far];
+            Frame(local, view, 80, 24);
+            Assert.Equal("linux/far", view.FocusedRunnerId);
+            view.Machines.Items = [new(Linux, MachineStatus.Unreachable)];
+            Frame(local, view, 80, 24);
+            Frame(local, view, 80, 24);
+            Assert.Null(Press(view, local, key));
+            Assert.Equal("linux is not connected anymore.", view.Notice);
+            // Now the user knows.
+            Assert.Equal("near", Press(view, local, key)?.RunnerId);
+        }
+    }
+
+    [Fact]
+    public void A_question_that_does_not_fit_cannot_be_confirmed()
+    {
+        MachineProfile longName = Linux with { Name = "build-server-europe-west-number1" };
+        DashboardViewState view = View(new MachineState(longName, MachineStatus.Connected, Snapshot("far")));
+        view.SelectTab(DashboardTab.Machines);
+        Press(view, Snapshot("near"), ConsoleKey.DownArrow, 1);
+        foreach ((int width, int height, bool sent) in new[] { (40, 24, false), (80, 2, false), (80, 24, true) })
+        {
+            Frame(Snapshot("near"), view, 80, 24);
+            Press(view, Snapshot("near"), 'd');
+            Frame(Snapshot("near"), view, width, height);
+            Assert.Equal(sent, Press(view, Snapshot("near"), 'y') is not null);
+            if (!sent) Assert.StartsWith("Enlarge", view.Notice);
+        }
+    }
+
+    [Fact]
+    public async Task The_monitor_sends_to_the_named_machine_and_never_changes_a_view_only_one()
+    {
+        var connector = new Connector();
+        Source first = new(Snapshot("runner")), second = new(Snapshot("runner")), look = new(Snapshot("runner"));
+        connector.Answers["linux"] = () => Task.FromResult(new MachineConnection(MachineStatus.Connected, first));
+        connector.Answers["build-vm"] = () => Task.FromResult(new MachineConnection(MachineStatus.Connected, second));
+        connector.Answers["look"] = () => Task.FromResult(new MachineConnection(MachineStatus.Connected, look));
+        var monitor = new MachinesMonitor([Linux, Vm, Vm with { Name = "look", ViewOnly = true }], connector, new FakeTimeProvider(Now));
+        using var stop = new CancellationTokenSource();
+        Task running = monitor.RunAsync(stop.Token);
+        await UntilAsync(() => monitor.Current.All(machine => machine.Snapshot is not null));
+        var pause = new DashboardCommand(DashboardCommandKind.PauseRunner, "runner");
+        Assert.True((await monitor.SendAsync("build-vm", pause, Token)).Accepted);
+        Assert.False((await monitor.SendAsync("look", pause, Token)).Accepted);
+        Assert.False((await monitor.SendAsync("other", pause, Token)).Accepted);
+        Assert.Equal(pause, Assert.Single(second.Commands));
+        Assert.Empty(first.Commands);
+        Assert.Empty(look.Commands);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
     }
 
     [Fact]

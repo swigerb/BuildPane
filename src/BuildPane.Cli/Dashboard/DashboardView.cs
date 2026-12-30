@@ -20,7 +20,7 @@ public static class DashboardView
         view.SyncRunners(shown);
         view.SyncProcesses(shown);
         int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
-        view.CancelVisible = height >= 3;
+        view.CancelVisible = height >= 3 && view.QuestionFits(width);
         int footerHeight = height > headerHeight ? 1 : 0;
         int remaining = height - headerHeight - footerHeight;
         int tabHeight = remaining >= 9 ? 1 : 0;
