@@ -117,7 +117,7 @@ public sealed partial class BuildsTabTests
         var time = new FakeTimeProvider(Now);
         var monitor = new BuildsMonitor(client, _ => Task.FromResult(new BuildTargets([Api], [])), time);
         var keys = new Keys();
-        var console = new TestConsole().Width(100).Height(30);
+        var console = new LiveConsole(100, 30);
         var app = new DashboardApp(console, new Source(), keys, time, builds: new(monitor, client, new BrowserLauncher(new Processes(), name => name == "xdg-open")));
         Task<string?> running = app.RunAsync(TestContext.Current.CancellationToken);
         keys.Add('3');
@@ -392,7 +392,7 @@ public sealed partial class BuildsTabTests
         var time = new FakeTimeProvider(Now);
         var monitor = new BuildsMonitor(client, _ => Task.FromResult(new BuildTargets([Api], [])), time);
         var keys = new Keys();
-        var console = new TestConsole().Width(100).Height(30);
+        var console = new LiveConsole(100, 30);
         var app = new DashboardApp(console, new Source(), keys, time, builds: new(monitor, client, new BrowserLauncher(processes, name => name == "xdg-open")));
         Task<string?> running = app.RunAsync(TestContext.Current.CancellationToken);
         keys.Add('3');

@@ -278,7 +278,7 @@ public sealed class MachinesTests
         var connector = new Connector();
         var remote = new Source(Snapshot("far"));
         connector.Answers["linux"] = () => Task.FromResult(new MachineConnection(MachineStatus.Connected, remote));
-        var console = new TestConsole().Width(120).Height(30);
+        var console = new LiveConsole(120, 30);
         var keys = new Keys('5');
         var app = new DashboardApp(console, new Source(Snapshot("near")), keys, TimeProvider.System, machines: new(new([Linux], connector, TimeProvider.System)));
         Task<string?> running = app.RunAsync(Token);
@@ -294,7 +294,7 @@ public sealed class MachinesTests
         var connector = new Connector();
         DashboardSnapshot odd = Snapshot("far");
         connector.Answers["linux"] = () => Task.FromResult(new MachineConnection(MachineStatus.Connected, new Source(odd with { Runners = [null!] })));
-        var console = new TestConsole().Width(120).Height(30);
+        var console = new LiveConsole(120, 30);
         var keys = new Keys('5');
         Task<string?> running = new DashboardApp(console, new Source(Snapshot("near")), keys, TimeProvider.System, machines: new(new([Linux], connector, TimeProvider.System))).RunAsync(Token);
         await UntilAsync(() => running.IsCompleted || console.Output.Contains("The other machines are hidden", StringComparison.Ordinal));
