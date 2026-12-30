@@ -746,6 +746,20 @@ public sealed partial class CommandTests
     }
 
     [Fact]
+    public async Task Stats_lists_slower_and_flaky_jobs()
+    {
+        using var setup = new Setup();
+        setup.Console.Width(160);
+        setup.History.Summary = new() { TotalRuns = 40, SlowerJobs = [new("octo/api", "CI", "test", TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(150))],
+            FlakyJobs = [new("octo/web", "CI", "e2e [red]", 2, 9, DateTimeOffset.UtcNow) { LastFailedRunId = 4711 }] };
+        Assert.Equal(0, (await setup.Tester.RunAsync(["stats"], TestContext.Current.CancellationToken)).ExitCode);
+        foreach (string text in new[] { "01:40", "02:30", "+50%", "e2e [red]", "2 of 9", "4711" }) Assert.Contains(text, setup.Console.Output);
+        JsonElement json = await JsonAsync(setup, 0, "stats", "--json");
+        Assert.Equal("test", json.GetProperty("slowerJobs")[0].GetProperty("job").GetString());
+        Assert.Equal(2, json.GetProperty("flakyJobs")[0].GetProperty("flakyCommits").GetInt32());
+    }
+
+    [Fact]
     public async Task Stats_shows_run_counts_and_rates_without_repository_metadata()
     {
         using var setup = new Setup();

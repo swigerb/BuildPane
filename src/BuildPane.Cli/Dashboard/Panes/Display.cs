@@ -26,6 +26,8 @@ internal static class Display
             : elapsed.TotalMinutes >= 1 ? FormattableString.Invariant($"{(int)elapsed.TotalMinutes}m ago") : "now";
     }
 
+    public static string Change(SlowerJob job) => FormattableString.Invariant($"+{100 * (job.Now / job.Before - 1):0}%");
+
     public static string Count(int count, string noun) => count == 1 ? "1 " + noun : FormattableString.Invariant($"{count} {noun}s");
 
     public static string Number(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);

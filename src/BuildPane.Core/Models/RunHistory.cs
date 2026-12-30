@@ -50,6 +50,23 @@ public sealed record RunHistorySummary
     public int UnpricedRuns { get; init; }
 
     public IReadOnlyList<RepositorySummary> Repositories { get; init; } = [];
+
+    /// <summary>Jobs whose last successful runs took longer than those before, by the largest difference.</summary>
+    public IReadOnlyList<SlowerJob> SlowerJobs { get; init; } = [];
+
+    /// <summary>Jobs that both failed and succeeded on the same commit in the last 30 days, by how often.</summary>
+    public IReadOnlyList<FlakyJob> FlakyJobs { get; init; } = [];
+}
+
+/// <param name="Before">Median of up to 20 successful runs before the last 5.</param>
+/// <param name="Now">Median of the last 5 successful runs.</param>
+public sealed record SlowerJob(string Repository, string Workflow, string Job, TimeSpan Before, TimeSpan Now);
+
+/// <param name="FlakyCommits">Commits on which the job both failed and succeeded.</param>
+/// <param name="Commits">All commits it ran on.</param>
+public sealed record FlakyJob(string Repository, string Workflow, string Job, int FlakyCommits, int Commits, DateTimeOffset LastFailedAt)
+{
+    public long? LastFailedRunId { get; init; }
 }
 
 /// <param name="Repository">Null groups runs whose hook metadata was missing.</param>

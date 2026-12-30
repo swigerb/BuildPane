@@ -307,6 +307,14 @@ public sealed class DashboardTests
         Assert.Contains("3/4 passed", output);
         Assert.Contains("01:01", output);
         if (width == 160) Assert.Contains("public and skipped jobs count as 0", output);
+        if (height >= 24)
+        {
+            SlowerJob slower = new("octo/api", "CI", "test", TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(150));
+            string trends = Frame(snapshot with { Totals = snapshot.Totals with { SlowerJobs = [slower, slower], FlakyJobs = [new("octo/web", "CI", "e2e", 1, 9, Now)] } }, view, width, height);
+            Assert.Contains("Slower: octo/api test 01:40 → 02:30", trends);
+            Assert.Contains("+1 in 'stats'", trends);
+            Assert.Contains("Flaky: octo/web e2e on 1 of 9 commits", trends);
+        }
         view.MinuteMultipliers = new() { Linux = 1.5m, Windows = 3m, MacOS = 8m };
         output = Frame(snapshot, view, width, height);
         Assert.Contains("Linux 1.5x", output);

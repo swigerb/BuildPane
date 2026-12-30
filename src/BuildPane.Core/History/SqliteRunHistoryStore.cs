@@ -161,8 +161,11 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
     public async Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<JobExecution> jobs = await QueryAsync(query, cancellationToken);
+        (IReadOnlyList<SlowerJob> slower, IReadOnlyList<FlakyJob> flaky) = JobTrends.Find(jobs);
         return new()
         {
+            SlowerJobs = slower,
+            FlakyJobs = flaky,
             TotalRuns = jobs.Count,
             Succeeded = jobs.Count(job => job.Result is JobResult.Succeeded or JobResult.SucceededWithIssues),
             Failed = jobs.Count(job => job.Result == JobResult.Failed),
