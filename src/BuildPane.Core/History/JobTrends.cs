@@ -57,7 +57,7 @@ public static class JobTrends
         var commits = runs.Where(job => !string.IsNullOrEmpty(job.CommitSha)).GroupBy(job => job.CommitSha).ToArray();
         var both = commits.Where(commit => commit.Any(Succeeded) && commit.Any(job => job.Result == JobResult.Failed)).ToArray();
         if (both.Length == 0) return null;
-        JobExecution last = both.SelectMany(commit => commit).First(job => job.Result == JobResult.Failed);
+        JobExecution last = both.SelectMany(commit => commit).Where(job => job.Result == JobResult.Failed).MaxBy(job => job.StartedAt)!;
         return new(last.Repository!, last.Workflow!, last.JobName, both.Length, commits.Length, last.StartedAt) { LastFailedRunId = last.RunId };
     }
 

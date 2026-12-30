@@ -51,6 +51,13 @@ public sealed class JobTrendsTests
     }
 
     [Fact]
+    public void Last_failure_is_the_newest_of_all_flaky_commits()
+    {
+        JobExecution[] runs = [Run(10, 60, JobResult.Failed, "a"), Run(3, 60, JobResult.Failed, "b"), Run(2, 60, sha: "b"), Run(1, 60, sha: "a"), Run(12, 60)];
+        Assert.Equal(3, Assert.Single(JobTrends.Find(runs).Flaky).LastFailedRunId);
+    }
+
+    [Fact]
     public void Too_few_old_and_canceled_runs_are_not_flaky()
     {
         Assert.Empty(JobTrends.Find([Run(2, 60, JobResult.Failed, "a"), Run(1, 60, sha: "a")]).Flaky);
