@@ -19,6 +19,13 @@ public sealed record DashboardSnapshot
     public IReadOnlyList<RunnerState> Runners { get; init; } = [];
     public HostMetricsSnapshot? Host { get; init; }
 
+    /// <summary>The labels that GitHub assigns to runners of the computer the snapshot is from. Empty when an older daemon sent it.</summary>
+    public IReadOnlyList<string> AssignedLabels { get; init; } = [];
+
+    /// <summary>Every label a workflow can use for a runner of this snapshot.</summary>
+    public IReadOnlyList<string> LabelsOf(RunnerState runner) =>
+        AssignedLabels.Count == 0 ? RunnerLabels.Effective(runner.Labels) : [.. AssignedLabels.Concat(runner.Labels).Distinct(StringComparer.OrdinalIgnoreCase)];
+
     /// <summary>Newest first.</summary>
     public IReadOnlyList<JobExecution> RecentRuns { get; init; } = [];
 
@@ -26,6 +33,9 @@ public sealed record DashboardSnapshot
     /// Slow and possibly stuck jobs. Alerts about queued jobs need GitHub and are added by the process that shows them.
     /// </summary>
     public IReadOnlyList<JobAlert> Alerts { get; init; } = [];
+
+    /// <summary>The latest automatic cleanup since supervision started.</summary>
+    public CleanupResult? LastCleanup { get; init; }
 
     public RunHistorySummary Totals { get; init; } = RunHistorySummary.Empty;
 
@@ -53,6 +63,9 @@ public sealed record DashboardSnapshot
     /// <summary>The latest notifications that the daemon could not deliver, for dashboards that had left them to it.</summary>
     public IReadOnlyList<string> UndeliveredNotices { get; init; } = [];
 }
+
+/// <param name="Removed">How many checkouts, old logs, and parts of checkouts that could not be removed whole.</param>
+public sealed record CleanupResult(DateTimeOffset CompletedAt, int Removed, long Bytes);
 
 public enum StopMode
 {

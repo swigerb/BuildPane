@@ -34,14 +34,20 @@ public static class CommandConfiguration
             branch.AddCommand<RunnerListCommand>("list").WithDescription("List configured runners and their registration targets.");
             branch.AddCommand<RunnerRemoveCommand>("remove").WithDescription("Unregister and remove a configured runner.");
             branch.AddCommand<RunnerUpdateCommand>("update").WithDescription("Update a configured runner to the latest release.");
-            branch.AddCommand<RunnerPauseCommand>("pause").WithDescription("Drain a runner and keep it paused until resumed.");
-            branch.AddCommand<RunnerResumeCommand>("resume").WithDescription("Resume a paused runner or cancel a pending pause.");
+            branch.AddCommand<RunnerPauseCommand>("pause").WithDescription("Drain a runner, or all, and keep it paused until resumed.");
+            branch.AddCommand<RunnerResumeCommand>("resume").WithDescription("Resume a paused runner, or all, or cancel a pending pause.");
             branch.AddCommand<RunnerCancelCommand>("cancel").WithDescription("Cancel the job a runner is working on and keep the runner in service.");
         });
         config.AddCommand<DaemonCommand>("daemon").WithDescription("Run the supervisor headlessly.");
         config.AddCommand<StatusCommand>("status").WithDescription("Show daemon, runner and disk status.");
         config.AddCommand<CleanCommand>("clean").WithDescription("Remove stale runner work and diagnostics; tool caches are preserved and supervised runners are skipped.");
         config.AddCommand<BuildsCommand>("builds").WithDescription("List recent and active GitHub Actions runs, on any runner.");
+        config.AddBranch("workflow", branch =>
+        {
+            branch.SetDescription("List and start workflows on GitHub.");
+            branch.AddCommand<WorkflowListCommand>("list").WithDescription("List the workflows of a repository that can be started by hand, with their inputs.");
+            branch.AddCommand<WorkflowRunCommand>("run").WithDescription("Start a workflow by hand.");
+        });
         config.AddCommand<HistoryCommand>("history").WithDescription("Show recent runs.");
         config.AddCommand<LogsCommand>("logs").WithDescription("Show the failed step and redacted logs for a GitHub workflow run.");
         config.AddCommand<RerunCommand>("rerun").WithDescription("Rerun failed jobs in a GitHub workflow run.");
@@ -56,6 +62,7 @@ public static class CommandConfiguration
             branch.AddCommand<StartupStatusCommand>("status").WithDescription("Show whether BuildPane starts automatically.");
         });
         config.AddCommand<DoctorCommand>("doctor").WithDescription("Check environment and registration health.");
+        config.AddCommand<VersionCommand>("version").WithDescription("Show the version, and whether there is a newer one.");
         config.AddCommand<StopCommand>("stop").WithDescription("Stop the daemon, draining jobs unless forced.");
     }
 }

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Processes;
 
 namespace BuildPane.Runner.Processes;
 
@@ -13,6 +14,9 @@ public sealed class ProcessRunner : IProcessRunner
         process.StartInfo.RedirectStandardOutput = true;
         process.StartInfo.RedirectStandardError = true;
         process.StartInfo.RedirectStandardInput = true;
+        // Windows would read it with the code page of the console, but gh always writes UTF-8.
+        if (Path.GetFileNameWithoutExtension(spec.FileName).Equals("gh", StringComparison.OrdinalIgnoreCase))
+            process.StartInfo.StandardOutputEncoding = process.StartInfo.StandardErrorEncoding = new System.Text.UTF8Encoding(false);
         process.Start();
         using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
@@ -60,7 +64,7 @@ public sealed class ProcessRunner : IProcessRunner
 
     internal static ProcessStartInfo Info(ProcessSpec spec)
     {
-        var info = new ProcessStartInfo(spec.FileName) { UseShellExecute = false, CreateNoWindow = true };
+        var info = new ProcessStartInfo(ProgramPath.Resolve(spec.FileName)) { UseShellExecute = false, CreateNoWindow = true };
         if (spec.WorkingDirectory is not null) info.WorkingDirectory = spec.WorkingDirectory;
         foreach (string value in spec.Arguments) info.ArgumentList.Add(value);
         foreach (var pair in spec.Environment)

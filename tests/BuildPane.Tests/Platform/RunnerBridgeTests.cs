@@ -207,6 +207,34 @@ public sealed class RunnerBridgeTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Many_commands_at_once_keep_within_what_the_daemon_accepts(bool parallel)
+    {
+        var paths = new TestPaths();
+        try
+        {
+            var bridge = new RunnerBridge(paths, "1.0", TimeProvider.System);
+            using var stop = new CancellationTokenSource();
+            Task server = bridge.ServeAsync(new TestSource(), stop.Token);
+            await using IDashboardSource client = (await WaitForConnection(bridge)).Source!;
+            List<Task<DashboardCommandResult>> sent = [];
+            for (int index = 0; index < 25; index++)
+            {
+                sent.Add(client.SendAsync(new(DashboardCommandKind.PauseRunner, "r" + index), TestContext.Current.CancellationToken));
+                if (!parallel) await sent[^1];
+            }
+            // Stopping does not wait behind them for a free place.
+            Assert.True((await client.SendAsync(new(DashboardCommandKind.Shutdown), TestContext.Current.CancellationToken)).Accepted);
+            Assert.All(await Task.WhenAll(sent), result => Assert.True(result.Accepted, result.Message));
+            Assert.False(client.Completion.IsCompleted);
+            stop.Cancel();
+            await server;
+        }
+        finally { paths.Delete(); }
+    }
+
+    [Theory]
     [InlineData(0, RunnerStatus.Stopped)]
     [InlineData(BridgeProtocol.PauseRevision, RunnerStatus.Paused)]
     public async Task Clients_only_receive_statuses_of_their_revision(int revision, RunnerStatus expected)
@@ -269,7 +297,7 @@ public sealed class RunnerBridgeTests
 
         DashboardCommandResult refused = await client.SendAsync(new(kind, "r"), deadline.Token);
         Assert.False(refused.Accepted);
-        Assert.Contains("Restart the daemon", refused.Message);
+        Assert.Contains("Update BuildPane if needed, restart the daemon", refused.Message);
 
         // The next frame is the shutdown, so nothing was sent before it and an old daemon can still be stopped.
         Task<DashboardCommandResult> stopping = client.SendAsync(new(DashboardCommandKind.Shutdown), deadline.Token);

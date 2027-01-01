@@ -26,6 +26,14 @@ Spawn guidance never names a model ID. It reasons in sources and tiers (`premium
 - **When user says "use X for {agent}":** Write to `agentModelOverrides.{agent}` in `.squad/config.json`. Acknowledge: `✅ {Agent} will always use {model} — saved to config.`
 - **When user says "switch back to automatic" / "clear model preference":** Remove `defaultModel` (and optionally `agentModelOverrides`) from `.squad/config.json`. Acknowledge: `✅ Model preference cleared — returning to automatic selection.`
 
+**BuildPane GitHub Copilot policy:** Before checking config for a documentation-only
+assignment, apply the standing project policy from `.squad/routing.md`: use `mai-code-2-flash`
+even when the accountable agent is a developer (for example, Tester) or has a separate model
+override. An explicit per-spawn user directive still wins. A mixed assignment that changes
+code or tests as well as docs keeps the agent's normal model. Scribe always uses the
+`agentModelOverrides.scribe` pin (`mai-code-2-flash`), including post-work invocations.
+This exception does not change Claude Code's host-specific model routing.
+
 **`session` — session model:** If the user picked a model for this session ("use {model} for this session"), or the session itself is running on a model the user chose, that is the session model. Session-wide directives persist until the session ends or are contradicted. Pass the session model to **every** sub-agent spawn unchanged, with source `session`; sub-agents inherit it rather than re-resolving from their charter or task. Pass it through even when it is not listed in Appendix A (for example, an opt-in or preview model the user selected).
 
 **`charter` — charter preference:** Does the agent's charter have a `## Model` section with `**Preferred:**` set to a specific model (not `auto`)? If yes, use that model.

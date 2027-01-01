@@ -35,6 +35,9 @@ public sealed record RunnerProfile
 
     public bool Ephemeral { get; init; }
 
+    /// <summary>Limits for the jobs of this runner, in place of <see cref="BuildPaneSettings.Jobs"/>.</summary>
+    public JobLimitSettings? Jobs { get; init; }
+
     /// <summary>False leaves the runner out of supervision and the dashboard.</summary>
     public bool Enabled { get; init; } = true;
 

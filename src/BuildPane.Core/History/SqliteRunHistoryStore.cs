@@ -10,7 +10,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
 {
     private const int SchemaVersion = 4;
 
-    /// <summary>How many earlier runs a step is compared with.</summary>
+    /// <summary>How many earlier runs a job or a step is compared with.</summary>
     internal const int ComparedRuns = 20;
 
     /// <summary>A step took much longer when it is over both: half as long again as usual, and by enough seconds to matter.</summary>
@@ -21,6 +21,9 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
     private const string Columns = "id,runner,name,started,completed,result,repository,workflow,jobkey,runid,runnumber,branch,sha,actor,visibility,billable,equivalent,dollars,failingstep,runurl";
     private readonly SemaphoreSlim gate = new(1, 1);
     private bool initialized;
+    private long changes;
+
+    public long? Changes => Interlocked.Read(ref changes);
 
     public void Dispose() => gate.Dispose();
 
@@ -63,6 +66,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         await command.ExecuteNonQueryAsync(cancellationToken);
         if (job.Steps.Count > 0) await SaveStepsAsync(connection, transaction, job, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        Interlocked.Increment(ref changes);
     }
 
     private static async Task SaveStepsAsync(SqliteConnection connection, SqliteTransaction transaction, JobExecution job, CancellationToken cancellationToken)
@@ -157,8 +161,11 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
     public async Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<JobExecution> jobs = await QueryAsync(query, cancellationToken);
+        (IReadOnlyList<SlowerJob> slower, IReadOnlyList<FlakyJob> flaky) = JobTrends.Find(jobs);
         return new()
         {
+            SlowerJobs = slower,
+            FlakyJobs = flaky,
             TotalRuns = jobs.Count,
             Succeeded = jobs.Count(job => job.Result is JobResult.Succeeded or JobResult.SucceededWithIssues),
             Failed = jobs.Count(job => job.Result == JobResult.Failed),
@@ -184,24 +191,26 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         };
     }
 
-    public async Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default)
+    public async Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, string jobName, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(workflow);
         ArgumentNullException.ThrowIfNull(jobKey);
+        ArgumentNullException.ThrowIfNull(jobName);
         await using SqliteConnection connection = await OpenAsync(cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
-            SELECT AVG(MAX(completed - started, 0)) FROM runs
-            WHERE repository = $repository COLLATE NOCASE AND workflow = $workflow AND jobkey = $jobkey
-            AND completed IS NOT NULL AND result IN ($succeeded, $issues, $failed)
+            SELECT AVG(took) FROM (SELECT MAX(completed - started, 0) AS took FROM runs
+            WHERE repository = $repository COLLATE NOCASE AND workflow = $workflow AND jobkey = $jobkey AND name = $name
+            AND completed IS NOT NULL AND result IN ($succeeded, $issues) ORDER BY started DESC, id DESC LIMIT $limit)
             """;
         command.Parameters.AddWithValue("$repository", repository);
         command.Parameters.AddWithValue("$workflow", workflow);
         command.Parameters.AddWithValue("$jobkey", jobKey);
         command.Parameters.AddWithValue("$succeeded", (int)JobResult.Succeeded);
         command.Parameters.AddWithValue("$issues", (int)JobResult.SucceededWithIssues);
-        command.Parameters.AddWithValue("$failed", (int)JobResult.Failed);
+        command.Parameters.AddWithValue("$name", jobName);
+        command.Parameters.AddWithValue("$limit", ComparedRuns);
         return await command.ExecuteScalarAsync(cancellationToken) is double ticks ? TimeSpan.FromTicks((long)ticks) : null;
     }
 
@@ -217,6 +226,7 @@ public sealed class SqliteRunHistoryStore(IAppPaths paths) : IRunHistoryStore, I
         command.CommandText = "DELETE FROM runs WHERE started < $older";
         int deleted = await command.ExecuteNonQueryAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        if (deleted > 0) Interlocked.Increment(ref changes);
         return deleted;
     }
 

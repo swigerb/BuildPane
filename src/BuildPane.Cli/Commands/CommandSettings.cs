@@ -45,6 +45,39 @@ public sealed class BuildsSettings : OutputSettings
     public int Limit { get; init; } = 50;
 }
 
+public sealed class VersionSettings : OutputSettings
+{
+    [CommandOption("--check")]
+    [Description("Ask GitHub whether there is a newer version.")]
+    public bool Check { get; init; }
+}
+
+public class WorkflowSettings : OutputSettings
+{
+    [CommandOption("--repository")]
+    [Description("The repository (owner/repo). Not needed when BuildPane knows only one.")]
+    public string? Repository { get; init; }
+}
+
+public sealed class WorkflowRunSettings : WorkflowSettings
+{
+    [CommandArgument(0, "<workflow>")]
+    [Description("File name, name or ID of the workflow.")]
+    public string Workflow { get; init; } = "";
+
+    [CommandOption("--branch")]
+    [Description("Branch or tag to run it on (default: the repository's default branch).")]
+    public string? Branch { get; init; }
+
+    [CommandOption("--input <NAME=VALUE>")]
+    [Description("Value of an input. Repeat it for each one.")]
+    public string[] Inputs { get; init; } = [];
+
+    [CommandOption("--yes")]
+    [Description("Start it without asking.")]
+    public bool Yes { get; init; }
+}
+
 public class WatchSettings : OutputSettings
 {
     [CommandOption("--no-tui")]
@@ -63,7 +96,7 @@ public sealed class DashboardSettings : WatchSettings
     public bool Skill { get; init; }
 
     [CommandOption("--machine")]
-    [Description("Show another machine that is listed under \"machines\" in config.json. View only.")]
+    [Description("Show another machine that is listed under \"machines\" in config.json.")]
     public string? Machine { get; init; }
 }
 
@@ -195,6 +228,21 @@ public class RunnerIdSettings : OutputSettings
     public required string Runner { get; init; }
 }
 
+public sealed class RunnerPauseSettings : OutputSettings
+{
+    [CommandArgument(0, "[runner]")]
+    [Description("Configured runner id.")]
+    public string? Runner { get; init; }
+
+    [CommandOption("--all")]
+    [Description("Every runner that is not disabled; asks first.")]
+    public bool All { get; init; }
+
+    [CommandOption("-y|--yes")]
+    [Description("With --all: do not ask; required when there is no interactive terminal.")]
+    public bool Yes { get; init; }
+}
+
 public sealed class RunnerCancelSettings : RunnerIdSettings
 {
     [CommandOption("-y|--yes")]
@@ -252,6 +300,14 @@ public sealed class LogsSettings : OutputSettings
     [CommandOption("--last-failed")]
     [Description("Show the latest failed job.")]
     public bool LastFailed { get; init; }
+
+    [CommandOption("--full")]
+    [Description("Show the whole log instead of the end of a failure.")]
+    public bool Full { get; init; }
+
+    [CommandOption("--search <TEXT>")]
+    [Description("Show the lines of the whole log that contain this text, in any case.")]
+    public string? Search { get; init; }
 }
 
 public sealed class RerunSettings : OutputSettings

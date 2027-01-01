@@ -43,7 +43,7 @@ public sealed class DesktopNotifier(IDesktopNotifications desktop, IConfigStore 
         // The fleet reports a configuration that cannot be read.
         try { settings = (await config.LoadAsync(cancellationToken)).Notifications; }
         catch (Exception error) when (error is ConfigException or IOException or UnauthorizedAccessException) { }
-        bool wanted = settings.OnFailure || settings.OnComplete || settings.OnAlert;
+        bool wanted = settings.Any;
         if (wanted && (checkedAt is null || problem is not null && time.GetUtcNow() - checkedAt >= RetryInterval))
             Report(await desktop.CheckAsync(cancellationToken));
         source.DesktopNotifications = wanted && problem is null ? settings : null;

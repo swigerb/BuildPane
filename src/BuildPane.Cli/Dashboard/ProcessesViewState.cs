@@ -10,6 +10,8 @@ public sealed class ProcessesViewState
     /// <summary>Null when the view is closed.</summary>
     public (string RunnerId, Guid JobId)? Target { get; private set; }
     public string Title { get; private set; } = "";
+    /// <summary>Set when they run on another machine.</summary>
+    public string? Machine { get; private set; }
     public IReadOnlyList<JobProcess>? Items { get; private set; }
     public string? Error { get; private set; }
 
@@ -23,10 +25,11 @@ public sealed class ProcessesViewState
     private int index;
     private DateTimeOffset? nextRefresh;
 
-    public void Open(RunnerState runner, JobExecution job)
+    public void Open(RunnerState runner, JobExecution job, string? machine = null)
     {
         Close();
         Target = (runner.RunnerId, job.Id);
+        Machine = machine;
         Title = $"Processes of {job.JobName} on {runner.Name}";
     }
 

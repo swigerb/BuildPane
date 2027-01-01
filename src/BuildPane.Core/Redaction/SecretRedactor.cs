@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.RegularExpressions;
 using BuildPane.Core.Abstractions;
 
@@ -5,15 +6,48 @@ namespace BuildPane.Core.Redaction;
 
 public sealed class SecretRedactor : ISecretRedactor
 {
-    private const string QuotedOrBare = """(?:\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]+)""";
-    private static readonly Regex Patterns = new(
+    // JSON can hold a quote as \u0022, which leaves no word boundary in front of what follows.
+    private const string Start = @"(?:\\u[0-9A-Fa-f]{4}|\\[nrt]|\b)";
+    private const string Quote = """(?:\\?["']|\\+u002[27])?""";
+    private const string QuotedOrBare = """(?:\\+u0022|\\"(?:\\{3}"|\\[^"\r\n]|[^\\\r\n])*(?:\\"|\r?$|\z)|"(?:\\.|[^"\\\r\n])*(?:"|\r?$|\z)|'(?:\\.|[^'\\\r\n])*(?:'|\r?$|\z)|[^\s,;]""";
+    private static readonly Regex Patterns = Build("+)");
+
+    /// <summary>The same with only the first character of a value without quotes, for looking inside of one.</summary>
+    private static readonly Regex Names = Build(")");
+
+    private static Regex Build(string bareLength) => new(
         @"(?<url>\b[A-Za-z][A-Za-z0-9+.-]*://)[^/\s?#]+@|"
-        + @"(?<authorization>\bauthorization(?:\\?[""'])?[ \t]*[:=][ \t]*)(?:(?<scheme>Bearer|Basic|token|Digest|Negotiate|OAuth)[ \t]+)?(?<credential>" + QuotedOrBare + @")|"
-        + @"(?<key>\b[A-Za-z0-9_]*(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[A-Za-z0-9_]*(?:\\?[""'])?[ \t]*[:=][ \t]*)(?<value>" + QuotedOrBare + @")|"
-        + @"(?<option>--(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[ \t]+)(?<optionValue>" + QuotedOrBare + @")|"
-        + @"(?<bearer>\bBearer[ \t]+)[A-Za-z0-9._~+/-]+=*|"
+        + @"(?<authorization>" + Start + "authorization" + Quote + @"[ \t]*[:=][ \t]*)(?:(?<scheme>Bearer|Basic|token|Digest|Negotiate|OAuth)[ \t]+)?(?<credential>" + QuotedOrBare + bareLength + @")|"
+        + @"(?<key>\b[A-Za-z0-9_]*(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[A-Za-z0-9_]*" + Quote + @"[ \t]*[:=][ \t]*)(?<value>" + QuotedOrBare + bareLength + @")|"
+        + @"(?<option>--(?:token|secret|password|passwd|(?:api|access|account|private|shared)[_-]?key|credential)[ \t]+)(?<optionValue>" + QuotedOrBare + bareLength + @")|"
+        + @"(?<bearer>" + Start + @"Bearer[ \t]+)(?:[A-Za-z0-9._~+/-]|" + Escaped + ")+=*|"
         + @"(?:gh[pousr]_[A-Za-z0-9._-]{12,}|github_pat_[A-Za-z0-9_]{12,}\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Multiline);
+    // Formats that are recognized without a name in front. The case matters: it keeps ordinary words out.
+    // JSON can hold a line end as \n, and a plus, slash or equals sign as \u002B and the like, also escaped twice.
+    private const string Break = @"(?:\s|\\+[rn])";
+    private const string Escaped = @"\\+u00(?:2[BbFf]|3[Dd])|\\+/";
+    private const string EndOfKey = @"-----END [A-Z ]{0,20}PRIVATE KEY(?: BLOCK)?-----";
+    private static readonly Regex Formats = new(
+        @"(?<keep>" + Start + @"sig=)(?:[A-Za-z0-9%+/=_-]|" + Escaped + "){20,}|"
+        + @"(?<keep>\bhooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]{20,}|"
+        + @"(?<keep>\\[nrt]|\\u[0-9A-Fa-f]{4}|\b)(?:(?:AKIA|ASIA)[A-Z0-9]{16}\b"
+        + @"|npm_[A-Za-z0-9]{36}\b"
+        + @"|oy2[a-z0-9]{43}\b"
+        + @"|xox[a-z]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}"
+        + @"|sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj|svcacct|admin|or-v1)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{48,}"
+        + @"|AIza[A-Za-z0-9_-]{35}|ya29\.[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}"
+        + @"|[rs]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{24,}"
+        + @"|glpat-[A-Za-z0-9_.-]{20,}|pypi-[A-Za-z0-9_-]{50,}|hf_[A-Za-z0-9]{34}\b"
+        + @"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)|"
+        // Up to the end of the key, or without one, whatever looks like a key.
+        + @"-----BEGIN [A-Z ]{0,20}PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?" + EndOfKey + "|"
+        + Break + @"*(?:[A-Z][A-Za-z-]+: [^\r\n\\]*" + Break + "+)*(?:" + Break + "*(?:[A-Za-z0-9+/=]|" + Escaped + "){16,})*)",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.ExplicitCapture);
+
+    /// <summary>One of these is in every match of <see cref="Formats"/>. Looking for them first keeps ordinary lines fast.</summary>
+    private static readonly SearchValues<string> FormatHints = SearchValues.Create(["sig=", "hooks.slack.com/", "AKIA", "ASIA", "npm_", "oy2", "xox", "xapp-", "sk-", "AIza", "ya29.",
+        "GOCSPX-", "k_live_", "k_test_", "whsec_", "glpat-", "pypi-", "hf_", "eyJ", "-----BEGIN "], StringComparison.Ordinal);
     private static readonly Regex Mask = new(@"::add-mask::[ \t]*([^\r\n]*)", RegexOptions.CultureInvariant);
     private static readonly Regex CommaAssignment = new(@",[A-Za-z0-9_.-]+[ \t]*[:=]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private readonly object gate = new();
@@ -53,16 +87,76 @@ public sealed class SecretRedactor : ISecretRedactor
         }
         foreach (string secret in known)
             text = text.Replace(secret, "***", StringComparison.Ordinal);
+        if (text.AsSpan().ContainsAny(FormatHints)) text = Formats.Replace(text, match => match.Groups["keep"].Value + "***");
         var result = new System.Text.StringBuilder(text.Length);
         int position = 0;
-        for (var match = Patterns.Match(text); match.Success; match = Patterns.Match(text, position))
+        Match match = Patterns.Match(text);
+        while (match.Success)
         {
             result.Append(text, position, match.Index - position).Append(Replacement(match));
-            position = match.Index + match.Length;
-            if (match.Groups["key"].Success || match.Groups["option"].Success || match.Groups["authorization"].Success)
-                position = SkipCommaContinuations(text, position);
+            (int start, int end) = Span(text, match, 0);
+            // A value without quotes can hold the name of the next secret, as in "Bearer token: x", so that one goes as well.
+            match = Names.Match(text, start);
+            while (match.Success && match.Index < end)
+            {
+                (start, end) = Span(text, match, end);
+                match = Names.Match(text, start);
+            }
+            if (match.Success) match = Patterns.Match(text, match.Index);
+            position = end;
         }
         return result.Append(text, position, text.Length - position).ToString();
+    }
+
+    /// <summary>Where to look for the next match, and where what is masked so far ends, which is not before <paramref name="end"/>.</summary>
+    private static (int Start, int End) Span(string text, Match match, int end)
+    {
+        int matched = match.Index + match.Length;
+        if (match.Groups["bearer"] is { Success: true } bearer) return (bearer.Index + bearer.Length, Math.Max(end, matched));
+        if (Value(match) is not { } value) return (matched, Math.Max(end, matched));
+        int escaped = EscapedQuoteLength(text.AsSpan(value.Index));
+        bool quoted = escaped > 0 || value.ValueSpan[0] is '"' or '\'' || value.ValueSpan.StartsWith("\\\"", StringComparison.Ordinal);
+        int start = escaped > 0 ? value.Index + escaped : quoted ? matched : match.Groups["scheme"] is { Success: true } scheme ? scheme.Index : value.Index;
+        if (!quoted)
+        {
+            // Not reading what is masked already again keeps long lines fast.
+            matched = Math.Max(value.Index, end);
+            while (matched < text.Length && text[matched] is not (',' or ';') && !char.IsWhiteSpace(text[matched])) matched++;
+        }
+        else matched = start;
+        return (start, matched <= end ? end : SkipCommaContinuations(text, matched));
+    }
+
+    private static readonly string[] ValueGroups = ["value", "optionValue", "credential"];
+
+    private static Group? Value(Match match) =>
+        ValueGroups.Select(name => match.Groups[name]).FirstOrDefault(group => group.Success);
+
+    /// <summary>
+    /// The length of a value at the start of the text, between quotes that are written as \u0022. Up to the end of the line
+    /// if it isn't clear where the value ends. 0 for other values.
+    /// </summary>
+    private static int EscapedQuoteLength(ReadOnlySpan<char> text)
+    {
+        const string Quote = "u0022";
+        int opening = text.IndexOfAnyExcept('\\');
+        if (opening < 1 || !text[opening..].StartsWith(Quote, StringComparison.OrdinalIgnoreCase)) return 0;
+        bool unclear = false;
+        int position = opening + Quote.Length;
+        while (text[position..].IndexOfAny('\\', '\r', '\n') is var next and >= 0)
+        {
+            position += next;
+            if (text[position] != '\\') return position;
+            int slashes = text[position..].IndexOfAnyExcept('\\');
+            if (slashes < 0) break;
+            position += slashes;
+            if (!text[position..].StartsWith(Quote, StringComparison.OrdinalIgnoreCase)) continue;
+            position += Quote.Length;
+            // More of them in front stand for a quote in the value, or for backslashes at its end, which come in fours.
+            if (slashes < opening || (slashes - opening) % (4 * opening) != 0) unclear = true;
+            else if (!unclear) return position;
+        }
+        return text.Length;
     }
 
     private static int SkipCommaContinuations(string text, int position)
@@ -112,6 +206,7 @@ public sealed class SecretRedactor : ISecretRedactor
 
     private static string MaskValue(string value)
     {
+        if (value.Length > 1 && value[0] == '\\' && value.EndsWith("u0022", StringComparison.OrdinalIgnoreCase)) return @"\u0022***\u0022";
         if (value.EndsWith('\r')) return MaskValue(value[..^1]) + "\r";
         if (value.StartsWith("\\\"", StringComparison.Ordinal))
             return value.Length >= 4 && value.EndsWith("\\\"", StringComparison.Ordinal) ? "\\\"***\\\"" : "\\\"***";

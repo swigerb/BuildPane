@@ -10,11 +10,15 @@ internal static class BuildsPane
     {
         int available = Math.Max(1, height - (height >= 3 ? 2 : 1));
         int contentWidth = Math.Max(0, width - (height >= 3 && width >= 3 ? 2 : 0));
+        if (view.Start.IsOpen) return WorkflowStartPane.Render(view.Start, height, width);
         return view.Opened is { } run ? Run(view, run, height, available, contentWidth, now) : List(view, height, available, contentWidth, now, alerts);
     }
 
     /// <summary>Alerts about jobs that no runner has yet belong to this tab.</summary>
     internal static bool IsQueued(JobAlert alert) => alert.Kind is JobAlertKind.Waiting or JobAlertKind.NoMatchingRunner;
+
+    /// <summary>GitHub has the log of a job once it has finished.</summary>
+    internal static bool HasLog(WorkflowJob job) => job.State is not (BuildState.Queued or BuildState.Waiting or BuildState.Running);
 
     /// <summary>One line for an error, with the time GitHub can be asked again.</summary>
     internal static string Describe(BuildsError error) =>
@@ -52,7 +56,7 @@ internal static class BuildsPane
             while (lines.Count < available - 1) lines.Add(PaneLine.Text(""));
             string position = count > rows ? $"{start + 1}-{end} of {count} " : "";
             string updated = snapshot is { UpdatedAt: { } at, Errors.Count: > 0 } ? $"  Updated {Display.Relative(at, now)}" : "";
-            lines.Add(new(new Fragment(" Enter jobs  [O] browser  [X] rerun  [C] cancel" + updated, Color.Grey), new Fragment(position, Color.Grey, Right: true)));
+            lines.Add(new(new Fragment(" Enter jobs  [O] browser  [X] rerun  [C] cancel  [W] start" + updated, Color.Grey), new Fragment(position, Color.Grey, Right: true)));
         }
         return new PaneContent(Title(view, "Builds on GitHub", height, width), lines, height);
     }
@@ -97,7 +101,7 @@ internal static class BuildsPane
         {
             while (lines.Count < available - 1) lines.Add(PaneLine.Text(""));
             string position = jobs.Count > rows ? $"{start + 1}-{end} of {jobs.Count} " : "";
-            string enter = selected is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } ? "Enter live output" : "Enter log in browser";
+            string enter = selected is { RunnerKind: BuildRunnerKind.Local, State: BuildState.Running } ? "Enter live output" : selected is not null && HasLog(selected) ? "Enter log" : "Enter log in browser";
             lines.Add(new(new Fragment($" {enter}  Esc back  [O] browser  [X] rerun  [C] cancel", Color.Grey), new Fragment(position, Color.Grey, Right: true)));
         }
         return new PaneContent(Title(view, "Build", height, width), lines, height);

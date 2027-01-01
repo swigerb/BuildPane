@@ -35,6 +35,7 @@ public sealed class LocalDashboardSourceTests
             time.Advance(TimeSpan.FromSeconds(1));
             await WaitAsync(() => source.Current.Runners.Count != 0);
             Assert.Same(first, source.Current.Host);
+            Assert.Equal(RunnerLabels.Effective([]), source.Current.AssignedLabels);
             Assert.Single(source.Current.Runners);
             Assert.False(source.Completion.IsCompleted);
             metrics.Fail = false;
@@ -150,6 +151,41 @@ public sealed class LocalDashboardSourceTests
         time.Advance(TimeSpan.FromSeconds(1));
         await WaitAsync(() => history.AverageCalls == 2);
         Assert.Equal(("o/r", "CI", "display"), history.AverageKey);
+    }
+
+    [Fact]
+    public async Task Totals_are_read_again_only_after_a_change_and_old_history_is_removed_daily()
+    {
+        var history = new FailingHistory { Counted = 0 };
+        var metrics = new Metrics();
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 29, 22, 0, 0, TimeSpan.Zero));
+        await using var source = new LocalDashboardSource(new Fleet(), metrics, history, new CapturingLog(),
+            new() { Settings = new() { MetricsIntervalSeconds = 1 } }, "1", time);
+        await source.StartAsync(TestContext.Current.CancellationToken);
+        async Task TickAsync(TimeSpan step)
+        {
+            DateTimeOffset expected = time.GetUtcNow() + step;
+            time.Advance(step);
+            await WaitAsync(() => source.Current.CapturedAt == expected);
+        }
+        await WaitAsync(() => source.Current.Host is not null);
+        await TickAsync(TimeSpan.FromSeconds(1));
+        await TickAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, history.Cycles);
+        history.Fail = true;
+        history.Counted = 1;
+        await TickAsync(TimeSpan.FromSeconds(1));
+        history.Fail = false;
+        await TickAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, history.Cycles);
+        await TickAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, history.Cycles);
+
+        Assert.Equal(1, history.Prunes);
+        await TickAsync(TimeSpan.FromHours(25));
+        Assert.Equal(2, history.Prunes);
+        await TickAsync(TimeSpan.FromHours(25));
+        Assert.Equal(3, history.Prunes);
     }
 
     [Theory]
@@ -417,6 +453,50 @@ public sealed class LocalDashboardSourceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    [Fact]
+    public async Task The_pc_stays_awake_only_while_a_job_runs_and_the_setting_allows_it()
+    {
+        var fleet = new Fleet();
+        fleet.Change();
+        var awake = new Awake();
+        var log = new LogHub(new SecretRedactor(), TimeProvider.System);
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var config = new MemoryConfig();
+        var source = LocalDashboardSource.FromConfigStore(fleet, new Metrics(), new FailingHistory(), log, config, "1", time, keepAwake: awake);
+        await source.StartAsync(TestContext.Current.CancellationToken);
+        async Task Until(bool expected)
+        {
+            for (int i = 0; i < 500 && awake.Current != expected; i++) { time.Advance(TimeSpan.FromSeconds(2)); await Task.Delay(10, TestContext.Current.CancellationToken); }
+            Assert.Equal(expected, awake.Current);
+        }
+        await Until(false);
+        fleet.Job = new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "build", StartedAt = time.GetUtcNow() };
+        await Until(true);
+        config.Value = config.Value with { Settings = new() { KeepAwake = false } };
+        await Until(false);
+        config.Value = config.Value with { Settings = new() };
+        await Until(true);
+        fleet.Job = null;
+        await Until(false);
+        fleet.Job = new() { Id = Guid.NewGuid(), RunnerId = "r", JobName = "build", StartedAt = time.GetUtcNow() };
+        await Until(true);
+        await source.DisposeAsync();
+        Assert.False(awake.Current);
+    }
+
+    private sealed class MemoryConfig : IConfigStore
+    {
+        internal BuildPaneConfig Value { get; set; } = new();
+        public Task<BuildPaneConfig> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Value);
+        public Task<BuildPaneConfig> UpdateAsync(Func<BuildPaneConfig, BuildPaneConfig> update, CancellationToken cancellationToken = default) => Task.FromResult(Value = update(Value));
+    }
+
+    private sealed class Awake : IKeepAwake
+    {
+        internal bool? Current;
+        public ValueTask<string?> SetAsync(bool awake) { Current = awake; return ValueTask.FromResult<string?>(null); }
+    }
+
     private sealed class Metrics : IHostMetricsProvider
     {
         internal volatile bool Fail;
@@ -469,6 +549,9 @@ public sealed class LocalDashboardSourceTests
         internal volatile string Message = "same";
         internal TimeSpan? Average;
         internal int AverageCalls;
+        internal int Prunes;
+        internal long? Counted;
+        public long? Changes => Counted;
         internal (string, string, string)? AverageKey;
         internal int SummaryLimit { get; private set; }
         private int cycles;
@@ -488,13 +571,17 @@ public sealed class LocalDashboardSourceTests
             Interlocked.Increment(ref cycles);
             return Fail ? Task.FromException<RunHistorySummary>(new IOException(Message)) : Task.FromResult(RunHistorySummary.Empty);
         }
-        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default)
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, string jobName, CancellationToken cancellationToken = default)
         {
             AverageKey = (repository, workflow, jobKey);
             AverageCalls++;
             return Task.FromResult(Average);
         }
-        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
+        public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default)
+        {
+            Prunes++;
+            return Fail ? Task.FromException<int>(new IOException(Message)) : Task.FromResult(0);
+        }
     }
 
     private sealed class CapturingLog : ILogHub

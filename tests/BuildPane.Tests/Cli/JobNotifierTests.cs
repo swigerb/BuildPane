@@ -14,6 +14,10 @@ public sealed class JobNotifierTests
     [InlineData(true, false, JobResult.Succeeded, false)]
     [InlineData(true, false, JobResult.Failed, true)]
     [InlineData(true, false, JobResult.Canceled, false)]
+    [InlineData(true, false, JobResult.Skipped, false)]
+    [InlineData(true, false, JobResult.Abandoned, true)]
+    [InlineData(true, false, JobResult.Unknown, true)]
+    [InlineData(false, false, JobResult.Unknown, false)]
     [InlineData(false, true, JobResult.Succeeded, true)]
     [InlineData(false, true, JobResult.Failed, true)]
     [InlineData(false, true, JobResult.Canceled, true)]
@@ -25,9 +29,38 @@ public sealed class JobNotifierTests
         JobExecution done = active with { Result = result, CompletedAt = Now.AddSeconds(1) };
         DashboardSnapshot snapshot = Snapshot(null, done);
         IReadOnlyList<string> messages = Texts(notifier.Poll(snapshot, Now.AddSeconds(1)));
-        if (expected) Assert.Equal($"BuildPane: build {(result == JobResult.Succeeded ? "passed" : result.ToString().ToLowerInvariant())}", Assert.Single(messages));
+        if (expected) Assert.Equal("BuildPane: build " + result switch
+        {
+            JobResult.Succeeded => "passed", JobResult.Abandoned => "was abandoned", JobResult.Unknown => "ended without a result", _ => result.ToString().ToLowerInvariant(),
+        }, Assert.Single(messages));
         else Assert.Empty(messages);
         Assert.Empty(notifier.Poll(snapshot, Now.AddSeconds(2)));
+    }
+
+    [Fact]
+    public void Low_disk_space_notifies_once_for_each_occurrence()
+    {
+        static DashboardSnapshot Disks(params (string Path, long Free, bool Low)[] disks) => Snapshot(null) with
+        { Host = new() { SampledAt = Now, Disks = [.. disks.Select(disk => new DiskMetrics(disk.Path, disk.Free * 1_073_741_824, 1_073_741_824_000, disk.Low))] } };
+        var settings = new NotificationSettings { OnLowDisk = true };
+        var notifier = new JobNotifier(Snapshot(null), Now, settings);
+        Assert.Empty(notifier.Poll(Disks(("a", 20, false), ("b", 20, false)), Now));
+        JobNotice notice = Assert.Single(notifier.Poll(Disks(("a", 9, true), ("b", 9, true)), Now));
+        Assert.Contains("of disk space left", notice.Title, StringComparison.Ordinal);
+        // Written to between the two reads.
+        DashboardSnapshot apart = Disks(("a", 9, true), ("b", 9, true));
+        apart = apart with { Host = apart.Host! with { Disks = [apart.Host!.Disks[0], apart.Host.Disks[1] with { FreeBytes = apart.Host.Disks[1].FreeBytes - 8192 }] } };
+        Assert.Single(new JobNotifier(Snapshot(null), Now, settings).Poll(apart, Now));
+        // Moving around the limit, and a further runner on the same disk.
+        Assert.Empty(notifier.Poll(Disks(("a", 11, false), ("b", 11, false)), Now.AddMinutes(1)));
+        Assert.Empty(notifier.Poll(Disks(("a", 9, true), ("b", 9, true), ("c", 9, true)), Now.AddMinutes(20)));
+        // Another disk.
+        Assert.Single(notifier.Poll(Disks(("a", 9, true), ("other", 3, true)), Now.AddMinutes(21)));
+        Assert.Single(notifier.Poll(Disks(("a", 9, true)), Now.AddMinutes(90)));
+
+        Assert.Empty(new JobNotifier(Snapshot(null), Now, new() { OnAlert = true }).Poll(Disks(("a", 9, true)), Now));
+        Assert.Empty(new JobNotifier(Snapshot(null), Now, settings).Poll(Disks(("a", 9, true)), Now, elsewhere: settings));
+        Assert.Empty(new JobNotifier(Disks(("a", 9, true)), Now, settings).Poll(Disks(("a", 9, true)), Now));
     }
 
     [Fact]

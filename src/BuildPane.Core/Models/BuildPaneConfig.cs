@@ -23,7 +23,7 @@ public sealed record HookSettings
 /// <summary>Notifications of the desktop, sent by the daemon, or of the terminal, sent by an open dashboard. Off unless asked for.</summary>
 public sealed record NotificationSettings
 {
-    /// <summary>Notify when a job fails.</summary>
+    /// <summary>Notify when a job fails, or ends without a clear result.</summary>
     public bool OnFailure { get; init; }
 
     /// <summary>Notify when any job finishes, whatever its result.</summary>
@@ -31,6 +31,11 @@ public sealed record NotificationSettings
 
     /// <summary>Notify when a job gets a <see cref="JobAlert"/>.</summary>
     public bool OnAlert { get; init; }
+
+    /// <summary>Notify when a disk with a work folder falls below <see cref="BuildPaneSettings.LowDiskThresholdGigabytes"/>.</summary>
+    public bool OnLowDisk { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore] public bool Any => OnFailure || OnComplete || OnAlert || OnLowDisk;
 }
 
 /// <summary>The server that AI assistants use, <c>buildpane mcp</c>.</summary>
@@ -40,6 +45,26 @@ public sealed record McpSettings
     public bool AllowActions { get; init; }
 }
 
+/// <summary>Cleaning by itself, like <c>buildpane clean</c>. Off unless asked for.</summary>
+public sealed record CleanupSettings
+{
+    /// <summary>Clean the work folders of idle runners when less than this is free. 0 turns it off.</summary>
+    public int BelowGigabytes { get; init; }
+
+    /// <summary>Leave checkouts alone that were used within this many days.</summary>
+    public int OlderThanDays { get; init; } = 1;
+}
+
+/// <summary>The full logs of finished jobs on this computer.</summary>
+public sealed record JobLogSettings
+{
+    /// <summary>All logs together. The oldest ones are removed first. 0 keeps none.</summary>
+    public int Megabytes { get; init; } = 500;
+
+    /// <summary>Never longer than the history of the job. 0 keeps them as long as the history.</summary>
+    public int Days { get; init; } = 30;
+}
+
 public sealed record BuildPaneSettings
 {
     /// <summary>Overrides where new runners are installed. Must not contain whitespace.</summary>
@@ -47,6 +72,15 @@ public sealed record BuildPaneSettings
 
     public int LowDiskThresholdGigabytes { get; init; } = 10;
     public int MetricsIntervalSeconds { get; init; } = 2;
+    /// <summary>Keep the machine from going to sleep by itself while a job runs.</summary>
+    public bool KeepAwake { get; init; } = true;
+    /// <summary>When runners take no new jobs.</summary>
+    public IReadOnlyList<QuietHours> QuietHours { get; init; } = [];
+    public BatterySettings Battery { get; init; } = new();
+    public CleanupSettings Cleanup { get; init; } = new();
+    public JobLogSettings JobLogs { get; init; } = new();
+    /// <summary>How much of the computer jobs may use. Everything unless set.</summary>
+    public JobLimitSettings Jobs { get; init; } = new();
     public int LogBufferLines { get; init; } = 2000;
 
     /// <summary>0 keeps history forever.</summary>
@@ -62,6 +96,8 @@ public sealed record BuildPaneSettings
     public IReadOnlyList<string> Repositories { get; init; } = [];
 
     public AlertSettings Alerts { get; init; } = new();
+    /// <summary>Look for a newer BuildPane once a day while a dashboard is open.</summary>
+    public bool CheckForUpdates { get; init; } = true;
     public ColorTheme Theme { get; init; }
 }
 

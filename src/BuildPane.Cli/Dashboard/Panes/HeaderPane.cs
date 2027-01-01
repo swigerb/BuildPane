@@ -12,10 +12,12 @@ internal static class HeaderPane
     private static bool HasUpdate(DashboardSnapshot snapshot) =>
         snapshot.Runners.Any(runner => RunnerVersion.IsOutdated(runner.RunnerVersion, snapshot.LatestRunnerVersion) == true);
 
-    public static IRenderable Render(DashboardSnapshot snapshot, DashboardMode mode, int width, string? notice = null, string? machine = null)
+    public static IRenderable Render(DashboardSnapshot snapshot, DashboardMode mode, int width, string? notice = null, string? machine = null, ReleaseVersion? newer = null)
     {
         int height = Height(snapshot, width, notice);
         bool update = HasUpdate(snapshot);
+        // Narrow terminals have only the notice, which goes away.
+        string updates = (update ? "[runner update]" : "") + (update && newer is not null ? " " : "") + (newer is null ? "" : $"[BuildPane {newer}]");
         int listening = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Listening);
         int building = snapshot.Runners.Count(runner => runner.Status is RunnerStatus.Busy or RunnerStatus.Draining);
         int recycling = snapshot.Runners.Count(runner => runner.Status == RunnerStatus.Recycling);
@@ -31,7 +33,7 @@ internal static class HeaderPane
             : listening > 0 ? "● Listening" : offline > 0 ? "✖ Offline" : transition is not null ? $"· {transition}" : paused > 0 ? "‖ Paused" : snapshot.Runners.Count == 0 ? "No runners" : "Runners active";
         Color color = building > 0 ? Color.Yellow : recycling > 0 ? Color.Cyan1
             : listening > 0 ? Color.Lime : offline > 0 ? Color.Red : Color.Grey;
-        string modeText = machine is not null ? $"{machine} (view only)" : mode == DashboardMode.Attached ? "Attached to Daemon" : "Local";
+        string modeText = machine is not null ? machine : mode == DashboardMode.Attached ? "Attached to Daemon" : "Local";
         string runtime = Display.Duration(snapshot.Totals.TotalDuration);
         string saved = decimal.Round(snapshot.Totals.LinuxEquivalentMinutesSaved, 0, MidpointRounding.AwayFromZero)
             .ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " min";
@@ -57,7 +59,7 @@ internal static class HeaderPane
         }
         string summary = $" Runners: {snapshot.Runners.Count}  |  ";
         string counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, false, width >= 100);
-        if (summary.Length + counts.Length + (width >= 100 && update ? " [runner update]".Length : 0) + 1 > width)
+        if (summary.Length + counts.Length + (width >= 100 && updates.Length > 0 ? updates.Length + 1 : 0) + 1 > width)
             counts = Counts(listening, building - draining, draining, recycling, offline, paused, transitional, transition, true, width >= 100);
         summary += counts;
         if (width < 100 && snapshot.Host is { } host)
@@ -81,12 +83,12 @@ internal static class HeaderPane
             summary += fleetCounts;
         }
         var fleet = new List<Fragment> { new(summary, Color.Grey) };
-        if (width >= 100 && update) fleet.Add(new Fragment("[runner update]", Color.Grey, Right: true));
+        if (width >= 100 && updates.Length > 0) fleet.Add(new Fragment(updates, Color.Grey, Right: true));
         var lines = new List<PaneLine> { new(branding.ToArray()), new(fleet.ToArray()) };
         if (height == 3)
         {
             var extra = new List<Fragment>();
-            notice ??= Alert(snapshot, width - 2);
+            notice ??= Alert(snapshot, width - 2) ?? (snapshot.LastCleanup is { } cleanup && snapshot.CapturedAt - cleanup.CompletedAt < TimeSpan.FromHours(1) ? Display.Cleanup(cleanup) : null);
             if (notice is not null) extra.Add(new Fragment($" {notice}", Color.Yellow));
             if (width < 100 && update && (notice is null || new Segment(PaneContent.Clean(notice)).CellCount() + 1 + "[runner update]".Length + 1 <= width))
                 extra.Add(new Fragment("[runner update]", Color.Grey, Right: true));

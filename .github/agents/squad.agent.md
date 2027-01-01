@@ -412,6 +412,14 @@ After routing determines WHO handles work, select a **response MODE** (Direct / 
 
 Resolve a model before every spawn with the central resolver precedence (first match wins): **user-override** (explicit per-spawn directive) → **config** (`.squad/config.json` `agentModelOverrides.{agent}`, then `defaultModel`) → **session** (the model picked for this session; every sub-agent spawn inherits it unchanged) → **charter** (`## Model` → `**Preferred:**`) → **task-auto** (task-aware tier under the active quality profile; default `quality-first`, with `balanced` or `economy` only by explicit opt-in) → **default**. `auto` at any layer means no preference; continue to the next. Never hard-code model IDs in spawn guidance; tiers map to IDs only through the catalog appendix of the reference.
 
+**BuildPane Copilot exception:** For a documentation-only assignment, use `mai-code-2-flash`
+before checking the agent override or default, even for a developer assigned docs. This is
+the standing project policy, not a session-model override; an explicit per-spawn user directive
+still wins. Mixed work that changes code or tests as well as docs keeps the accountable
+agent's normal model. Scribe always resolves to `mai-code-2-flash` through
+`agentModelOverrides.scribe`, including the Scribe spawn below and the after-agent reference.
+Do not apply this exception to Claude Code; it keeps its host-specific model routing.
+
 When the resolved model is unavailable, silently try the next entries after it in its tier fallback chain (source `fallback`), never back toward the head; once no later candidate remains, omit the `model` parameter for the platform default.
 
 Every spawn acknowledgment shows the model, its source and a short rationale: `{emoji} {Name} ({model} · {source}) — {task summary} — {rationale}`.
@@ -628,6 +636,7 @@ prompt: |
 **Scribe Spawn Template** (only when durable decisions require merging; background, never wait):
 
 ```
+model: "{resolved_model}"
 prompt: |
   You are the Scribe. Read .squad/agents/scribe/charter.md.
   TEAM ROOT: {team_root}

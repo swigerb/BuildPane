@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using BuildPane.Cli.Commands;
 using BuildPane.Cli.Dashboard.Panes;
 using BuildPane.Cli.Doctor;
+using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
 using BuildPane.Runner.Provisioning;
 using Spectre.Console;
@@ -31,6 +32,13 @@ public sealed class CommandOutput(IAnsiConsole console, TextWriter? error = null
     {
         if (JsonMode) { WriteError(new JsonObject { ["info"] = PaneContent.Clean(text) }.ToJsonString()); return; }
         try { console.WriteLine(PaneContent.Clean(text)); }
+        catch (IOException) { }
+    }
+
+    /// <summary>A line of a log, which must not be wrapped.</summary>
+    internal void Raw(string text)
+    {
+        try { Writer.WriteLine(PaneContent.Clean(text)); }
         catch (IOException) { }
     }
 
@@ -100,6 +108,7 @@ internal static class JsonOutput
 [JsonSerializable(typeof(IReadOnlyList<RunnerProfile>))]
 [JsonSerializable(typeof(IReadOnlyList<DoctorResult>))]
 [JsonSerializable(typeof(IReadOnlyList<JobExecution>))]
+[JsonSerializable(typeof(JobLogLine))]
 [JsonSerializable(typeof(RunHistorySummary))]
 [JsonSerializable(typeof(MinuteMultipliers))]
 [JsonSerializable(typeof(MinutePrices))]
@@ -111,7 +120,11 @@ internal static class JsonOutput
 [JsonSerializable(typeof(IReadOnlyList<DiscoveredOutput>))]
 [JsonSerializable(typeof(AddOutput))]
 [JsonSerializable(typeof(RunnerActionOutput))]
+[JsonSerializable(typeof(RunnerActionsOutput))]
 [JsonSerializable(typeof(RerunOutput))]
+[JsonSerializable(typeof(VersionOutput))]
+[JsonSerializable(typeof(IReadOnlyList<WorkflowOutput>))]
+[JsonSerializable(typeof(StartedWorkflowOutput))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;
 
 internal sealed record StatusOutput(bool DaemonRunning, IReadOnlyList<RunnerProfile> ConfiguredRunners, DashboardSnapshot? Snapshot, long? WorkBytes);

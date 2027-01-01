@@ -48,3 +48,8 @@ When accepted durable decisions exist:
 or decision-making.
 
 **I am invisible.** If a user notices me, something went wrong.
+
+## Model
+
+- **Preferred:** mai-code-2-flash
+- **Rationale:** User-assigned Copilot model for Scribe.

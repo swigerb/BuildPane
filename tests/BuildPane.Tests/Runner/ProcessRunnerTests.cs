@@ -10,6 +10,22 @@ namespace BuildPane.Tests.Runner;
 public sealed class ProcessRunnerTests
 {
     [Fact]
+    public async Task Output_of_gh_is_utf8_whatever_the_console_uses()
+    {
+        string folder = Directory.CreateTempSubdirectory("buildpane-").FullName;
+        try
+        {
+            string text = Path.Combine(folder, "text.txt"), script = Path.Combine(folder, OperatingSystem.IsWindows() ? "gh.cmd" : "gh");
+            await File.WriteAllBytesAsync(text, System.Text.Encoding.UTF8.GetBytes("gr\u00f6\u00dfe \u2713"), TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(script, OperatingSystem.IsWindows() ? "@type \"%~dp0text.txt\"\r\n" : "#!/bin/sh\ncat \"$(dirname \"$0\")/text.txt\"\n", TestContext.Current.CancellationToken);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            ProcessResult result = await new ProcessRunner().RunAsync(new(script, []), TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            Assert.Equal("gr\u00f6\u00dfe \u2713", result.StandardOutput.Trim());
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Fact]
     public async Task Windowless_parent_interrupts_real_fake_listener()
     {
         if (!OperatingSystem.IsWindows()) return;

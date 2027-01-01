@@ -413,6 +413,45 @@ public sealed class RunnerSupervisorTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(6)]
+    public async Task Exit_codes_that_ask_for_a_restart_wait_before_it(int code)
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var processes = new Processes(new Child(code, ["Listening for Jobs"]), new Child(0, ["Listening for Jobs"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(new AppPaths(root)) with { Processes = processes });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.BackingOff);
+            Assert.Equal(1, processes.Count);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Listening);
+            Assert.Equal(2, processes.Count);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task A_job_ended_by_a_forced_stop_counts_as_canceled()
+    {
+        string root = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var profile = new RunnerProfile { Id = "r", Name = "R", Scope = RunnerScope.Repository, Target = "o/r", InstallDirectory = Path.Combine(root, "r") };
+            Directory.CreateDirectory(profile.InstallDirectory);
+            var processes = new Processes(new Child(0, ["Listening for Jobs", "Running job: build"], hold: true));
+            await using var supervisor = new RunnerSupervisor(profile, new(), Services(new AppPaths(root)) with { Processes = processes });
+            await supervisor.StartAsync(TestContext.Current.CancellationToken);
+            await UntilAsync(() => supervisor.State.Status == RunnerStatus.Busy);
+            await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
+            Assert.Equal(JobResult.Canceled, supervisor.State.LastJob?.Result);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     [Fact]
     public async Task Pause_during_registration_finishes_it_without_launching_and_resume_starts()
     {
@@ -488,6 +527,9 @@ public sealed class RunnerSupervisorTests
             var redactor = new SecretRedactor(2);
             var services = Services(paths) with { Processes = new Processes(child), HookEvents = hooks, Tailer = tail,
                 Redactor = redactor, Log = new LogHub(redactor, TimeProvider.System) };
+            var logs = new JobLogStore(paths, new BuildPane.Core.Configuration.JsonConfigStore(paths), services.Log, TimeProvider.System);
+            paths.EnsureCreated();
+            services = services with { JobLogs = logs };
             await using var supervisor = new RunnerSupervisor(profile, new(), services);
             await supervisor.StartAsync(TestContext.Current.CancellationToken);
             await UntilAsync(() => supervisor.State.CurrentJob is not null);
@@ -516,6 +558,9 @@ public sealed class RunnerSupervisorTests
             Assert.Contains("visible ***", saved.LogExcerpt);
             Assert.Contains("##[error] failure", saved.LogExcerpt);
             Assert.DoesNotContain("secret-value", saved.LogExcerpt);
+            // The full log has everything, also what came after the result, while its job is still the last one.
+            string[] full = [.. (await logs.ReadAsync(saved, TestContext.Current.CancellationToken))!.Select(line => line.Text)];
+            Assert.Equal(["visible secret-value", "##[error] failure", "::add-mask::***", "late warning"], full);
             Assert.InRange(saved.LogExcerpt!.Split('\n').Length, 1, JobExecution.MaxExcerptLines);
             Assert.True(System.Text.Encoding.UTF8.GetByteCount(saved.LogExcerpt) <= JobExecution.MaxExcerptBytes);
             await supervisor.StopAsync(StopMode.CancelJobs, TestContext.Current.CancellationToken);
@@ -1515,7 +1560,7 @@ public sealed class RunnerSupervisorTests
         }
         public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => inner.QueryAsync(query, cancellationToken);
         public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => inner.SummarizeAsync(query, cancellationToken);
-        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => inner.AverageDurationAsync(repository, workflow, jobKey, cancellationToken);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, string jobName, CancellationToken cancellationToken = default) => inner.AverageDurationAsync(repository, workflow, jobKey, jobName, cancellationToken);
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => inner.PruneAsync(olderThan, cancellationToken);
     }
 

@@ -55,6 +55,52 @@ public sealed class GitHubBuildsTests
     }
 
     [Fact]
+    public async Task A_job_log_is_cleaned_and_masked()
+    {
+        const string secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789", keyLine = "MIIEowIBAAKCAQEAxJx3k1mS2v5p8y7A1b2C3d4E5f6G7h8I";
+        var gh = new Gh();
+        gh.Answers["actions/jobs/9/logs"] = new(0, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n\ufeff2026-12-27T19:00:00.1234567Z ##[group]Run make\r\n" +
+            "2026-12-27T19:00:01.0000000Z \u001b[31mtoken\u001b[0m " + secret + "\n\nsecond line\u0007\n" +
+            "2026-12-27T19:00:02.0000000Z -----BEGIN PRIVATE KEY-----\n2026-12-27T19:00:02.0000000Z " + keyLine + "\n2026-12-27T19:00:02.0000000Z -----END PRIVATE KEY-----\n" +
+            "2026-12-27T19:00:03.0000000Z ##[error]Process completed with exit code 2.\n", "");
+        IReadOnlyList<JobLogLine> lines = (await Client(gh).GetJobLogAsync(Api, 9, Token))!;
+        Assert.Equal(["api", "--include", "--hostname", "github.com", "repos/octo/api/actions/jobs/9/logs"], gh.Calls[0]);
+        Assert.Equal(8, lines.Count);
+        Assert.Equal((1, "##[group]Run make"), (lines[0].Number, lines[0].Text));
+        Assert.Equal(new DateTimeOffset(2026, 12, 27, 19, 0, 0, TimeSpan.Zero).AddTicks(1234567), lines[0].Time);
+        Assert.StartsWith("token ", lines[1].Text);
+        Assert.Equal((lines[1].Time, "second line"), (lines[3].Time, lines[3].Text));
+        Assert.True(lines[7].IsError);
+        string all = string.Join('\n', lines);
+        Assert.DoesNotContain(secret, all);
+        Assert.DoesNotContain(keyLine, all);
+        Assert.DoesNotContain('\u001b', all);
+    }
+
+    [Theory]
+    [InlineData(410, "{\"message\":\"Server Error\"}", true)]
+    [InlineData(404, "\ufeff<?xml version=\"1.0\"?><Error><Code>BlobNotFound</Code></Error>", true)]
+    [InlineData(403, "{\"message\":\"Must have admin rights to Repository.\"}", false)]
+    [InlineData(503, "", false)]
+    public async Task A_missing_log_is_no_error_but_missing_rights_are(int status, string body, bool missing)
+    {
+        var gh = new Gh();
+        gh.Answers["logs"] = Answer(status, body);
+        if (missing) Assert.Null(await Client(gh).GetJobLogAsync(Api, 9, Token));
+        else Assert.Equal(status == 403 ? BuildsErrorKind.NoAccess : BuildsErrorKind.Unreachable, (await Assert.ThrowsAsync<BuildsException>(() => Client(gh).GetJobLogAsync(Api, 9, Token))).Error.Kind);
+    }
+
+    [Fact]
+    public async Task A_large_job_log_is_read_completely()
+    {
+        var gh = new Gh();
+        gh.Answers["logs"] = Answer(200, string.Concat(Enumerable.Range(1, 100_000).Select(number => $"2026-12-27T19:00:00.0000000Z src/module{number}/file.cs({number},12): warning CS0168: The variable is declared but never used\n")));
+        IReadOnlyList<JobLogLine> lines = (await Client(gh).GetJobLogAsync(Api, 9, Token))!;
+        Assert.Equal(100_000, lines.Count);
+        Assert.Contains("module100000", lines[^1].Text);
+    }
+
+    [Fact]
     public async Task Jobs_follow_pages_and_tell_hosted_from_self_hosted_runners()
     {
         var gh = new Gh();
@@ -503,6 +549,7 @@ public sealed class GitHubBuildsTests
             OlderCalls++;
             return Task.FromResult(Older);
         }
+        public Task<IReadOnlyList<JobLogLine>?> GetJobLogAsync(GitHubRepository repository, long jobId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         internal BuildsError? JobsFailure { get; set; }
         internal WorkflowRun? Single { get; set; }
         public Task<WorkflowRun> GetRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) =>

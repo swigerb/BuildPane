@@ -16,6 +16,10 @@ internal sealed class BridgeClientSource : IDashboardSource
     private readonly Channel<LogEntry> logs = Channel.CreateUnbounded<LogEntry>(new UnboundedChannelOptions { SingleReader = true });
     private readonly ConcurrentDictionary<int, TaskCompletionSource<DashboardCommandResult>> commands = new();
     private readonly SemaphoreSlim writer = new(1, 1);
+
+    /// <summary>The daemon closes a connection that sends more than 10 commands in a second. Two are left for stopping it.</summary>
+    private readonly SemaphoreSlim rate = new(8, 8);
+    private static readonly TimeSpan RateWindow = TimeSpan.FromSeconds(1.2);
     private readonly int daemonRevision;
     private int nextId;
 
@@ -62,8 +66,8 @@ internal sealed class BridgeClientSource : IDashboardSource
     {
         static bool Broken<T>(IReadOnlyList<T> items) where T : class => items.Any(item => item is null);
         static bool BrokenJob(JobExecution? job) => job is not null && Broken(job.Steps);
-        if (Broken(snapshot.Runners) || Broken(snapshot.RecentRuns) || Broken(snapshot.Alerts) || Broken(snapshot.RunnerSupport) || Broken(snapshot.UndeliveredNotices)
-            || Broken(snapshot.Totals.Repositories) || snapshot.Host is { } host && Broken(host.Disks) || snapshot.RecentRuns.Any(BrokenJob)
+        if (Broken(snapshot.Runners) || Broken(snapshot.AssignedLabels) || Broken(snapshot.RecentRuns) || Broken(snapshot.Alerts) || Broken(snapshot.RunnerSupport) || Broken(snapshot.UndeliveredNotices)
+            || Broken(snapshot.Totals.Repositories) || Broken(snapshot.Totals.SlowerJobs) || Broken(snapshot.Totals.FlakyJobs) || snapshot.Host is { } host && Broken(host.Disks) || snapshot.RecentRuns.Any(BrokenJob)
             || snapshot.Runners.Any(runner => Broken(runner.Labels) || BrokenJob(runner.CurrentJob) || BrokenJob(runner.LastJob)))
             throw new InvalidDataException("The daemon sent an incomplete snapshot.");
         return snapshot;
@@ -81,11 +85,13 @@ internal sealed class BridgeClientSource : IDashboardSource
     {
         if (completion.Task.IsCompleted) return new DashboardCommandResult(false, "The daemon connection is closed.");
         if (command.Kind is DashboardCommandKind.PauseRunner or DashboardCommandKind.ResumeRunner && daemonRevision < BridgeProtocol.PauseRevision)
-            return new DashboardCommandResult(false, "The running daemon is too old to pause or resume runners. Restart the daemon and try again.");
+            return new DashboardCommandResult(false, "The running daemon is too old to pause or resume runners. Update BuildPane if needed, restart the daemon, and try again.");
         if (command.Kind == DashboardCommandKind.CancelJob && daemonRevision < BridgeProtocol.CancelRevision)
-            return new DashboardCommandResult(false, "The running daemon is too old to cancel one job. Restart the daemon and try again.");
+            return new DashboardCommandResult(false, "The running daemon is too old to cancel one job. Update BuildPane if needed, restart the daemon, and try again.");
         if (command.Kind is DashboardCommandKind.ListProcesses or DashboardCommandKind.EndProcess && daemonRevision < BridgeProtocol.ProcessRevision)
-            return new DashboardCommandResult(false, "The running daemon is too old to show processes. Restart the daemon and try again.");
+            return new DashboardCommandResult(false, "The running daemon is too old to show processes. Update BuildPane if needed, restart the daemon, and try again.");
+        bool paced = command.Kind != DashboardCommandKind.Shutdown;
+        if (paced) await rate.WaitAsync(cancellationToken);
         int id = Interlocked.Increment(ref nextId);
         var result = new TaskCompletionSource<DashboardCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         commands[id] = result;
@@ -103,7 +109,18 @@ internal sealed class BridgeClientSource : IDashboardSource
         {
             return new DashboardCommandResult(false, "The daemon connection was lost.");
         }
-        finally { commands.TryRemove(id, out _); }
+        finally
+        {
+            commands.TryRemove(id, out _);
+            // Counted from the answer, because the daemon reads the next command only then, however long ago it was sent.
+            if (paced) _ = ReleaseAsync();
+        }
+    }
+
+    private async Task ReleaseAsync()
+    {
+        await Task.Delay(RateWindow, time);
+        rate.Release();
     }
 
     private async Task ReadAsync()

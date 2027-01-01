@@ -36,6 +36,8 @@
 
 - **Preferred:** mai-code-2.1
 - **Rationale:** User-assigned model.
+- **Copilot documentation-only assignments:** Use mai-code-2-flash even when Tester owns
+  the documentation. Mixed code/test and documentation assignments keep mai-code-2.1.
 
 ## Collaboration
 

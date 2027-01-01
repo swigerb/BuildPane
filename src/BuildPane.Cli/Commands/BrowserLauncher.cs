@@ -1,5 +1,6 @@
 using BuildPane.Core.Abstractions;
 using BuildPane.Core.Models;
+using BuildPane.Core.Processes;
 
 namespace BuildPane.Cli.Commands;
 
@@ -20,12 +21,9 @@ public sealed class BrowserLauncher(IProcessRunner processes, Func<string, bool>
     {
         if (OperatingSystem.IsWindows()) return new("rundll32.exe", ["url.dll,FileProtocolHandler", url]);
         if (OperatingSystem.IsMacOS()) return new("open", [url]);
-        string opener = LinuxOpeners.FirstOrDefault(exists ?? OnPath) ?? throw NoBrowser(url);
-        return new("/bin/sh", ["-c", "exec \"$1\" \"$2\" >/dev/null 2>&1", "sh", opener, url]);
+        string opener = LinuxOpeners.FirstOrDefault(exists ?? (name => ProgramPath.Find(name) is not null)) ?? throw NoBrowser(url);
+        return new("/bin/sh", ["-c", "exec \"$1\" \"$2\" >/dev/null 2>&1", "sh", exists is null ? ProgramPath.Resolve(opener) : opener, url]);
     }
 
     private static BuildPaneException NoBrowser(string url) => new("No browser found. Open " + url);
-
-    private static bool OnPath(string name) => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-        .Any(directory => directory.Length > 0 && File.Exists(Path.Combine(directory, name)));
 }

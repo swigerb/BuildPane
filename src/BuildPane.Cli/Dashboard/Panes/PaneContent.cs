@@ -208,7 +208,7 @@ internal sealed class PaneContent(string title, IReadOnlyList<PaneLine> lines, i
     private static string Glyphs(string text, bool unicode) => unicode ? text : text
         .Replace('●', '*').Replace('○', 'o').Replace('⚙', '*').Replace('↻', '>').Replace('✖', 'x').Replace('✓', '+')
         .Replace('×', 'x').Replace('·', '-').Replace('‖', '|').Replace('█', '#').Replace('░', '.')
-        .Replace('↑', '^').Replace('↓', 'v').Replace('…', '~')
+        .Replace('↑', '^').Replace('↓', 'v').Replace('←', '<').Replace('→', '>').Replace('…', '~')
         .Replace('⠋', '|').Replace('⠙', '/').Replace('⠹', '-').Replace('⠸', '\\')
         .Replace('⠼', '|').Replace('⠴', '/').Replace('⠦', '-').Replace('⠧', '\\')
         .Replace('⠇', '|').Replace('⠏', '/');

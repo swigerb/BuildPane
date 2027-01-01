@@ -18,6 +18,11 @@ internal static class HistoryPane
             PaneLine.Text((totals.UnpricedRuns > 0 ? $" {totals.UnpricedRuns} older without a price " : "") + $" Multipliers: Linux {Display.Number(multipliers.Linux)}x  Windows {Display.Number(multipliers.Windows)}x  macOS {Display.Number(multipliers.MacOS)}x", Color.Grey),
         };
         if (width >= 100) lines.Add(PaneLine.Text($" Avg {Display.Duration(totals.AverageDuration)}  Estimates; public and skipped jobs count as 0.", Color.Grey));
+        // The list of runs needs most of a low terminal; 'buildpane stats' has everything.
+        if (height >= 9 && totals.SlowerJobs is [var slower, ..])
+            lines.Add(Trend(" Slower: ", $"{slower.Repository} {slower.Job} {Display.Duration(slower.Before)} → {Display.Duration(slower.Now)}", totals.SlowerJobs.Count));
+        if (height >= 9 && totals.FlakyJobs is [var flaky, ..])
+            lines.Add(Trend(" Flaky: ", $"{flaky.Repository} {flaky.Job} on {flaky.FlakyCommits} of {Display.Count(flaky.Commits, "commit")}", totals.FlakyJobs.Count));
         int repositoryRows = Math.Max(0, Math.Min(2, height - 5 - lines.Count));
         foreach (RepositorySummary repository in totals.Repositories.Take(repositoryRows))
         {
@@ -42,6 +47,9 @@ internal static class HistoryPane
         if (height >= 7) lines.Add(PaneLine.Text(" ↑/↓ select  Enter details  Esc close", Color.Grey));
         return new PaneContent("History & Stats [H] close", lines, height);
     }
+
+    private static PaneLine Trend(string title, string text, int count) =>
+        new(new Fragment(title, Color.Yellow), new Fragment(text), new Fragment(count > 1 ? $" +{count - 1} in 'stats' " : "", Color.Grey, Right: true));
 
     /// <summary>The part that scrolls: why the job failed, and then its steps.</summary>
     internal static IReadOnlyList<PaneLine> Body(JobExecution job)
@@ -84,7 +92,7 @@ internal static class HistoryPane
             if (slower.Length > 0) lines.Add(PaneLine.Text(" Slower than usual: " + string.Join(", ", slower.OrderByDescending(step => Took(step) - step.Average).Take(3).Select(step => step.Name)) + (slower.Length > 3 ? $" +{slower.Length - 3} more" : ""), Color.Yellow));
             lines.AddRange(Body(detail).Skip(view.HistoryOffset).Take(Math.Max(0, height - 3 - lines.Count)));
         }
-        if (height >= 7) lines.Add(PaneLine.Text(" Esc back  ↑/↓ scroll  [X] rerun failed jobs", Color.Grey));
+        if (height >= 7) lines.Add(PaneLine.Text(" Esc back  ↑/↓ scroll  [L] full log  [X] rerun failed jobs", Color.Grey));
         return new PaneContent("Run details [H] close", lines, height);
     }
 }

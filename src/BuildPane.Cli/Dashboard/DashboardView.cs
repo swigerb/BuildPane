@@ -20,7 +20,7 @@ public static class DashboardView
         view.SyncRunners(shown);
         view.SyncProcesses(shown);
         int headerHeight = Math.Min(HeaderPane.Height(snapshot, width, view.VisibleNotice), height);
-        view.CancelVisible = height >= 3;
+        view.CancelVisible = height >= 3 && view.QuestionFits(width);
         int footerHeight = height > headerHeight ? 1 : 0;
         int remaining = height - headerHeight - footerHeight;
         int tabHeight = remaining >= 9 ? 1 : 0;
@@ -31,11 +31,14 @@ public static class DashboardView
             : remaining >= 4 ? 3 : 0;
         if (view.HelpOpen && remaining >= 9) logHeight = Math.Clamp(remaining - HelpPane.FullHeight, 3, logHeight);
         else if ((view.Tab is DashboardTab.Runners or DashboardTab.Builds or DashboardTab.Machines || view.Processes.Target is not null) && remaining >= 9) logHeight = Math.Min(logHeight, Math.Max(3, remaining / 3));
+        // The log of a finished job takes the place of the live output as well.
+        JobLogViewState? jobLog = view.HelpOpen ? null : view.ShownLog;
+        if (jobLog is not null) logHeight = 0;
         int mainHeight = remaining - logHeight;
         view.Builds.Visible = mainHeight > 0;
         view.Processes.Visible = mainHeight >= 2 && !view.HelpOpen && view.Processes.Target is not null;
         var root = new Layout("root");
-        var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width, view.VisibleNotice, view.Machine)).Size(headerHeight) };
+        var rows = new List<Layout> { new Layout("header", HeaderPane.Render(snapshot, view.Mode, width, view.VisibleNotice, view.MachineViewOnly ? view.Machine + " (view only)" : view.Machine, view.Update)).Size(headerHeight) };
         if (tabHeight > 0) rows.Add(new Layout("tabs", TabBar.Render(snapshot, view.Tab, width, view.Machines)).Size(tabHeight));
         if (mainHeight > 0)
         {
@@ -43,6 +46,10 @@ public static class DashboardView
             if (view.HelpOpen)
             {
                 main.Update(HelpPane.Render(mainHeight));
+            }
+            else if (jobLog is not null)
+            {
+                main.Update(JobLogPane.Render(jobLog, mainHeight, width));
             }
             else if (view.HistoryOpen)
             {
@@ -83,7 +90,7 @@ public static class DashboardView
         }
         if (footerHeight > 0)
         {
-            rows.Add(new Layout("footer", FooterPane.Render(view.Mode, width, view.Machine is not null)).Size(footerHeight));
+            rows.Add(new Layout("footer", FooterPane.Render(view.Mode, width, view.MachineViewOnly)).Size(footerHeight));
         }
         root.SplitRows(rows.ToArray());
         return new DashboardFrame(root, width, height);

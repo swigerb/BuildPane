@@ -12,6 +12,7 @@ using BuildPane.Core.Redaction;
 using BuildPane.Platform.Ipc;
 using BuildPane.Platform.Metrics;
 using BuildPane.Platform.Notifications;
+using BuildPane.Platform.Power;
 using BuildPane.Platform.Processes;
 using BuildPane.Platform.Startup;
 using BuildPane.Runner.Builds;
@@ -38,14 +39,19 @@ public static class ServiceRegistration
         services.AddSingleton<IConfigStore, JsonConfigStore>();
         services.AddSingleton<ISecretRedactor, SecretRedactor>();
         services.AddSingleton<ILogHub>(sp => new LogHub(sp.GetRequiredService<ISecretRedactor>(), sp.GetRequiredService<TimeProvider>(),
-            logPath: Path.Combine(sp.GetRequiredService<IAppPaths>().LogsDirectory, "daemon.log")));
+            logPath: Path.Combine(sp.GetRequiredService<IAppPaths>().LogsDirectory, "daemon.log"),
+            // One long build must not push out what BuildPane has to say.
+            jobLogPath: Path.Combine(sp.GetRequiredService<IAppPaths>().LogsDirectory, "jobs.log")));
         services.AddSingleton<IRunHistoryStore, SqliteRunHistoryStore>();
+        services.AddSingleton<IJobLogStore>(sp => new JobLogStore(sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IConfigStore>(), sp.GetRequiredService<ILogHub>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IMinutesEstimator>(_ => new MinutesEstimator());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<HttpClient>(_ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
         services.AddSingleton<IGitHubClient, GitHubClient>();
         services.AddSingleton<RerunService>();
-        services.AddSingleton<IBuildsClient, GitHubBuildsClient>();
+        services.AddSingleton<GitHubBuildsClient>();
+        services.AddSingleton<IBuildsClient>(sp => sp.GetRequiredService<GitHubBuildsClient>());
+        services.AddSingleton<IWorkflowsClient>(sp => sp.GetRequiredService<GitHubBuildsClient>());
         services.AddSingleton<IRepositoryDiscovery, RepositoryDiscovery>();
         services.AddSingleton<RunnerBatch>();
         services.AddSingleton<BuildsMonitor>(sp => new(sp.GetRequiredService<IBuildsClient>(), BuildTargets.Loader(
@@ -54,6 +60,7 @@ public static class ServiceRegistration
         services.AddSingleton<BuildsAccess>();
         services.AddSingleton<StatusReader>();
         services.AddSingleton<McpTools>();
+        services.AddSingleton<IUpdateChecker, UpdateChecker>();
         services.AddSingleton<IRunnerDownloader, RunnerDownloader>();
         services.AddSingleton<RunnerSupportReader>();
         services.AddSingleton<IRunnerRegistrar, RunnerRegistrar>();
@@ -79,8 +86,14 @@ public static class ServiceRegistration
         services.AddSingleton<LocalDashboardSource>(sp => LocalDashboardSource.FromConfigStore(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IHostMetricsProvider>(),
             sp.GetRequiredService<IRunHistoryStore>(), sp.GetRequiredService<ILogHub>(),
             sp.GetRequiredService<IConfigStore>(), ApplicationVersion.Value, sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>()));
+            sp.GetRequiredService<IRunnerDownloader>(), sp.GetRequiredService<IAppPaths>(), sp.GetRequiredService<IProcessSampler>(), sp.GetRequiredService<JobProcesses>(), sp.GetRequiredService<RunnerSupportReader>(), sp.GetRequiredService<IKeepAwake>(), sp.GetRequiredService<AutoCleanup>(), sp.GetRequiredService<IJobLogStore>(), sp.GetRequiredService<JobLimiter>()));
+        services.AddSingleton<IProcessLimiter, ProcessLimiter>();
+        services.AddSingleton<JobLimiter>();
         services.AddSingleton<IDesktopNotifications>(sp => new DesktopNotifications(sp.GetRequiredService<IProcessRunner>()));
+        services.AddSingleton<IKeepAwake, KeepAwake>();
+        services.AddSingleton<IPowerReader, PowerReader>();
+        services.AddSingleton<AutoCleanup>(sp => new(sp.GetRequiredService<IRunnerFleet>(), sp.GetRequiredService<IConfigStore>(), sp.GetRequiredService<ISupervisorLock>(),
+            sp.GetRequiredService<ILogHub>(), sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<DesktopNotifier>();
         services.AddSingleton<SupervisionHost>();
         services.AddSingleton<ShutdownSignals>();
@@ -97,6 +110,8 @@ public static class ServiceRegistration
         services.AddSingleton<IDoctorCheck, StartupChecks>();
         services.AddSingleton<IDoctorCheck, SocketPathChecks>();
         services.AddSingleton<IDoctorCheck, NotificationChecks>();
+        services.AddSingleton<IDoctorCheck, JobLimitChecks>();
+        services.AddSingleton<IDoctorCheck, LogChecks>();
         return services;
     }
 }

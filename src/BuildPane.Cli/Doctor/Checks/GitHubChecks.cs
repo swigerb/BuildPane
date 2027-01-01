@@ -1,4 +1,5 @@
 using BuildPane.Core.Abstractions;
+using BuildPane.Core.Processes;
 
 namespace BuildPane.Cli.Doctor.Checks;
 
@@ -15,6 +16,7 @@ public sealed class GitHubChecks(IGitHubClient github, HttpClient http, string g
             GitHubCliStatus.NotAuthenticated => "gh is not authenticated",
             _ => "gh is not installed",
         };
+        if (status != GitHubCliStatus.NotInstalled && ProgramPath.Find("gh") is { } path) auth += $" ({path})";
         Uri baseUri = new(gitHubUrl.TrimEnd('/') + "/");
         Uri endpoint = baseUri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
             ? new Uri("https://api.github.com/") : new Uri(baseUri, "api/v3/");

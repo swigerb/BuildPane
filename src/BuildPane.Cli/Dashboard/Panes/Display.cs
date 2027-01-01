@@ -26,6 +26,10 @@ internal static class Display
             : elapsed.TotalMinutes >= 1 ? FormattableString.Invariant($"{(int)elapsed.TotalMinutes}m ago") : "now";
     }
 
+    public static string Change(SlowerJob job) => FormattableString.Invariant($"+{100 * (job.Now / job.Before - 1):0}%");
+
+    public static string Count(int count, string noun) => count == 1 ? "1 " + noun : FormattableString.Invariant($"{count} {noun}s");
+
     public static string Number(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 
     /// <summary>US dollars; "--" when unknown.</summary>
@@ -55,6 +59,7 @@ internal static class Display
         : bytes >= 1_073_741_824 ? FormattableString.Invariant($"{bytes / 1_073_741_824d:0.#} GiB")
         : bytes >= 1_048_576 ? FormattableString.Invariant($"{bytes / 1_048_576d:0.#} MiB")
         : bytes >= 1024 ? FormattableString.Invariant($"{bytes / 1024d:0.#} KiB") : FormattableString.Invariant($"{bytes} B");
+    public static string Cleanup(CleanupResult result) => result.Removed == 0 ? "Disk space is low, and automatic cleanup found nothing to remove." : $"Automatic cleanup freed {Capacity(result.Bytes)}.";
     public static string WorkSize(long? bytes) => bytes.HasValue ? Capacity(bytes.Value) : "unavailable";
 
     public static string? RunLink(JobExecution job)
@@ -96,20 +101,6 @@ internal static class Display
         string command = $". Try: {alert.Command}";
         int room = width - PaneContent.Cells(command);
         return room < 12 ? PaneContent.Shorten(text + command, width) : PaneContent.Shorten(text, room) + command;
-    }
-
-    public static TimeSpan? JobAverage(JobExecution job, IReadOnlyList<JobExecution> history)
-    {
-        if (job.AverageDuration is { } average) return average;
-        if (job.Repository is null || job.Workflow is null) return null;
-        string key = job.JobKey ?? job.JobName;
-        long[] durations = history.Where(run => run.Id != job.Id && run.CompletedAt is not null &&
-                run.Result is JobResult.Succeeded or JobResult.SucceededWithIssues or JobResult.Failed &&
-                string.Equals(run.Repository, job.Repository, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(run.Workflow, job.Workflow, StringComparison.Ordinal) &&
-                string.Equals(run.JobKey ?? run.JobName, key, StringComparison.Ordinal))
-            .Select(run => run.ElapsedAt(run.CompletedAt!.Value).Ticks).ToArray();
-        return durations.Length == 0 ? null : TimeSpan.FromTicks((long)durations.Average());
     }
 
     public static string Status(RunnerStatus status) => status switch

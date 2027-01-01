@@ -37,6 +37,9 @@ public sealed record ProcessSpec(string FileName, IReadOnlyList<string> Argument
     /// <summary>Written to standard input, which is then closed. Null closes it immediately.</summary>
     public string? StandardInput { get; init; }
 
+    /// <summary>For <see cref="IProcessRunner.StartPipe"/> on Unix: shield it from this terminal's Ctrl+C. It then has no terminal to ask anything on.</summary>
+    public bool OwnSession { get; init; }
+
     /// <summary>Leaves out arguments and environment, which can hold secrets.</summary>
     public override string ToString() => $"ProcessSpec {{ FileName = {FileName} }}";
 }

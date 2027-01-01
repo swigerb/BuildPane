@@ -17,7 +17,7 @@ using Spectre.Console.Testing;
 
 namespace BuildPane.Tests.Cli;
 
-public sealed class BuildsTabTests
+public sealed partial class BuildsTabTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 27, 20, 0, 0, TimeSpan.Zero);
     private static readonly GitHubRepository Api = GitHubRepository.TryParse("octo/api", out var api) ? api : throw new InvalidOperationException();
@@ -73,6 +73,98 @@ public sealed class BuildsTabTests
         Assert.Null(view.Builds.Opened);
         Press(view, ConsoleKey.Escape);
         Assert.Equal(DashboardTab.Overview, view.Tab);
+    }
+
+    [Fact]
+    public void Enter_opens_the_log_of_a_finished_job_in_the_terminal()
+    {
+        DashboardViewState view = View();
+        WorkflowJob failed = MixedJobs()[1] with { State = BuildState.Failed, CompletedAt = Now };
+        view.Builds.Update(Loaded() with { JobsRunId = 1, Jobs = [failed] });
+        Press(view, ConsoleKey.Enter);
+        Assert.Contains("Enter log ", Frame(view, 100, 30));
+        HotkeyController keys = Press(view, ConsoleKey.Enter);
+        Assert.Empty(keys.BrowserRequests);
+        Assert.Equal(failed.Id, Assert.Single(keys.BuildLogRequests).Id);
+        Assert.Contains("Getting the log from GitHub", Frame(view, 100, 30));
+        view.Builds.Log.Set(failed.Id + 1, [new(1, Now, "another job")], null);
+        Assert.Null(view.Builds.Log.Lines);
+        view.Builds.Log.Set(failed.Id, [new(1, Now, "restore"), new(2, Now, "##[error]broken")], null);
+        string frame = Frame(view, 100, 30);
+        Assert.Contains("restore", frame);
+        Assert.Contains("##[error]broken", frame);
+        Assert.Equal(1, view.Builds.Log.Found);
+
+        // Keys for the run do nothing while its log covers it.
+        foreach (char key in "xcy") Assert.Empty(Press(view, key).BuildRequests);
+        Assert.Null(view.Builds.Confirming);
+        Assert.Equal(failed.Url, Assert.Single(Press(view, 'o').BrowserRequests).Url);
+        view.Builds.SetMessage(1, "Opened in the browser.");
+        Assert.Contains("Opened in the browser.", Frame(view, 100, 30));
+        Press(view, 'h');
+        Assert.DoesNotContain("##[error]broken", Frame(view, 100, 30));
+        Press(view, '3');
+        Assert.Contains("##[error]broken", Frame(view, 100, 30));
+        Press(view, ConsoleKey.Escape);
+        Assert.Null(view.Builds.Log.Title);
+        Assert.Equal(1, view.Builds.Opened?.Id);
+    }
+
+    [Fact]
+    public async Task Dashboard_tells_about_a_newer_version()
+    {
+        var time = new FakeTimeProvider(Now);
+        var keys = new Keys();
+        var console = new LiveConsole(140, 30);
+        var app = new DashboardApp(console, new Source(), keys, time, updates: new Updates());
+        Task<string?> running = app.RunAsync(TestContext.Current.CancellationToken);
+        await Until(time, () => console.Output.Contains("[BuildPane 7.8.9]", StringComparison.Ordinal) && console.Output.Contains("BuildPane 7.8.9 is available: ", StringComparison.Ordinal));
+        keys.Add('q');
+        await Until(time, () => running.IsCompleted);
+        await running;
+    }
+
+    private sealed class Updates : IUpdateChecker
+    {
+        public Task<ReleaseVersion?> FindAsync(string current, CancellationToken cancellationToken = default) => Task.FromResult(ReleaseVersion.TryParse("7.8.9", out var version) ? version : null);
+        public Task<ReleaseVersion?> CheckAsync(string current, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task Dashboard_loads_the_log_of_a_hosted_job_and_ends_the_download_with_the_view()
+    {
+        var client = new Builds { Jobs = [MixedJobs()[1] with { State = BuildState.Succeeded, CompletedAt = Now }] };
+        var time = new FakeTimeProvider(Now);
+        var monitor = new BuildsMonitor(client, _ => Task.FromResult(new BuildTargets([Api], [])), time);
+        var keys = new Keys();
+        var console = new LiveConsole(100, 30);
+        var app = new DashboardApp(console, new Source(), keys, time, builds: new(monitor, client, new BrowserLauncher(new Processes(), name => name == "xdg-open")));
+        Task<string?> running = app.RunAsync(TestContext.Current.CancellationToken);
+        keys.Add('3');
+        await Until(time, () => console.Output.Contains("CI #11", StringComparison.Ordinal));
+        keys.Add(ConsoleKey.Enter);
+        await Until(time, () => console.Output.Contains("Hosted step", StringComparison.Ordinal));
+        keys.Add(ConsoleKey.Enter);
+        await Until(time, () => client.LogRequests.Count == 1);
+        keys.Add(ConsoleKey.Escape);
+        await Until(time, () => client.LogRequests[0].Token.IsCancellationRequested);
+        foreach ((Action<TaskCompletionSource<IReadOnlyList<JobLogLine>?>> answer, string text) in new (Action<TaskCompletionSource<IReadOnlyList<JobLogLine>?>>, string)[]
+        {
+            (log => log.SetResult(null), "GitHub has no log for this job, or not anymore."),
+            (log => log.SetException(new BuildsException(new(BuildsErrorKind.NoAccess, "No rights here."))), "Could not get the log: No rights here."),
+            (log => log.SetResult([new(1, Now, "hosted output")]), "hosted output"),
+        })
+        {
+            int before = client.LogRequests.Count;
+            keys.Add(ConsoleKey.Enter);
+            await Until(time, () => client.LogRequests.Count == before + 1);
+            answer(client.LogRequests[^1].Answer);
+            await Until(time, () => console.Output.Contains(text, StringComparison.Ordinal));
+            keys.Add(ConsoleKey.Escape);
+        }
+        keys.Add('q');
+        await Until(time, () => running.IsCompleted);
+        await running;
     }
 
     [Fact]
@@ -320,7 +412,7 @@ public sealed class BuildsTabTests
         var time = new FakeTimeProvider(Now);
         var monitor = new BuildsMonitor(client, _ => Task.FromResult(new BuildTargets([Api], [])), time);
         var keys = new Keys();
-        var console = new TestConsole().Width(100).Height(30);
+        var console = new LiveConsole(100, 30);
         var app = new DashboardApp(console, new Source(), keys, time, builds: new(monitor, client, new BrowserLauncher(processes, name => name == "xdg-open")));
         Task<string?> running = app.RunAsync(TestContext.Current.CancellationToken);
         keys.Add('3');
@@ -464,7 +556,15 @@ public sealed class BuildsTabTests
         public Task<IReadOnlyList<WorkflowRun>> GetActiveRunsAsync(GitHubRepository repository, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<WorkflowRun>>([]);
         public Task<WorkflowRun> GetRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) => Task.FromResult(Run(runId, BuildState.Succeeded));
         public Task<IReadOnlyList<WorkflowJob>> GetJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<WorkflowJob>>(MixedJobs());
+            Task.FromResult(Jobs);
+        internal IReadOnlyList<WorkflowJob> Jobs { get; init; } = MixedJobs();
+        internal List<(TaskCompletionSource<IReadOnlyList<JobLogLine>?> Answer, CancellationToken Token)> LogRequests { get; } = [];
+        public Task<IReadOnlyList<JobLogLine>?> GetJobLogAsync(GitHubRepository repository, long jobId, CancellationToken cancellationToken = default)
+        {
+            var answer = new TaskCompletionSource<IReadOnlyList<JobLogLine>?>();
+            LogRequests.Add((answer, cancellationToken));
+            return answer.Task.WaitAsync(cancellationToken);
+        }
         public Task RerunFailedJobsAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task CancelRunAsync(GitHubRepository repository, long runId, CancellationToken cancellationToken = default) { Canceled.Add(runId); return Task.CompletedTask; }
         public GitHubRateLimit? RateLimit(string host) => null;
@@ -504,7 +604,7 @@ public sealed class BuildsTabTests
         public Task SaveAsync(JobExecution job, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<JobExecution>> QueryAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<JobExecution>>([]);
         public Task<RunHistorySummary> SummarizeAsync(RunHistoryQuery query, CancellationToken cancellationToken = default) => Task.FromResult(RunHistorySummary.Empty);
-        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
+        public Task<TimeSpan?> AverageDurationAsync(string repository, string workflow, string jobKey, string jobName, CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(null);
         public Task<int> PruneAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default) => Task.FromResult(0);
     }
 }

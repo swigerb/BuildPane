@@ -22,4 +22,14 @@ public sealed class ConfigValidatorTests
         };
         Assert.Contains(ConfigValidator.Validate(new BuildPaneConfig { Runners = [runner] }), error => error.Contains(message, StringComparison.OrdinalIgnoreCase));
     }
+
+    [Theory]
+    [InlineData(-1, 30)]
+    [InlineData(1_000_001, 30)]
+    [InlineData(500, -1)]
+    public void Rejects_impossible_limits_for_job_logs(int megabytes, int days)
+    {
+        var config = new BuildPaneConfig { Settings = new() { JobLogs = new() { Megabytes = megabytes, Days = days } } };
+        Assert.Contains(ConfigValidator.Validate(config), error => error.Contains("Job logs", StringComparison.Ordinal));
+    }
 }
