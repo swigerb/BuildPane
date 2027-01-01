@@ -2,7 +2,8 @@
   "version": 1,
   "defaultModel": "mai-code-2.1",
   "agentModelOverrides": {
-    "lead": "claude-opus-5.6"
+    "lead": "claude-opus-5.6",
+    "scribe": "mai-code-2-flash"
   },
   "clients": [
     "copilot",

@@ -12,6 +12,20 @@ How to decide who handles what.
 | OS integration | Platform | Startup managers, IPC bridge, host metrics |
 | Tests, CI/CD, packaging, docs | Tester | Unit and end-to-end tests, workflows, README |
 
+## Copilot model routing
+
+- Lead keeps `claude-opus-5.6`; development and testing keep `mai-code-2.1`.
+- Scribe always uses `mai-code-2-flash`, from `agentModelOverrides.scribe`.
+- A documentation-only assignment uses `mai-code-2-flash`, even when assigned to a developer
+  such as Tester or another role with a model override. It takes precedence over the agent
+  override and default for that assignment only. Keep the accountable owner; do not reroute
+  solely to change the model.
+- Mixed work that changes code or tests as well as documentation uses the accountable
+  agent's normal model, not the documentation-only model. Separate documentation-only
+  spawns may use `mai-code-2-flash`; do not split a single mixed assignment merely to
+  downgrade its model.
+- These rules are for GitHub Copilot; Claude Code keeps its own model routing.
+
 ## Issue Routing
 
 | Label | Action | Who |
