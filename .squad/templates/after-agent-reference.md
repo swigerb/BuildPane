@@ -24,9 +24,13 @@ After each batch of agent work:
 
 4. **Spawn Scribe** (background, never wait). Only if agents ran or inbox has files:
 
+Resolve Scribe's model from `.squad/config.json` (`agentModelOverrides.scribe`) rather than
+hard-coding it or inheriting the session model. This is a GitHub Copilot project override;
+Claude Code retains its host-specific model routing.
+
 ```
 agent_type: "general-purpose"
-model: "claude-haiku-4.5"
+model: "{resolved_model}"
 mode: "background"
 name: "scribe"
 description: "📋 Scribe: Log session & merge decisions"
